@@ -111,26 +111,48 @@ func (p *Pool) PrepareCellularCall(ctx context.Context, deviceID string) error {
 	if err := p.EnsureCellularData(ctx, deviceID); err != nil {
 		return err
 	}
-	if p.IsVoWiFiActive(deviceID) {
-		return nil
+	logger.Info("蜂窝模式：拨号前确认软件 IMS", "device", deviceID)
+	return p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call")
+}
+
+// startSoftwareIMSForCall follows or starts software IMS with the pool
+// lifecycle, and waits with the caller's ctx and a deadline: only IMS registration
+// lets the call continue, and ending the wait does not cancel the start.
+func (p *Pool) startSoftwareIMSForCall(ctx context.Context, deviceID, reason string) error {
+	if ctx == nil {
+		ctx = p.ctx
 	}
-	logger.Info("蜂窝模式：拨号前启动软件 IMS", "device", deviceID)
-	if err := p.EnableVoWiFi(deviceID); err != nil {
+	// A caller that already gave up starts nothing.
+	err := ctx.Err()
+	var task *VoWiFiStartTask
+	if err == nil {
+		task, err = p.FollowOrStartVoWiFi(deviceID, reason)
+	}
+	if err == nil {
+		// The deadline covers the connection, not the checks before it.
+		waitCtx, cancel := context.WithTimeout(ctx, cellularIMSReadyTimeout)
+		defer cancel()
+		err = p.WaitVoWiFiStart(waitCtx, task)
+		if err == nil {
+			err = p.WaitVoWiFiIMSReady(waitCtx, deviceID)
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", classifyCellularIMSError(err))
 	}
-	waitCtx := ctx
-	var cancel context.CancelFunc
-	if ctx == nil {
-		waitCtx, cancel = context.WithTimeout(p.ctx, 45*time.Second)
-		defer cancel()
-	}
-	return p.WaitVoWiFiIMSReady(waitCtx, deviceID)
+	return nil
 }
+
+const cellularIMSReadyTimeout = 45 * time.Second
 
 func (p *Pool) WaitVoWiFiIMSReady(ctx context.Context, deviceID string) error {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		// A canceled wait is not a ready one.
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("等待软件 IMS 就绪: %w", err)
+		}
 		state, ok := p.GetVoWiFiRuntimeState(deviceID)
 		if ok && state.IMSReady {
 			return nil
@@ -174,16 +196,9 @@ func (p *Pool) SimulateCallWithCellularData(
 		if err := p.EnsureCellularData(ctx, deviceID); err != nil {
 			return nil, err
 		}
-		if !p.IsVoWiFiActive(deviceID) {
-			logger.Info("蜂窝模式：数据已连通，启动软件 IMS", "device", deviceID)
-			if err := p.EnableVoWiFi(deviceID); err != nil {
-				return nil, fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", classifyCellularIMSError(err))
-			}
-			waitCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-			defer cancel()
-			if err := p.WaitVoWiFiIMSReady(waitCtx, deviceID); err != nil {
-				return nil, err
-			}
+		logger.Info("蜂窝模式：数据已连通，确认软件 IMS", "device", deviceID)
+		if err := p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call"); err != nil {
+			return nil, err
 		}
 	}
 

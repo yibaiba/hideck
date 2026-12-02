@@ -161,10 +161,7 @@ func (p *Pool) captureVoWiFiReadyStart(worker *Worker) voWiFiReadyStart {
 	if !p.workerLifecycleOwnerCurrent(owner) {
 		return voWiFiReadyStart{}
 	}
-	generation := p.voWiFiHost().CurrentLifecycleGeneration(worker.ID)
-	if generation == 0 {
-		generation = p.voWiFiHost().NextLifecycleGeneration(worker.ID)
-	}
+	generation := p.voWiFiHost().CurrentOrInitLifecycleGeneration(worker.ID)
 	return voWiFiReadyStart{owner: owner, lifecycleGeneration: generation}
 }
 
@@ -198,41 +195,51 @@ func (p *Pool) EnableVoWiFi(deviceID string) error {
 	return p.enableVoWiFi(deviceID, 0)
 }
 
-func (p *Pool) enableVoWiFi(deviceID string, lifecycleGeneration uint64) error {
+// prepareVoWiFiEnable runs the checks and mode handoffs that precede the
+// lifecycle command. It reports false when the request was handled without a
+// software IMS start (native VoLTE, cellular idle).
+func (p *Pool) prepareVoWiFiEnable(deviceID string) (bool, error) {
 	if err := p.CheckMBNIdle(deviceID); err != nil {
-		return err
+		return false, err
 	}
 	if p.IsESIMSwitching(deviceID) {
-		return fmt.Errorf("设备 %s 正在切卡，暂不允许启动 VoWiFi", deviceID)
+		return false, fmt.Errorf("设备 %s 正在切卡，暂不允许启动 VoWiFi", deviceID)
 	}
 	if w := p.GetWorker(deviceID); w != nil {
 		if err := w.CheckPhoneModeSupported(w.Config.PhoneMode); err != nil {
-			return err
+			return false, err
 		}
 		if IsNativeVoLTEMode(w.Config.PhoneMode) {
-			return p.EnableNativeVoLTE(deviceID)
+			return false, p.EnableNativeVoLTE(deviceID)
 		}
 		if IsModemVoiceMode(w.Config.PhoneMode) {
-			return fmt.Errorf("设备 %s: %w", deviceID, ErrModemVoiceSoftwareIMS)
+			return false, fmt.Errorf("设备 %s: %w", deviceID, ErrModemVoiceSoftwareIMS)
 		}
 	}
 	p.stopNativeVoLTE(deviceID, "enable_vowifi")
 	if err := p.stopModemVoice(deviceID); err != nil {
-		return err
+		return false, err
 	}
 	if w := p.GetWorker(deviceID); w != nil && w.Config.PhoneMode == "cellular" {
 		if w.Config.AirplaneEnabled {
 			logger.Info("蜂窝飞行：待机不建 SWu 隧道", "device", deviceID)
-			return p.StopVoWiFiRuntimeForCellularIdle(deviceID)
+			return false, p.StopVoWiFiRuntimeForCellularIdle(deviceID)
 		}
 		if w.Config.DataStrategy != "always" {
 			if nc := w.NetworkController(); nc == nil || !nc.IsConnected() {
 				logger.Info("蜂窝 on_demand：待机不建 SWu 隧道，拨号时再连数据", "device", deviceID)
-				return p.StopVoWiFiRuntimeForCellularIdle(deviceID)
+				return false, p.StopVoWiFiRuntimeForCellularIdle(deviceID)
 			}
 		} else if err := p.EnsureCellularData(p.ctx, deviceID); err != nil {
-			return err
+			return false, err
 		}
+	}
+	return true, nil
+}
+
+func (p *Pool) enableVoWiFi(deviceID string, lifecycleGeneration uint64) error {
+	if submit, err := p.prepareVoWiFiEnable(deviceID); err != nil || !submit {
+		return err
 	}
 	if lifecycleGeneration == 0 {
 		return p.voWiFiHost().Enable(p.ctx, deviceID)

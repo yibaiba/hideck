@@ -145,6 +145,19 @@ func (m *Manager) requestRuntimeRecycle(deviceID, reason string) {
 	}
 }
 
+// ClearIdleStartupState clears the previous attempt's state unless a start or
+// a runtime owns the slot; BeginStart takes the same lock.
+func (m *Manager) ClearIdleStartupState(deviceID string) {
+	stateMu := m.stateLock(deviceID)
+	stateMu.Lock()
+	store := m.RuntimeStore()
+	cleared := !store.Starting(deviceID) && !store.Active(deviceID) && store.ClearStartupState(deviceID)
+	stateMu.Unlock()
+	if cleared {
+		m.BroadcastState(deviceID)
+	}
+}
+
 func (m *Manager) ClearStartupStateAndBroadcast(deviceID string) {
 	m.ClearStartupState(deviceID)
 	m.BroadcastState(deviceID)
@@ -189,6 +202,10 @@ func (m *Manager) WaitLifecycleIdle(ctx context.Context, deviceID string) error 
 
 func (m *Manager) NextLifecycleGeneration(deviceID string) uint64 {
 	return m.lifecycleController().NextGeneration(deviceID)
+}
+
+func (m *Manager) CurrentOrInitLifecycleGeneration(deviceID string) uint64 {
+	return m.lifecycleController().CurrentOrInitGeneration(deviceID)
 }
 
 func (m *Manager) CurrentLifecycleGeneration(deviceID string) uint64 {

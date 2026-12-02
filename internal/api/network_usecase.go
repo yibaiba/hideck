@@ -1,9 +1,13 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/yibaiba/hideck/internal/device"
+	"github.com/yibaiba/hideck/pkg/logger"
 
 	"github.com/gin-gonic/gin"
 )
@@ -30,7 +34,7 @@ func (s *Server) useDeviceMgmtStartNetworkLocked(c businessContext, deviceID str
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "当前设备不支持网络控制"})
 		return
 	}
-	if s.pool.IsVoWiFiActive(deviceID) && !device.PhoneModeCampsOnCell(worker.Config.PhoneMode) {
+	if s.pool.VoWiFiInUse(deviceID) && !device.PhoneModeCampsOnCell(worker.Config.PhoneMode) {
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "VoWiFi 运行中，无法启动数据网络"})
 		return
 	}
@@ -93,24 +97,43 @@ func (s *Server) useDeviceMgmtStopNetworkLocked(c businessContext, deviceID stri
 	})
 }
 
-func (s *Server) useVoWiFiEnableLocked(c businessContext, deviceID string) {
+// voWiFiStartWaitBudget bounds how long an enable or reconnect request waits
+// for its start after releasing the device locks.
+var voWiFiStartWaitBudget = 40 * time.Second
+
+// voWiFiStart is a start registered under the device locks, answered by
+// respondVoWiFiStart once they are released.
+type voWiFiStart struct {
+	task      *device.VoWiFiStartTask
+	message   string
+	errPrefix string
+}
+
+// startVoWiFiLocked writes the response itself and returns nil when nothing
+// runs in the background.
+func (s *Server) startVoWiFiLocked(c businessContext, deviceID string) *voWiFiStart {
 	if deviceID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "请指定设备 ID"})
-		return
+		return nil
 	}
 
 	if s.pool == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "message": "服务未就绪"})
-		return
+		return nil
 	}
 
-	if err := s.pool.EnableVoWiFi(deviceID); err != nil {
+	task, err := s.pool.StartVoWiFiAsync(deviceID, "api_enable")
+	if errors.Is(err, device.ErrVoWiFiOldTaskExiting) {
+		writeVoWiFiOldTaskExiting(c, deviceID, err)
+		return nil
+	}
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{
 			"status":  "error",
 			"message": "VoWiFi 启用失败: " + err.Error(),
 			"device":  deviceID,
 		})
-		return
+		return nil
 	}
 
 	message := "VoWiFi 已启用，设备已进入飞行模式"
@@ -121,11 +144,55 @@ func (s *Server) useVoWiFiEnableLocked(c businessContext, deviceID string) {
 			message = "蜂窝模式已设置，会正常驻网。打开「网络」后才会走流量"
 		}
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"status":  "ok",
-		"message": message,
+	if task == nil {
+		c.JSON(http.StatusOK, gin.H{
+			"status":  "ok",
+			"message": message,
+			"device":  deviceID,
+		})
+		return nil
+	}
+	return &voWiFiStart{task: task, message: message, errPrefix: "VoWiFi 启用失败: "}
+}
+
+// writeVoWiFiOldTaskExiting answers a request whose policy is saved while an
+// earlier VoWiFi command still holds the modem.
+func writeVoWiFiOldTaskExiting(c businessContext, deviceID string, err error) {
+	c.JSON(http.StatusConflict, gin.H{
+		"status":  "error",
+		"code":    "VOWIFI_OLD_TASK_EXITING",
+		"message": "设置已保存，旧 VoWiFi 任务尚未退出，请稍后重试: " + err.Error(),
 		"device":  deviceID,
 	})
+}
+
+// respondVoWiFiStart waits for the start within the budget: 200 once the start
+// command returned (the point main answered at), 202 while it still runs, 409
+// when a later operation took it over, 500 when it failed.
+func (s *Server) respondVoWiFiStart(c businessContext, start *voWiFiStart) {
+	ctx, cancel := context.WithTimeout(businessRequestContext(c), voWiFiStartWaitBudget)
+	defer cancel()
+	task := start.task
+	waitStart := time.Now()
+	err := s.pool.WaitVoWiFiStart(ctx, task)
+	logger.Info("VoWiFi 开启/重连请求结果", "device", task.DeviceID, "generation", task.Generation,
+		"wait_ms", time.Since(waitStart).Milliseconds(), "err", err)
+	body := gin.H{"device": task.DeviceID, "task_generation": task.Generation}
+	switch {
+	case err == nil:
+		body["status"], body["message"] = "ok", start.message
+		c.JSON(http.StatusOK, body)
+	case errors.Is(err, device.ErrVoWiFiStartSuperseded):
+		body["status"], body["code"] = "error", "VOWIFI_START_SUPERSEDED"
+		body["message"] = start.errPrefix + err.Error()
+		c.JSON(http.StatusConflict, body)
+	case errors.Is(err, device.ErrVoWiFiStartPending):
+		body["status"], body["message"] = "pending", "正在连接 VoWiFi，连接结果见设备状态"
+		c.JSON(http.StatusAccepted, body)
+	default:
+		body["status"], body["message"] = "error", start.errPrefix+err.Error()
+		c.JSON(http.StatusInternalServerError, body)
+	}
 }
 
 func (s *Server) useVoWiFiDisableLocked(c businessContext, deviceID string) {

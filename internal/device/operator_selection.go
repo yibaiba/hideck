@@ -271,7 +271,7 @@ func (w *Worker) SetOperatorSelection(ctx context.Context, req backend.SetOperat
 	}
 
 	if w.Pool != nil {
-		if w.Pool.IsVoWiFiActive(w.ID) {
+		if w.Pool.VoWiFiInUse(w.ID) {
 			return backend.OperatorSelection{}, ErrVoWiFiActive
 		}
 		if w.Pool.IsESIMSwitching(w.ID) {

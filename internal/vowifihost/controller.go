@@ -271,6 +271,25 @@ func (c *LifecycleController) CurrentGeneration(deviceID string) uint64 {
 	return c.currentGeneration(lifecycle)
 }
 
+// CurrentOrInitGeneration returns the current generation, starting it at 1
+// when the device has none, in one step so concurrent first starts share it.
+func (c *LifecycleController) CurrentOrInitGeneration(deviceID string) uint64 {
+	if c == nil {
+		return 0
+	}
+	trimmed := strings.TrimSpace(deviceID)
+	if trimmed == "" {
+		return 0
+	}
+	lifecycle := c.device(trimmed)
+	lifecycle.generationMu.Lock()
+	defer lifecycle.generationMu.Unlock()
+	if lifecycle.generation == 0 {
+		lifecycle.generation++
+	}
+	return lifecycle.generation
+}
+
 func (c *LifecycleController) nextGeneration(lifecycle *deviceLifecycle) uint64 {
 	if c == nil || lifecycle == nil {
 		return 0

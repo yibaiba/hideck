@@ -212,6 +212,9 @@ type Pool struct {
 	mu                        sync.RWMutex
 	managedMutationMu         sync.Mutex
 	managedMutations          map[string]*managedDeviceMutation
+	voWiFiStartMu             sync.Mutex
+	voWiFiStarts              map[string]*VoWiFiStartTask
+	voWiFiStartsLive          map[*VoWiFiStartTask]struct{} // launched, command not returned yet (replaced ones too)
 	policyTransitionsMu       sync.Mutex
 	policyTransitions         map[string]*policyTransition
 	ctx                       context.Context
@@ -2677,7 +2680,11 @@ func (p *Pool) ShutdownContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	p.voWiFiStartMu.Lock()
+	hadStarts := len(p.voWiFiStartsLive) > 0
+	p.voWiFiStartMu.Unlock()
 	// 先关闭所有 VoWiFi 应用实例（确保 XFRMI 接口和 SA/SP 被清理）
+	firstPass := p.voWiFiHost().Instances()
 	devIDs := p.voWiFiHost().InstanceIDs()
 	for _, devID := range devIDs {
 		logger.Info("正在关闭 VoWiFi", "device", devID)
@@ -2701,6 +2708,24 @@ func (p *Pool) ShutdownContext(ctx context.Context) error {
 	}
 	p.mu.RUnlock()
 	p.cancel()
+	// Starts accepted with 202 run with p.ctx, which no request waits for: let
+	// them return, then tear down a runtime one published after the list above.
+	p.voWiFiStartMu.Lock()
+	hadStarts = hadStarts || len(p.voWiFiStartsLive) > 0
+	p.voWiFiStartMu.Unlock()
+	startErr := p.waitVoWiFiStartsExited(ctx)
+	lateRuntime := false
+	for devID, inst := range p.voWiFiHost().Instances() {
+		if firstPass[devID] != inst {
+			lateRuntime = true
+			_ = p.stopVoWiFiAppForTeardown(ctx, devID, "shutdown")
+		}
+	}
+	mappingErr = errors.Join(mappingErr, startErr)
+	if hadStarts || lateRuntime {
+		// A cellular start that connected meanwhile may have added a mapping again.
+		mappingErr = errors.Join(mappingErr, p.removeAllDynamicInterfaceMappings(ctx))
+	}
 	var wg sync.WaitGroup
 	p.mu.RLock()
 	for _, w := range p.workers {

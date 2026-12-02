@@ -1058,11 +1058,6 @@ func (s *Server) handleSMSDelivery(c *gin.Context) {
 	s.useSMSDelivery(c)
 }
 
-// handleVoWiFiEnable 为指定设备启用 VoWiFi
-func (s *Server) handleVoWiFiEnableLocked(c *gin.Context, deviceID string) {
-	s.useVoWiFiEnableLocked(c, deviceID)
-}
-
 // handleVoWiFiDisable 禁用 VoWiFi，保留当前射频/网络状态
 func (s *Server) handleVoWiFiDisableLocked(c *gin.Context, deviceID string) {
 	s.useVoWiFiDisableLocked(c, deviceID)
