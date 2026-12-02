@@ -4,6 +4,7 @@ import { Sim24Regular } from '@vicons/fluent'
 import { Loading } from '@element-plus/icons-vue'
 import type { CardPolicy } from '../types/api'
 import { devicesService } from '../services/devices'
+import { ElMessage } from 'element-plus'
 import { useCardPolicyToggles, type PolicyMirror } from '../composables/useCardPolicyToggles'
 import { CARD_POLICY_SAVED_RESTART_FAILED, useCardPolicyFields } from '../composables/useCardPolicyFields'
 import { cardsService } from '../services/cards'
@@ -63,6 +64,28 @@ function onLocalPhoneEnter(event: KeyboardEvent) {
 }
 
 // live 执行器：调设备动作端点，即时生效。network 携带本组件的 ip/apn。
+// 202: the card policy is saved and VoWiFi keeps connecting in the background.
+// 409 VOWIFI_OLD_TASK_EXITING: the policy is saved too but no start was
+// registered; the toggle keeps the saved value.
+function notifyVoWiFiPending(r: { ok: boolean; data?: unknown; error?: { code?: string; message?: string } }) {
+  const data = r.ok ? (r.data as { pending?: boolean } | true) : undefined
+  if (data && data !== true && data.pending) {
+    ElMessage.info('卡策略已保存，VoWiFi 正在连接，结果见连接状态')
+    return true
+  }
+  if (!r.ok && r.error?.code === 'VOWIFI_OLD_TASK_EXITING') {
+    ElMessage.warning(r.error.message || '卡策略已保存；旧 VoWiFi 任务尚未退出，退出后再重连')
+    return true
+  }
+  // 409 VOWIFI_START_SUPERSEDED: the policy was saved, then a later operation
+  // took the device over; reloading shows what is saved now.
+  if (!r.ok && r.error?.code === 'VOWIFI_START_SUPERSEDED') {
+    ElMessage.warning(`卡策略已保存；${r.error.message || 'VoWiFi 启动已被后续操作取代'}`)
+    return true
+  }
+  return r.ok
+}
+
 const {
   local,
   networkPending,
@@ -96,7 +119,7 @@ const {
           data_strategy: next.data_strategy
         })
       : await devicesService.disableVoWiFi(props.deviceId)
-    return { ok: r.ok }
+    return { ok: notifyVoWiFiPending(r) }
   },
   async applyPhoneMode(next) {
     if (!props.deviceId) return { ok: false }
@@ -104,7 +127,7 @@ const {
       mode: next.phone_mode,
       data_strategy: next.data_strategy
     })
-    return { ok: r.ok }
+    return { ok: notifyVoWiFiPending(r) }
   },
   async applyAirplane(enabled) {
     if (!props.deviceId) return { ok: false }
