@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/iniwex5/quectel-qmi-go/pkg/qmi"
+	"github.com/yibaiba/hideck/internal/config"
 	"github.com/yibaiba/hideck/internal/volte"
 	"github.com/yibaiba/hideck/pkg/logger"
 )
@@ -274,20 +275,22 @@ func (p *Pool) AudioDevice(deviceID string) string {
 	if w == nil {
 		return ""
 	}
+	// Under the config lock: a background VoWiFi start copies w.Config.
 	if p.USBAudioUnusable(deviceID) {
-		w.Config.AudioDevice = ""
+		p.updateWorkerConfig(w, func(c *config.DeviceConfig) { c.AudioDevice = "" })
 		return ""
 	}
-	if dev := strings.TrimSpace(w.Config.AudioDevice); dev != "" {
+	cfg := p.workerConfig(w)
+	if dev := strings.TrimSpace(cfg.AudioDevice); dev != "" {
 		return dev
 	}
-	usbPath := strings.TrimSpace(w.Config.USBPath)
+	usbPath := strings.TrimSpace(cfg.USBPath)
 	if usbPath == "" {
 		return ""
 	}
 	dev, _ := findAudioDevice(usbPath)
 	if dev != "" {
-		w.Config.AudioDevice = dev
+		p.updateWorkerConfig(w, func(c *config.DeviceConfig) { c.AudioDevice = dev })
 	}
 	return dev
 }

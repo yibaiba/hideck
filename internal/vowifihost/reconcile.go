@@ -61,10 +61,7 @@ func (m *Manager) ScheduleDesiredRecover(ctx context.Context, req DesiredRecover
 	}
 	generation := req.Generation
 	if generation == 0 {
-		generation = m.CurrentLifecycleGeneration(deviceID)
-		if generation == 0 {
-			generation = m.NextLifecycleGeneration(deviceID)
-		}
+		generation = m.CurrentOrInitLifecycleGeneration(deviceID)
 	}
 
 	logger.Warn("VoWiFi 目标态恢复开始", "event", "VOWIFI_DESIRED_RECOVER", "device", deviceID, "reason", reason)

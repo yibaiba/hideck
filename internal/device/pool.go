@@ -212,6 +212,9 @@ type Pool struct {
 	mu                        sync.RWMutex
 	managedMutationMu         sync.Mutex
 	managedMutations          map[string]*managedDeviceMutation
+	voWiFiStartMu             sync.Mutex
+	voWiFiStarts              map[string]*VoWiFiStartTask
+	voWiFiStartsLive          map[*VoWiFiStartTask]struct{} // launched, command not returned yet (replaced ones too)
 	policyTransitionsMu       sync.Mutex
 	policyTransitions         map[string]*policyTransition
 	ctx                       context.Context
@@ -2250,6 +2253,58 @@ func (p *Pool) MarkLifecycleRecovery(deviceID string, phase LifecyclePhase, reas
 	p.lifecycle.BeginRecovery(deviceID, phase, reason, ttl)
 }
 
+// workerConfig is a copy of w.Config read under p.mu, the lock its writers
+// hold: paths that run beside API requests (a background VoWiFi start, a
+// call) read the policy fields from it.
+func (p *Pool) workerConfig(w *Worker) config.DeviceConfig {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return w.Config
+}
+
+// configSnapshot is the worker's config, read under the config lock when the
+// worker belongs to a pool.
+func (w *Worker) configSnapshot() config.DeviceConfig {
+	if w.Pool != nil {
+		return w.Pool.workerConfig(w)
+	}
+	return w.Config
+}
+
+// WorkerPhoneMode is the worker's phone mode read under the config lock.
+func (p *Pool) WorkerPhoneMode(deviceID string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if w := p.workers[deviceID]; w != nil {
+		return w.Config.PhoneMode
+	}
+	return ""
+}
+
+// updateWorkerConfig changes w.Config under p.mu, the config lock; a worker
+// without a pool (tests) is changed directly.
+func (p *Pool) updateWorkerConfig(w *Worker, update func(*config.DeviceConfig)) {
+	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+	}
+	update(&w.Config)
+}
+
+// SetWorkerPhoneTarget sets the worker's phone mode and data strategy under
+// p.mu and returns the previous ones.
+func (p *Pool) SetWorkerPhoneTarget(deviceID, mode, strategy string) (prevMode, prevStrategy string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[deviceID]
+	if w == nil {
+		return "", ""
+	}
+	prevMode, prevStrategy = w.Config.PhoneMode, w.Config.DataStrategy
+	w.Config.PhoneMode, w.Config.DataStrategy = mode, strategy
+	return prevMode, prevStrategy
+}
+
 // SetWorkerNetworkPolicy 在锁内同步 worker 运行时的网络策略字段（供热切换显示同步），
 // 不触发任何应用动作；返回该 worker（不存在返回 nil）。ipVersion 为空时不改。
 func (p *Pool) SetWorkerNetworkPolicy(deviceID string, networkEnabled bool, ipVersion, apn string) *Worker {
@@ -2467,7 +2522,8 @@ func (w *Worker) StartNetwork() error {
 	if class.IsLebara {
 		return ErrLebaraUKRFLocked
 	}
-	configChanged, err := nc.ApplyNetworkConfig(w.Config)
+	// Under the config lock: a background start connects data here.
+	configChanged, err := nc.ApplyNetworkConfig(w.configSnapshot())
 	if err != nil {
 		return fmt.Errorf("应用数据网络配置失败: %w", err)
 	}
@@ -2677,7 +2733,11 @@ func (p *Pool) ShutdownContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	p.voWiFiStartMu.Lock()
+	hadStarts := len(p.voWiFiStartsLive) > 0
+	p.voWiFiStartMu.Unlock()
 	// 先关闭所有 VoWiFi 应用实例（确保 XFRMI 接口和 SA/SP 被清理）
+	firstPass := p.voWiFiHost().Instances()
 	devIDs := p.voWiFiHost().InstanceIDs()
 	for _, devID := range devIDs {
 		logger.Info("正在关闭 VoWiFi", "device", devID)
@@ -2701,6 +2761,24 @@ func (p *Pool) ShutdownContext(ctx context.Context) error {
 	}
 	p.mu.RUnlock()
 	p.cancel()
+	// Starts accepted with 202 run with p.ctx, which no request waits for: let
+	// them return, then tear down a runtime one published after the list above.
+	p.voWiFiStartMu.Lock()
+	hadStarts = hadStarts || len(p.voWiFiStartsLive) > 0
+	p.voWiFiStartMu.Unlock()
+	startErr := p.waitVoWiFiStartsExited(ctx)
+	lateRuntime := false
+	for devID, inst := range p.voWiFiHost().Instances() {
+		if firstPass[devID] != inst {
+			lateRuntime = true
+			_ = p.stopVoWiFiAppForTeardown(ctx, devID, "shutdown")
+		}
+	}
+	mappingErr = errors.Join(mappingErr, startErr)
+	if hadStarts || lateRuntime {
+		// A cellular start that connected meanwhile may have added a mapping again.
+		mappingErr = errors.Join(mappingErr, p.removeAllDynamicInterfaceMappings(ctx))
+	}
 	var wg sync.WaitGroup
 	p.mu.RLock()
 	for _, w := range p.workers {

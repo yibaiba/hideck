@@ -42,9 +42,9 @@ type cardPolicyRestarterStub struct {
 	err   error
 }
 
-func (s *cardPolicyRestarterStub) RestartVoWiFiForICCID(iccid string) error {
+func (s *cardPolicyRestarterStub) RestartVoWiFiForICCID(iccid string) ([]*device.VoWiFiStartTask, error) {
 	s.iccid = iccid
-	return s.err
+	return nil, s.err
 }
 
 func (s *cardPolicyStoreStub) Get(string) (db.CardPolicy, error) {
@@ -930,9 +930,9 @@ func TestPutCardPolicyExplicitMWIRedetectReconnectsWithoutARecord(t *testing.T) 
 
 type cardPolicyRestartCounter struct{ calls int }
 
-func (s *cardPolicyRestartCounter) RestartVoWiFiForICCID(string) error {
+func (s *cardPolicyRestartCounter) RestartVoWiFiForICCID(string) ([]*device.VoWiFiStartTask, error) {
 	s.calls++
-	return nil
+	return nil, nil
 }
 
 type cardPolicyMWIRedetectorStub struct {
@@ -941,9 +941,9 @@ type cardPolicyMWIRedetectorStub struct {
 	err        error
 }
 
-func (s *cardPolicyMWIRedetectorStub) RedetectMWIForICCID(iccid string, reconnect bool) error {
+func (s *cardPolicyMWIRedetectorStub) RedetectMWIForICCID(iccid string, reconnect bool) ([]*device.VoWiFiStartTask, error) {
 	s.iccids, s.reconnects = append(s.iccids, iccid), append(s.reconnects, reconnect)
-	return s.err
+	return nil, s.err
 }
 
 // Only a switch to "on" or the redetect button clears MWI rejection records
@@ -1017,14 +1017,14 @@ type cardPolicyMWIOrderStub struct {
 	restartErr error
 }
 
-func (s *cardPolicyMWIOrderStub) RestartVoWiFiForICCID(string) error {
+func (s *cardPolicyMWIOrderStub) RestartVoWiFiForICCID(string) ([]*device.VoWiFiStartTask, error) {
 	s.calls = append(s.calls, "restart")
-	return s.restartErr
+	return nil, s.restartErr
 }
 
-func (s *cardPolicyMWIOrderStub) RedetectMWIForICCID(_ string, reconnect bool) error {
+func (s *cardPolicyMWIOrderStub) RedetectMWIForICCID(_ string, reconnect bool) ([]*device.VoWiFiStartTask, error) {
 	s.calls = append(s.calls, fmt.Sprintf("redetect reconnect=%t", reconnect))
-	return nil
+	return nil, nil
 }
 
 // With a proxy change in the same request the proxy reconnect goes first, so

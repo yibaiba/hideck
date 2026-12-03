@@ -94,6 +94,7 @@ function createVoWiFiOrCellularPresentation(
   const smsStagesReady = smsStages.every((stage) => stage.ready === true)
   const runtimeReason = (hasFailedSMSStage ? runtime?.sms_ready_reason : '')
     || runtime?.last_reason
+    || runtime?.last_error
     || ''
   const protocol = metric(t('devices.protocol'), device?.backend_mode?.toUpperCase())
   const deviceInterface = metric(t('devices.iface'), device?.interface)
@@ -140,7 +141,17 @@ function createVoWiFiOrCellularPresentation(
   let tone: OverviewConnectionPresentation['tone'] = 'is-idle'
   let title = t('overview.vowifiWait')
   let detail = runtimeReason || t('overview.noLink')
-  if (hasFailedCoreStage) {
+  if (runtime?.phase === 'retrying' && (runtime.start_pending || !device.vowifi_active)) {
+    // The runtime retries on its own after a failed attempt; show why.
+    tone = 'is-pending'
+    title = t('overview.vowifiRetrying')
+    detail = runtime.last_error || runtimeReason || t('overview.waitStages')
+  } else if ((runtime?.start_pending || runtime?.phase === 'starting') && runtime?.phase !== 'error') {
+    // A reconnect keeps the old runtime's ready stages until it is torn down.
+    tone = 'is-pending'
+    title = t('overview.vowifiConnecting')
+    detail = runtimeReason || t('overview.waitStages')
+  } else if (hasFailedCoreStage) {
     tone = 'is-failed'
     title = t('overview.vowifiFailed')
     detail = runtimeReason || t('overview.checkFailed')
@@ -168,7 +179,7 @@ function createVoWiFiOrCellularPresentation(
     title,
     detail,
     tone,
-    pathIsFlowing: device.healthy === true && device.vowifi_active === true && !hasFailedCoreStage,
+    pathIsFlowing: device.healthy === true && device.vowifi_active === true && !hasFailedCoreStage && !runtime?.start_pending,
     stages,
     metrics: Object.freeze([
       metric(t('overview.access'), 'Wi-Fi Calling', 'Wi-Fi Calling'),

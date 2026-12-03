@@ -1209,7 +1209,9 @@ func (p *Pool) keepLebaraUKRadioOffAfterSwitch(worker *Worker, snapshot esimSwit
 }
 
 func (p *Pool) enforceLebaraUKRadioOff(worker *Worker, reason string) {
+	p.mu.Lock() // the config lock: a background start reads these fields
 	applyLebaraUKRFLock(worker)
+	p.mu.Unlock()
 	p.enterAirplaneModeFromPolicy(worker, reason)
 }
 

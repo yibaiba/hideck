@@ -163,3 +163,54 @@ test('cellular with software phone off does not claim wifi calling', () => {
   assert.equal(presentation.title, '软件电话未开启')
   assert.match(presentation.detail, /蜂窝驻网/)
 })
+
+// #119 point 3 "前端显示“正在连接”，通过现有状态查询/SSE 获取真实结果" and "卡策略已保存与运行时已应用要分别说明":
+// an enabled policy whose start is still running is shown as connecting, a
+// runtime retrying after a failure shows the failure reason.
+test('pending vowifi start is shown as connecting, a retrying runtime shows its error', () => {
+  const connecting = createOverviewConnectionPresentation(device({
+    vowifi_enabled: true, vowifi_active: false,
+    vowifi_runtime: { phase: 'starting', start_pending: true, task_generation: 3 }
+  }))
+  assert.equal(connecting.tone, 'is-pending')
+  assert.equal(connecting.title, 'VoWiFi 正在连接')
+
+  const retrying = createOverviewConnectionPresentation(device({
+    vowifi_enabled: true, vowifi_active: false,
+    vowifi_runtime: { phase: 'retrying', sim_ready: true, access_ready: false,
+      last_error: 'IKE_AUTH failed: AUTHENTICATION_FAILED' }
+  }))
+  assert.equal(retrying.tone, 'is-pending')
+  assert.equal(retrying.title, 'VoWiFi 连接失败，正在重试')
+  assert.equal(retrying.detail, 'IKE_AUTH failed: AUTHENTICATION_FAILED')
+})
+
+// A start in progress arrives with every stage false (Go zero values); stages it
+// has not reached are waiting, not failed, and a reconnect that still sees the
+// old runtime's ready stages is shown as connecting.
+test('starting runtime stages wait, reconnect over old ready runtime shows connecting', () => {
+  const starting = createOverviewConnectionPresentation(device({
+    vowifi_enabled: true, vowifi_active: false,
+    vowifi_runtime: { phase: 'starting', start_pending: true, sim_ready: false, access_ready: false,
+      tunnel_ready: false, ims_ready: false, sms_ready: false, sms_mo_ready: false }
+  }))
+  assert.equal(starting.title, 'VoWiFi 正在连接')
+  assert.ok(starting.stages.every(stage => stage.ready !== false))
+
+  const reconnecting = createOverviewConnectionPresentation(device({
+    vowifi_enabled: true, vowifi_active: true,
+    vowifi_runtime: { start_pending: true, task_generation: 5, sim_ready: true, access_ready: true,
+      tunnel_ready: true, ims_ready: true, sms_mo_ready: true, sms_ready: true }
+  }))
+  assert.equal(reconnecting.title, 'VoWiFi 正在连接')
+  assert.equal(reconnecting.tone, 'is-pending')
+})
+
+// A start that failed shows its reason, not only the generic failure text.
+test('failed start shows its last error', () => {
+  const failed = createOverviewConnectionPresentation(device({
+    vowifi_enabled: true, vowifi_active: false,
+    vowifi_runtime: { phase: 'error', sim_ready: false, last_error: 'PrepareStart: SIM not ready' }
+  }))
+  assert.equal(failed.detail, 'PrepareStart: SIM not ready')
+})

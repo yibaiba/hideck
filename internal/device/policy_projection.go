@@ -96,9 +96,9 @@ func withConnectHoldRF(cfg config.DeviceConfig) config.DeviceConfig {
 	return cfg
 }
 
-func clearConnectHoldRF(w *Worker) {
+func (p *Pool) clearConnectHoldRF(w *Worker) {
 	if w != nil {
-		w.Config.ConnectHoldRF = false
+		p.updateWorkerConfig(w, func(c *config.DeviceConfig) { c.ConnectHoldRF = false })
 	}
 }
 
@@ -125,12 +125,12 @@ func (p *Pool) holdRadioOffOnConnect(w *Worker, reason string) {
 	ctrl, ok := w.Backend.(backend.OperatingModeController)
 	if !ok {
 		logger.Warn("设备不支持射频控制，无法在连接期暂扣射频", "device", w.ID, "reason", reason)
-		clearConnectHoldRF(w)
+		p.clearConnectHoldRF(w)
 		return
 	}
 	if cur, err := ctrl.GetOperatingMode(p.ctx); err == nil && isPersistFlightOperatingMode(cur) {
 		logger.Info("连接期射频已处于飞行，保持暂扣", "device", w.ID, "reason", reason)
-		clearConnectHoldRF(w)
+		p.clearConnectHoldRF(w)
 		return
 	}
 	if err := ctrl.SetOperatingMode(p.ctx, backend.ModeRFOff); err != nil {
@@ -142,7 +142,7 @@ func (p *Pool) holdRadioOffOnConnect(w *Worker, reason string) {
 		}
 		return
 	}
-	clearConnectHoldRF(w)
+	p.clearConnectHoldRF(w)
 	logger.Info("连接期已暂扣射频", "device", w.ID, "reason", reason)
 }
 
@@ -153,7 +153,7 @@ func (p *Pool) applyAfterQMIControlReady(worker *Worker, reason string) {
 		return
 	}
 	if worker.CurrentICCID() != "" {
-		clearConnectHoldRF(worker)
+		p.clearConnectHoldRF(worker)
 		p.resolveAndApplyPolicy(worker, reason)
 		return
 	}

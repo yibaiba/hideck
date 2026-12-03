@@ -1,13 +1,11 @@
 import { ref, watch, type Ref } from 'vue'
 import type { CardPolicy } from '../types/api'
+import { savedButNotApplied } from '../utils/cardPolicyResult'
 
 type EditablePolicyFields = Pick<CardPolicy, 'ip_version' | 'apn' | 'vowifi_upstream_proxy_id' | 'local_phone_override' | 'mwi_mode'>
 type SaveResult = { ok: boolean; error?: { message?: string; code?: string } }
 
 export const CARD_POLICY_SAVED_RESTART_FAILED = 'card_policy_saved_restart_failed'
-// Error codes for a saved policy whose follow-up action failed start with this
-// prefix; the UI reloads the policy instead of reverting the field.
-const CARD_POLICY_SAVED_PREFIX = 'card_policy_saved_'
 
 export function useCardPolicyFields(
   source: Ref<CardPolicy | null>,
@@ -76,7 +74,7 @@ export function useCardPolicyFields(
     pending.value = null
     if (!result.ok) {
       const code = result.error?.code || ''
-      if (code.startsWith(CARD_POLICY_SAVED_PREFIX)) onChanged?.()
+      if (savedButNotApplied(code)) onChanged?.()
       else restore(field)
       error.value = result.error?.message || '策略保存失败'
       errorCode.value = code
@@ -101,7 +99,7 @@ export function useCardPolicyFields(
       error.value = result.error?.message || '重新检测失败'
       errorCode.value = result.error?.code || ''
       errorField.value = 'mwi_mode'
-      if (errorCode.value.startsWith(CARD_POLICY_SAVED_PREFIX)) onChanged?.()
+      if (savedButNotApplied(errorCode.value)) onChanged?.()
       return
     }
     mwiMode.value = 'on'

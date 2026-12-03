@@ -1,4 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import { createLatestRequestGate } from '../utils/latestRequestGate'
 import { isWifiCallingEnabled, phoneModeCampsOnCell } from '../utils/phoneMode'
 
 // 卡策略三开关镜像（不含 ip/apn——那两项仅在独立"卡策略"页编辑）
@@ -10,7 +11,10 @@ export type PolicyMirror = {
   data_strategy?: string    // "always" | "on_demand"
 }
 
-export type ToggleResult = { ok: boolean }
+// resync: the policy was saved but the runtime did not do what was asked
+// (see utils/cardPolicyResult); the saved policy is reloaded through onChanged
+// instead of keeping the requested values or reverting them.
+export type ToggleResult = { ok: boolean; resync?: boolean }
 
 // 执行器接收开关目标值 enabled 与互斥后的完整目标镜像 next。
 // live 消费方只用 enabled（调设备动作端点）；stored 消费方 PUT 整个 next 三元组。
@@ -92,6 +96,12 @@ export function useCardPolicyToggles(
     airplane_enabled: false
   })
 
+  // A response that comes back after a later action started leaves the
+  // switches to that action; one that saved reloads the saved policy. A failure
+  // reverts to the saved policy as last loaded (source), not to the values
+  // before it: an earlier action may have reloaded them meanwhile.
+  const gate = createLatestRequestGate()
+
   const networkPending = ref(false)
   const networkFailed = ref(false)
   const vowifiPending = ref(false)
@@ -120,11 +130,20 @@ export function useCardPolicyToggles(
     const val = rawVal as boolean
     networkPending.value = true
     networkFailed.value = false
+    const ticket = gate.begin()
     const next = nextMirror(local.value, 'network_enabled', val)
     const result = await executors.applyNetwork(val, next)
     networkPending.value = false
+    if (!ticket.isCurrent()) {
+      if (result.ok) executors.onChanged?.() // a later action owns the switches
+      return
+    }
+    if (result.resync) {
+      executors.onChanged?.()
+      return
+    }
     if (!result.ok) {
-      local.value.network_enabled = !val
+      local.value.network_enabled = source.value ? source.value.network_enabled : !val
       networkFailed.value = true
       return
     }
@@ -138,11 +157,20 @@ export function useCardPolicyToggles(
     const val = rawVal as boolean
     vowifiPending.value = true
     vowifiFailed.value = false
+    const ticket = gate.begin()
     const next = nextMirror(local.value, 'vowifi_enabled', val)
     const result = await executors.applyVoWiFi(val, next)
     vowifiPending.value = false
+    if (!ticket.isCurrent()) {
+      if (result.ok) executors.onChanged?.() // a later action owns the switches
+      return
+    }
+    if (result.resync) {
+      executors.onChanged?.()
+      return
+    }
     if (!result.ok) {
-      local.value.vowifi_enabled = !val
+      local.value.vowifi_enabled = source.value ? source.value.vowifi_enabled : !val
       vowifiFailed.value = true
       return
     }
@@ -156,11 +184,20 @@ export function useCardPolicyToggles(
     const val = rawVal as boolean
     airplanePending.value = true
     airplaneFailed.value = false
+    const ticket = gate.begin()
     const next = nextMirror(local.value, 'airplane_enabled', val)
     const result = await executors.applyAirplane(val, next)
     airplanePending.value = false
+    if (!ticket.isCurrent()) {
+      if (result.ok) executors.onChanged?.() // a later action owns the switches
+      return
+    }
+    if (result.resync) {
+      executors.onChanged?.()
+      return
+    }
     if (!result.ok) {
-      local.value.airplane_enabled = !val
+      local.value.airplane_enabled = source.value ? source.value.airplane_enabled : !val
       airplaneFailed.value = true
       return
     }
@@ -205,6 +242,7 @@ export function useCardPolicyToggles(
   async function applyPhoneSettings(next: PolicyMirror) {
     phoneModePending.value = true
     phoneModeFailed.value = false
+    const ticket = gate.begin()
     const prev = { ...local.value }
     local.value.phone_mode = next.phone_mode
     local.value.data_strategy = next.data_strategy
@@ -213,12 +251,28 @@ export function useCardPolicyToggles(
     local.value.vowifi_enabled = next.vowifi_enabled
     const result = await executors.applyPhoneMode(next)
     phoneModePending.value = false
+    // The values written ahead of the response go back to the saved policy
+    // when it fails.
+    const saved = source.value ?? prev
+    const revert = () => {
+      local.value.phone_mode = saved.phone_mode ?? 'wifi'
+      local.value.data_strategy = saved.data_strategy ?? 'on_demand'
+      local.value.network_enabled = saved.network_enabled
+      local.value.airplane_enabled = saved.airplane_enabled
+      local.value.vowifi_enabled = saved.vowifi_enabled
+    }
+    if (!ticket.isCurrent()) {
+      // A later action owns the switches: reload what is saved, which also
+      // drops this request's optimistic values, instead of writing them back.
+      executors.onChanged?.()
+      return
+    }
+    if (result.resync) {
+      executors.onChanged?.()
+      return
+    }
     if (!result.ok) {
-      local.value.phone_mode = prev.phone_mode
-      local.value.data_strategy = prev.data_strategy
-      local.value.network_enabled = prev.network_enabled
-      local.value.airplane_enabled = prev.airplane_enabled
-      local.value.vowifi_enabled = prev.vowifi_enabled
+      revert()
       phoneModeFailed.value = true
       return
     }

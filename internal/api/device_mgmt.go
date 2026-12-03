@@ -498,6 +498,9 @@ type voWiFiRuntimeDTO struct {
 	MWIVoiceOld        int       `json:"mwi_voice_old,omitempty"`
 	MWIAccount         string    `json:"mwi_account,omitempty"`
 	MWIUpdatedAt       time.Time `json:"mwi_updated_at,omitempty"`
+	// StartPending: an enable or reconnect this service registered (API, call, automatic task) is still running.
+	StartPending   bool   `json:"start_pending"`
+	TaskGeneration uint64 `json:"task_generation,omitempty"`
 }
 
 func runtimeStateToDTO(st runtimehost.State, status modem.DeviceStatus) *voWiFiRuntimeDTO {
@@ -535,13 +538,53 @@ func runtimeStateSnapshotToDTO(st runtimehost.State, status modem.DeviceStatus) 
 func (s *Server) getVoWiFiRuntimeDTO(deviceID string) *voWiFiRuntimeDTO {
 	st, ok := s.pool.GetVoWiFiRuntimeState(deviceID)
 	if !ok {
-		return nil
+		return s.attachVoWiFiStart(nil, deviceID)
 	}
 	status := modem.DeviceStatus{}
 	if w := s.pool.GetWorker(deviceID); w != nil {
 		status = w.ProjectDeviceStatus()
 	}
-	return s.attachVoWiFiMWI(runtimeStateToDTO(st, status), deviceID)
+	return s.attachVoWiFiStart(s.attachVoWiFiMWI(runtimeStateToDTO(st, status), deviceID), deviceID)
+}
+
+// attachVoWiFiStart marks a runtime whose registered start is still running, and
+// reports one with phase "starting" before the runtime records any state.
+func (s *Server) attachVoWiFiStart(dto *voWiFiRuntimeDTO, deviceID string) *voWiFiRuntimeDTO {
+	if s == nil || s.pool == nil {
+		return dto
+	}
+	generation, since, pending := s.pool.VoWiFiStartPendingSince(deviceID)
+	// A snapshot from before the start was registered (a queued SSE frame, the
+	// state a reconnect broadcasts as it begins) is the previous run's. IMS
+	// readiness while the start runs is treated as an old instance's too (one
+	// still being torn down): cellular calling, whose IMS can register before
+	// the start command returns, shows "starting" until it does. Neither is
+	// shown under the new task number; the start's own progress and errors are.
+	if pending && dto != nil && (dto.UpdatedAt.Before(since) || dto.IMSReady) {
+		dto = s.attachVoWiFiMWI(&voWiFiRuntimeDTO{DeviceID: deviceID}, deviceID) // the card's MWI stays
+	}
+	if dto != nil && dto.Phase == "" {
+		// A start that has not recorded any state yet, or one that failed
+		// before it did; an empty phase otherwise stays empty, as in main.
+		switch {
+		case dto.LastError != "":
+			dto.Phase = "error"
+		case pending || s.pool.VoWiFiInUse(deviceID):
+			dto.Phase = "starting"
+		}
+		if dto.DeviceID == "" {
+			dto.DeviceID = deviceID
+		}
+	}
+	if !pending {
+		return dto
+	}
+	if dto == nil {
+		dto = &voWiFiRuntimeDTO{DeviceID: deviceID, Phase: "starting"}
+	}
+	dto.StartPending = true
+	dto.TaskGeneration = generation
+	return dto
 }
 
 func (s *Server) getWiFiCallingHealth(deviceID string) *device.WiFiCallingHealthSnapshot {
@@ -740,6 +783,9 @@ type overviewStreamEmitVersion struct {
 	SMSReady              bool
 	SMSMOReady            bool
 	LastErrorClass        string
+	LastError             string
+	StartPending          bool
+	TaskGeneration        uint64
 	LebaraIdentityStatus  string
 	LebaraIdentityMessage string
 }
@@ -765,6 +811,9 @@ func newOverviewStreamEmitVersion(item deviceMgmtOverviewLiteItem) overviewStrea
 		v.SMSReady = item.VoWiFiRuntime.SMSReady
 		v.SMSMOReady = item.VoWiFiRuntime.SMSMOReady
 		v.LastErrorClass = item.VoWiFiRuntime.LastErrorClass
+		v.LastError = item.VoWiFiRuntime.LastError
+		v.StartPending = item.VoWiFiRuntime.StartPending
+		v.TaskGeneration = item.VoWiFiRuntime.TaskGeneration
 	}
 	return v
 }
@@ -2960,7 +3009,7 @@ func (s *Server) useDeviceMgmtSetFlightMode(c businessContext) {
 		}
 	}
 
-	if s.pool.IsVoWiFiActive(id) && !device.PhoneModeCampsOnCell(worker.Config.PhoneMode) {
+	if s.pool.VoWiFiInUse(id) && !device.PhoneModeCampsOnCell(worker.Config.PhoneMode) {
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "WiFi calling 正在接管射频，请先关掉软件电话或改成蜂窝/VoLTE"})
 		return
 	}
@@ -2977,9 +3026,16 @@ func (s *Server) useDeviceMgmtSetFlightMode(c businessContext) {
 	}
 	// 同步 w.Config，使概览即时反映飞行/在线模式（setWorkerFlightMode 只切硬件不碰 Config）。
 	s.pool.SetWorkerAirplanePolicy(id, flightModeEnabled)
-	if flightModeEnabled && worker.Config.PhoneMode == "cellular" && s.pool.IsVoWiFiActive(id) {
+	if flightModeEnabled && worker.Config.PhoneMode == "cellular" && s.pool.VoWiFiInUse(id) {
 		// 先停 IMS 再关射频；RestoreRadioAfterVoWiFi 看到 airplane 后不会把射频拉回 Online。
-		_ = s.pool.StopVoWiFiRuntimeForCellularIdle(id)
+		// A start no longer holds the management lock, so the old task may
+		// still own the modem here: do not switch the radio under it.
+		if err := s.pool.StopVoWiFiRuntimeForCellularIdle(id); err != nil {
+			logger.Warn("开飞行前停止 VoWiFi 失败，未切换射频", "device", id, "err", err)
+			c.JSON(http.StatusConflict, gin.H{"status": "error", "code": "VOWIFI_OLD_TASK_EXITING",
+				"message": "飞行模式已保存，但旧 VoWiFi 任务尚未退出，运行时未应用，请稍后重试: " + err.Error()})
+			return
+		}
 	}
 
 	operatingMode, flightMode, err := setWorkerFlightMode(businessRequestContext(c), worker, flightModeEnabled)
@@ -3140,44 +3196,50 @@ func (s *Server) handleDeviceMgmtReconnectVoWiFi(c *gin.Context) {
 }
 
 func (s *Server) useDeviceMgmtReconnectVoWiFi(c businessContext) {
+	// The reconnect is registered under the locks; its wait runs after they are released.
+	if start := s.reconnectVoWiFiLocked(c); start != nil {
+		s.respondVoWiFiStart(c, start)
+	}
+}
+
+func (s *Server) reconnectVoWiFiLocked(c businessContext) *voWiFiStart {
 	releaseOperation, allowed := s.acquireBusinessMutation(c)
 	if !allowed {
-		return
+		return nil
 	}
 	defer releaseOperation()
 
 	id := deviceIDParam(c)
 	if id == "" || s == nil || s.pool == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "设备参数无效"})
-		return
+		return nil
 	}
 	releaseMutation := s.pool.AcquireManagedDeviceMutation(id)
 	defer releaseMutation()
 	if s.pool.IsESIMSwitching(id) {
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "设备正在切换 SIM，暂不能重连 VoWiFi"})
-		return
+		return nil
 	}
 
 	// 验证设备存在（硬件/传输配置仍在 config.yaml）
 	md, err := config.GetDeviceByID(id)
 	if err != nil || md == nil {
 		c.JSON(http.StatusNotFound, gin.H{"status": "error", "message": "设备配置不存在"})
-		return
+		return nil
 	}
 
 	// VoWiFi 开关已跟卡走、只存在于运行时投影。门禁读 worker 的有效策略；
 	// 无 worker 时跳过友好门禁，交由 RestartVoWiFi 报告底层错误。
 	if worker := s.pool.GetWorker(id); worker != nil && !worker.Config.VoWiFiEnabled {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "设备未开启 VoWiFi，无法重连"})
-		return
+		return nil
 	}
 
-	if err := s.pool.RestartVoWiFi(id); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "VoWiFi 重连失败: " + err.Error()})
-		return
+	return &voWiFiStart{
+		task:      s.pool.RestartVoWiFiAsync(id, "api_reconnect", false),
+		message:   "已触发 VoWiFi 重连",
+		errPrefix: "VoWiFi 重连失败: ",
 	}
-
-	c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "已触发 VoWiFi 重连"})
 }
 
 // handleDeviceMgmtOverviewStreamSingle 给前端管理的概览信息提供带有动态刷新的 SSE 推流（仅针对选中的单个设备）
@@ -3279,7 +3341,7 @@ func (s *Server) handleDeviceMgmtOverviewStreamSingle(c *gin.Context) {
 			s.applyLifecycleToOverviewLiteItem(&item, nil, *md)
 		}
 		if stateSnapshot != nil {
-			item.VoWiFiRuntime = s.attachVoWiFiMWI(runtimeStateSnapshotToDTO(*stateSnapshot, status), deviceID)
+			item.VoWiFiRuntime = s.attachVoWiFiStart(s.attachVoWiFiMWI(runtimeStateSnapshotToDTO(*stateSnapshot, status), deviceID), deviceID)
 		}
 
 		trafficCh = trafficStream.sync(item)

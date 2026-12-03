@@ -104,6 +104,12 @@ async function withEsimBusyRetry<T>(fn: () => Promise<T>) {
   throw lastErr instanceof Error ? lastErr : new Error('eSIM operation failed after retries')
 }
 
+// 202: the policy is saved and the start keeps running; the connection result
+// arrives through the device state, not this response.
+function voWiFiStartResult(httpStatus: number) {
+  return { pending: httpStatus === 202 }
+}
+
 export const devicesService = {
   listManaged(signal?: AbortSignal) {
     return callService(async () => {
@@ -189,8 +195,8 @@ export const devicesService = {
   },
   enableVoWiFi(id: string, opts?: { mode?: string; data_strategy?: string }) {
     return callService(async () => {
-      await api.patch(`/devices/${id}/vowifi`, { enabled: true, ...opts })
-      return true
+      const res = await api.patch(`/devices/${id}/vowifi`, { enabled: true, ...opts })
+      return voWiFiStartResult(res.status)
     })
   },
   disableVoWiFi(id: string) {
@@ -201,8 +207,8 @@ export const devicesService = {
   },
   reconnectVoWiFi(id: string) {
     return callService(async () => {
-      await api.post(`/devices/${id}/vowifi/actions/reconnect`)
-      return true
+      const res = await api.post(`/devices/${id}/vowifi/actions/reconnect`)
+      return voWiFiStartResult(res.status)
     })
   },
   startE911Websheet(id: string) {

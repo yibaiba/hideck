@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -65,7 +66,15 @@ func (s *Server) useDeviceNetworkPatch(c businessContext) {
 		apn := trimmedOptionalString(req.APN)
 		effectiveIPVersion := ""
 		effectiveAPN := ""
-		_, _, err = s.patchCardPolicyForDevice(deviceID, func(p *db.CardPolicy) {
+		workerPhoneMode := s.pool.WorkerPhoneMode(deviceID)
+		_, _, err = s.patchCardPolicyForDeviceChecked(deviceID, func(p *db.CardPolicy) error {
+			// WiFi calling, running or starting, holds the radio off; data
+			// cannot take it over. Refused before saving, by the mode being
+			// saved or the worker's (they can differ): nothing changes, as for
+			// a plain data start.
+			if (!device.PhoneModeCampsOnCell(p.PhoneMode) || !device.PhoneModeCampsOnCell(workerPhoneMode)) && s.pool.VoWiFiInUse(deviceID) {
+				return errDataBlockedByWiFiCalling
+			}
 			applyNetworkEnableToCardPolicy(p)
 			if ipVersion != "" {
 				p.IPVersion = ipVersion
@@ -75,7 +84,12 @@ func (s *Server) useDeviceNetworkPatch(c businessContext) {
 			}
 			effectiveIPVersion = p.IPVersion
 			effectiveAPN = p.APN
+			return nil
 		})
+		if errors.Is(err, errDataBlockedByWiFiCalling) {
+			c.JSON(http.StatusConflict, gin.H{"status": "error", "message": err.Error()})
+			return
+		}
 		if err != nil {
 			writeCardPolicyMutationError(c, err)
 			return
@@ -103,28 +117,35 @@ func (s *Server) handleDeviceVoWiFiPatch(c *gin.Context) {
 }
 
 func (s *Server) useDeviceVoWiFiPatch(c businessContext) {
+	// The start is registered under the locks; its wait runs after they are released.
+	if start := s.patchDeviceVoWiFiLocked(c); start != nil {
+		s.respondVoWiFiStart(c, start)
+	}
+}
+
+func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 	releaseOperation, allowed := s.acquireBusinessMutation(c)
 	if !allowed {
-		return
+		return nil
 	}
 	defer releaseOperation()
 
 	var req enabledPatchRequest
 	if err := c.ShouldBindJSON(&req); err != nil || req.Enabled == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "enabled 为必填项"})
-		return
+		return nil
 	}
 
 	deviceID := deviceIDParam(c)
 	if deviceID == "" || s == nil || s.pool == nil {
 		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "设备参数无效"})
-		return
+		return nil
 	}
 	releaseMutation := s.pool.AcquireManagedDeviceMutation(deviceID)
 	defer releaseMutation()
 	if s.pool.IsESIMSwitching(deviceID) {
 		c.JSON(http.StatusConflict, gin.H{"status": "error", "message": "设备正在切换 SIM，暂不能修改通话模式"})
-		return
+		return nil
 	}
 
 	if *req.Enabled {
@@ -179,31 +200,41 @@ func (s *Server) useDeviceVoWiFiPatch(c businessContext) {
 			return nil
 		}); err != nil {
 			writeCardPolicyMutationError(c, err)
-			return
+			return nil
 		}
 		// 同步 w.Config，使概览即时切到 VoWiFi 模式面板（EnableVoWiFi 不碰 Config）。
-		w = s.pool.GetWorker(deviceID)
 		prevMode, prevStrategy := "", ""
-		if w != nil {
-			prevMode = w.Config.PhoneMode
+		if w = s.pool.GetWorker(deviceID); w != nil {
+			// Under the config lock: a background start reads these fields.
+			prevMode, prevStrategy = s.pool.SetWorkerPhoneTarget(deviceID, mode, strategy)
 			if prevMode == "" {
 				prevMode = "wifi"
 			}
-			prevStrategy = w.Config.DataStrategy
 			if prevStrategy == "" {
 				prevStrategy = "on_demand"
 			}
-			w.Config.PhoneMode = mode
-			w.Config.DataStrategy = strategy
 		}
 		s.pool.SetWorkerVoWiFiPolicy(deviceID, true)
+		// Voice moving between software IMS and the modem (native VoLTE, modem
+		// voice): the old software IMS task, whoever started it, exits before
+		// the handoff and before the new mode touches the radio or data. A
+		// modem target checks every time: a retry after a 409 finds the worker
+		// already in the new mode.
+		handoff := modemOwnsVoice(mode) || (mode != prevMode && modemOwnsVoice(prevMode))
+		if handoff {
+			if err := s.pool.StopSoftwareIMSForHandoff(deviceID); err != nil {
+				logger.Warn("VoWiFi 改目标：旧软件 IMS 任务未退出，不交接", "device", deviceID, "prev_mode", prevMode, "mode", mode, "err", err)
+				writeVoWiFiOldTaskExiting(c, deviceID, err)
+				return nil
+			}
+		}
 		if w := s.pool.GetWorker(deviceID); w != nil && device.IsModemVoiceMode(w.Config.PhoneMode) {
 			if err := s.pool.ApplyCurrentCardPolicy(deviceID, "api_enable_modem_voice"); err != nil {
 				c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": err.Error()})
-				return
+				return nil
 			}
 			c.JSON(http.StatusOK, gin.H{"status": "ok", "message": "正在准备模组直拨音频", "device": deviceID})
-			return
+			return nil
 		}
 		if w := s.pool.GetWorker(deviceID); w != nil && device.IsNativeVoLTEMode(w.Config.PhoneMode) {
 			if err := s.pool.ApplyCurrentCardPolicy(deviceID, "api_enable_native_volte"); err != nil {
@@ -215,16 +246,13 @@ func (s *Server) useDeviceVoWiFiPatch(c businessContext) {
 				"message": "VoLTE 已设置，会驻网并由模组原生 IMS 打电话。打开「网络」才会走上网流量",
 				"device":  deviceID,
 			})
-			return
+			return nil
 		}
 		if w := s.pool.GetWorker(deviceID); w != nil && w.Config.PhoneMode == "cellular" && w.Config.DataStrategy != "always" {
 			if err := s.pool.StopVoWiFiRuntimeForCellularIdle(deviceID); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"status":  "error",
-					"message": "切换蜂窝模式失败: " + err.Error(),
-					"device":  deviceID,
-				})
-				return
+				// The policy is saved; the old task did not exit.
+				writeVoWiFiOldTaskExiting(c, deviceID, err)
+				return nil
 			}
 			message := "蜂窝模式已设置，会正常驻网。打开「网络」后才会走流量"
 			if w.Config.NetworkEnabled {
@@ -235,42 +263,59 @@ func (s *Server) useDeviceVoWiFiPatch(c businessContext) {
 				"message": message,
 				"device":  deviceID,
 			})
-			return
+			return nil
 		}
 		modeChanged := mode != prevMode
 		strategyChanged := strategy != prevStrategy
-		if s.pool.IsVoWiFiActive(deviceID) && (modeChanged || strategyChanged) {
-			if err := s.pool.RestartVoWiFi(deviceID); err != nil {
-				c.JSON(http.StatusInternalServerError, gin.H{
-					"status":  "error",
-					"message": "切换通话模式失败: " + err.Error(),
-					"device":  deviceID,
-				})
-				return
+		if modeChanged || strategyChanged {
+			// Pending before active: a reconnect publishes its runtime before it
+			// leaves the registry, so one of the two reads sees it.
+			_, pending := s.pool.VoWiFiStartPending(deviceID)
+			active := s.pool.IsVoWiFiActive(deviceID)
+			inFlight := s.pool.VoWiFiStartInFlight(deviceID)
+			busy := s.pool.VoWiFiLifecycleBusy(deviceID)
+			logger.Info("VoWiFi 通话目标变化", "device", deviceID, "prev_mode", prevMode, "mode", mode,
+				"prev_strategy", prevStrategy, "strategy", strategy, "active", active, "pending", pending, "in_flight", inFlight, "lifecycle_busy", busy)
+			// A registered start or reconnect (one that tore its runtime down
+			// meanwhile), or a start or recover the pool launched itself, is not
+			// reused for a changed target: a restart cancels it, waits for the
+			// old task to exit and starts the new target. After a handoff the
+			// old task has exited: the full enable below hands voice over.
+			if !handoff && (active || pending || inFlight || busy) {
+				return &voWiFiStart{
+					task:      s.pool.RestartVoWiFiAsync(deviceID, "phone_mode_change", true),
+					message:   "通话模式已切换",
+					errPrefix: "切换通话模式失败: ",
+					saved:     true,
+				}
 			}
-			c.JSON(http.StatusOK, gin.H{
-				"status":  "ok",
-				"message": "通话模式已切换",
-				"device":  deviceID,
-			})
-			return
+			// No runtime: the full enable below queues behind a start the pool
+			// launched itself, as in main (a start this service launched was
+			// refused above).
 		}
-		s.useVoWiFiEnableLocked(c, deviceID)
-		return
+		return s.startVoWiFiLocked(c, deviceID)
 	}
 
 	// 落库：仅清 vowifi_enabled=false，保留 airplane_enabled（用户飞行意图）。
 	if err := s.checkModemVoiceModeChange(deviceID, ""); err != nil {
 		writeCardPolicyMutationError(c, err)
-		return
+		return nil
 	}
 	// 关闭 VoWiFi 后 DisableVoWiFi 会按当前卡策略重投影：之前是飞行则回飞行，否则回在线。
 	if _, _, err := s.patchCardPolicyForDevice(deviceID, vowifiDisablePolicyMutation); err != nil {
 		writeCardPolicyMutationError(c, err)
-		return
+		return nil
 	}
 	s.pool.SetWorkerVoWiFiPolicy(deviceID, false)
-	s.useVoWiFiDisableLocked(c, deviceID)
+	s.useVoWiFiDisableLocked(c, deviceID, true)
+	return nil
+}
+
+var errDataBlockedByWiFiCalling = errors.New("VoWiFi 运行中，无法启动数据网络，什么都没有改")
+
+// modemOwnsVoice reports a phone mode whose calls the modem carries instead of software IMS.
+func modemOwnsVoice(mode string) bool {
+	return device.IsNativeVoLTEMode(mode) || device.IsModemVoiceMode(mode)
 }
 
 // vowifiEnablePolicyMutation 开 VoWiFi 的落库副作用：只置 vowifi，飞行意图保持不变。

@@ -566,7 +566,7 @@ func (w *Worker) ensureQMIRegistration(ctx context.Context, requiredForData bool
 	ctx, cancel := context.WithTimeout(ctx, qmiRegistrationTimeout(requiredForData))
 	defer cancel()
 
-	return ensureQMIRegistration(ctx, w.ID, w.Config, w.QMICore, ctrl, qmiRegistrationOptions{
+	return ensureQMIRegistration(ctx, w.ID, w.configSnapshot(), w.QMICore, ctrl, qmiRegistrationOptions{
 		Gentle:             !requiredForData,
 		SuppressRadioCycle: w.IsOperatorScanActive,
 		ShouldAbort:        w.shouldAbortCellularRegistration,

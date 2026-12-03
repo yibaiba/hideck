@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/gin-gonic/gin"
 	"github.com/yibaiba/hideck/internal/config"
@@ -25,11 +27,11 @@ type cardPolicyStore interface {
 }
 
 type cardPolicyVoWiFiRestarter interface {
-	RestartVoWiFiForICCID(string) error
+	RestartVoWiFiForICCID(string) ([]*device.VoWiFiStartTask, error)
 }
 
 type cardPolicyMWIRedetector interface {
-	RedetectMWIForICCID(iccid string, reconnect bool) error
+	RedetectMWIForICCID(iccid string, reconnect bool) ([]*device.VoWiFiStartTask, error)
 }
 
 type databaseCardPolicyStore struct{}
@@ -142,10 +144,12 @@ func (s *Server) handlePutCardPolicy(c *gin.Context) {
 }
 
 func (s *Server) usePutCardPolicy(c businessContext) {
-	releaseOperation, allowed := s.acquireBusinessMutation(c)
+	acquired, allowed := s.acquireBusinessMutation(c)
 	if !allowed {
 		return
 	}
+	// Released early too, before waiting for the reconnects this request registers.
+	releaseOperation := sync.OnceFunc(acquired)
 	defer releaseOperation()
 
 	iccid := c.Param("iccid")
@@ -285,46 +289,115 @@ func (s *Server) usePutCardPolicy(c businessContext) {
 		}
 	}
 
+	var restarts []*device.VoWiFiStartTask
 	if proxyChanged {
-		if err := s.restartVoWiFiForCardPolicy(pol.ICCID); err != nil {
+		tasks, err := s.restartVoWiFiForCardPolicy(pol.ICCID)
+		if err != nil {
 			reconnectFailed(err, "upstream_proxy_id", pol.VowifiUpstreamProxyID, "proxy_changed", true)
 			return
 		}
+		restarts = append(restarts, tasks...)
 	}
 	// The card's local MWI backoff is cleared in the host-held state before an
 	// MWI reconnect, so the new runtime starts from it; after a proxy reconnect
 	// the wake reaches the new runtime. A network wait or MWI stop state still
 	// applies.
-	if redetectMWI {
-		if err := s.redetectMWIForCardPolicy(pol.ICCID, mwiReconnect); err != nil {
+	// With a proxy change the MWI reset waits for that reconnect, as it did
+	// when the reconnect was synchronous: an old runtime still exiting could
+	// otherwise record a new backoff for the new one.
+	mwiAfterProxy := redetectMWI && proxyChanged
+	if redetectMWI && !mwiAfterProxy {
+		tasks, err := s.redetectMWIForCardPolicy(pol.ICCID, mwiReconnect)
+		if err != nil {
+			reconnectFailed(err, "redetect_mwi", true)
+			return
+		}
+		restarts = append(restarts, tasks...)
+	}
+	if len(restarts) == 0 && !mwiAfterProxy {
+		c.JSON(http.StatusOK, pol)
+		return
+	}
+
+	// As the reconnect endpoint: wait within the budget outside the business
+	// lock and its MBN read lease; 200 once every restart returned, 202 while
+	// one still runs, 409 when a later operation took one over.
+	releaseOperation()
+	ctx, cancel := context.WithTimeout(businessRequestContext(c), voWiFiStartWaitBudget)
+	defer cancel()
+	pending := make([]gin.H, 0, len(restarts))
+	for _, task := range restarts {
+		err := s.pool.WaitVoWiFiStart(ctx, task)
+		logger.Info("卡策略保存后的 WiFi calling 重连结果", "iccid", pol.ICCID, "device", task.DeviceID, "generation", task.Generation, "err", err)
+		switch {
+		case err == nil:
+		case errors.Is(err, device.ErrVoWiFiStartPending):
+			pending = append(pending, gin.H{"device": task.DeviceID, "task_generation": task.Generation})
+		case errors.Is(err, device.ErrVoWiFiStartSuperseded):
+			c.JSON(http.StatusConflict, gin.H{
+				"status":  "error",
+				"code":    "VOWIFI_START_SUPERSEDED",
+				"message": "卡策略已保存，WiFi calling 重连被后续操作取代，运行时以后续操作为准: " + err.Error(),
+				"policy":  pol,
+			})
+			return
+		case errors.Is(err, device.ErrVoWiFiOldTaskExiting):
+			c.JSON(http.StatusConflict, gin.H{
+				"status":  "error",
+				"code":    "VOWIFI_OLD_TASK_EXITING",
+				"message": "卡策略已保存，但旧 VoWiFi 任务尚未退出，运行时未应用，请稍后重试: " + err.Error(),
+				"policy":  pol,
+			})
+			return
+		default:
+			reconnectFailed(err, "device", task.DeviceID, "generation", task.Generation)
+			return
+		}
+	}
+	// Not while the proxy reconnect still runs: the old runtime may still
+	// record a backoff, and the reconnect may yet fail.
+	if mwiAfterProxy && len(pending) == 0 {
+		if _, err := s.redetectMWIForCardPolicy(pol.ICCID, false); err != nil {
 			reconnectFailed(err, "redetect_mwi", true)
 			return
 		}
 	}
-
+	if len(pending) > 0 {
+		message := "卡策略已保存，WiFi calling 正在重连，连接结果见设备状态"
+		if mwiAfterProxy {
+			message += "；语音信箱提示没有重新检测，连上后请再点一次"
+		}
+		c.JSON(http.StatusAccepted, gin.H{
+			"status":  "pending",
+			"message": message,
+			"policy":  pol,
+			"tasks":   pending,
+		})
+		return
+	}
 	c.JSON(http.StatusOK, pol)
 }
 
-func (s *Server) restartVoWiFiForCardPolicy(iccid string) error {
+func (s *Server) restartVoWiFiForCardPolicy(iccid string) ([]*device.VoWiFiStartTask, error) {
 	if s.cardPolicyRestarter != nil {
 		return s.cardPolicyRestarter.RestartVoWiFiForICCID(iccid)
 	}
 	if s.pool == nil {
-		return errors.New("设备池未初始化")
+		return nil, errors.New("设备池未初始化")
 	}
 	return s.pool.RestartVoWiFiForICCID(iccid)
 }
 
-func (s *Server) redetectMWIForCardPolicy(iccid string, reconnect bool) error {
+func (s *Server) redetectMWIForCardPolicy(iccid string, reconnect bool) ([]*device.VoWiFiStartTask, error) {
 	if s.cardPolicyMWIRedetector != nil {
 		return s.cardPolicyMWIRedetector.RedetectMWIForICCID(iccid, reconnect)
 	}
 	if s.pool == nil {
 		// Only tests run without a pool; resetting nothing is not a failure.
 		if !reconnect {
-			return nil
+			return nil, nil
 		}
-		return errors.New("设备池未初始化")
+		return nil, errors.New("设备池未初始化")
 	}
 	return s.pool.RedetectMWIForICCID(iccid, reconnect)
 }
