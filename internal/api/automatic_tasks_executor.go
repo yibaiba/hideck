@@ -171,7 +171,7 @@ func (e *automaticTaskExecutor) prepareVoWiFi(ctx context.Context, task automati
 		return fmt.Errorf("enable VoWiFi: %w", err)
 	}
 	// The start runs with the pool lifecycle; the task only waits for it.
-	start, err := e.server.pool.FollowOrStartVoWiFi(task.DeviceID, "automatic_task")
+	start, err := e.server.pool.FollowOrStartVoWiFi(ctx, task.DeviceID, "automatic_task")
 	if err == nil {
 		err = e.server.pool.WaitVoWiFiStart(ctx, start)
 	}
@@ -217,7 +217,7 @@ func (e *automaticTaskExecutor) restoreEnvironment(request automaticTaskRestore)
 		return nil
 	}
 	// The start runs with the pool lifecycle; the restore only waits for it.
-	start, err := e.server.pool.FollowOrStartVoWiFi(request.DeviceID, "automatic_task_restore")
+	start, err := e.server.pool.FollowOrStartVoWiFi(nil, request.DeviceID, "automatic_task_restore") // nil: the pool context, as before
 	if err != nil {
 		return err
 	}

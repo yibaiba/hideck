@@ -553,7 +553,16 @@ func (s *Server) attachVoWiFiStart(dto *voWiFiRuntimeDTO, deviceID string) *voWi
 	if s == nil || s.pool == nil {
 		return dto
 	}
-	generation, pending := s.pool.VoWiFiStartPending(deviceID)
+	generation, since, pending := s.pool.VoWiFiStartPendingSince(deviceID)
+	// A snapshot from before the start was registered (a queued SSE frame, the
+	// state a reconnect broadcasts as it begins) is the previous run's. IMS
+	// readiness while the start runs is treated as an old instance's too (one
+	// still being torn down): cellular calling, whose IMS can register before
+	// the start command returns, shows "starting" until it does. Neither is
+	// shown under the new task number; the start's own progress and errors are.
+	if pending && dto != nil && (dto.UpdatedAt.Before(since) || dto.IMSReady) {
+		dto = s.attachVoWiFiMWI(&voWiFiRuntimeDTO{DeviceID: deviceID}, deviceID) // the card's MWI stays
+	}
 	if dto != nil && dto.Phase == "" {
 		// A start that has not recorded any state yet, or one that failed
 		// before it did; an empty phase otherwise stays empty, as in main.
@@ -3023,7 +3032,8 @@ func (s *Server) useDeviceMgmtSetFlightMode(c businessContext) {
 		// still own the modem here: do not switch the radio under it.
 		if err := s.pool.StopVoWiFiRuntimeForCellularIdle(id); err != nil {
 			logger.Warn("开飞行前停止 VoWiFi 失败，未切换射频", "device", id, "err", err)
-			c.JSON(http.StatusInternalServerError, gin.H{"status": "error", "message": "飞行模式已保存，但停止 VoWiFi 失败，射频未切换，请稍后重试: " + err.Error()})
+			c.JSON(http.StatusConflict, gin.H{"status": "error", "code": "VOWIFI_OLD_TASK_EXITING",
+				"message": "飞行模式已保存，但旧 VoWiFi 任务尚未退出，运行时未应用，请稍后重试: " + err.Error()})
 			return
 		}
 	}

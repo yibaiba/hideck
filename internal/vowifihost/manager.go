@@ -200,6 +200,10 @@ func (m *Manager) WaitLifecycleIdle(ctx context.Context, deviceID string) error 
 	return m.lifecycleController().WaitIdle(ctx, deviceID)
 }
 
+func (m *Manager) LifecycleBusy(deviceID string) bool {
+	return m.lifecycleController().Busy(deviceID)
+}
+
 func (m *Manager) NextLifecycleGeneration(deviceID string) uint64 {
 	return m.lifecycleController().NextGeneration(deviceID)
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/iniwex5/vowifi-go/runtimehost/voicehost"
 	"github.com/yibaiba/hideck/internal/cardpolicy"
+	"github.com/yibaiba/hideck/internal/config"
 	"github.com/yibaiba/hideck/pkg/logger"
 )
 
@@ -76,7 +77,7 @@ func (p *Pool) EnsureCellularData(ctx context.Context, deviceID string) error {
 	if w == nil {
 		return fmt.Errorf("设备 %s 不存在", deviceID)
 	}
-	if w.Config.AirplaneEnabled {
+	if p.workerConfig(w).AirplaneEnabled {
 		return fmt.Errorf("飞行模式已开启，无法开启蜂窝数据")
 	}
 	nc := w.NetworkController()
@@ -102,14 +103,24 @@ func (p *Pool) EnsureCellularData(ctx context.Context, deviceID string) error {
 
 func (p *Pool) PrepareCellularCall(ctx context.Context, deviceID string) error {
 	w := p.GetWorker(deviceID)
-	if w == nil || w.Config.PhoneMode != "cellular" {
+	if w == nil {
 		return nil
 	}
-	if w.Config.AirplaneEnabled {
+	cfg := p.workerConfig(w) // under the config lock: API requests change it meanwhile
+	if cfg.PhoneMode != "cellular" {
+		return nil
+	}
+	if cfg.AirplaneEnabled {
 		return fmt.Errorf("飞行模式已开启，无法拨号")
 	}
+	// A disable or switch during the data connect retires the call: it does
+	// not start software IMS again.
+	_, owned := p.voWiFiStartOwner(ctx, deviceID)
 	if err := p.EnsureCellularData(ctx, deviceID); err != nil {
 		return err
+	}
+	if err := owned(); err != nil {
+		return fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", err)
 	}
 	logger.Info("蜂窝模式：拨号前确认软件 IMS", "device", deviceID)
 	return p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call")
@@ -126,7 +137,7 @@ func (p *Pool) startSoftwareIMSForCall(ctx context.Context, deviceID, reason str
 	err := ctx.Err()
 	var task *VoWiFiStartTask
 	if err == nil {
-		task, err = p.FollowOrStartVoWiFi(deviceID, reason)
+		task, err = p.FollowOrStartVoWiFi(ctx, deviceID, reason)
 	}
 	if err == nil {
 		// The deadline covers the connection, not the checks before it.
@@ -189,12 +200,20 @@ func (p *Pool) SimulateCallWithCellularData(
 	if err := p.AuthorizeOutboundCall(ctx, deviceID, req.Callee); err != nil {
 		return nil, err
 	}
-	cellular := w != nil && w.Config.PhoneMode == "cellular"
-	onDemand := cellular && w.Config.DataStrategy != "always"
+	var cfg config.DeviceConfig
+	if w != nil {
+		cfg = p.workerConfig(w) // under the config lock: API requests change it meanwhile
+	}
+	cellular := w != nil && cfg.PhoneMode == "cellular"
+	onDemand := cellular && cfg.DataStrategy != "always"
 
 	if cellular {
+		_, owned := p.voWiFiStartOwner(ctx, deviceID)
 		if err := p.EnsureCellularData(ctx, deviceID); err != nil {
 			return nil, err
+		}
+		if err := owned(); err != nil {
+			return nil, fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", err)
 		}
 		logger.Info("蜂窝模式：数据已连通，确认软件 IMS", "device", deviceID)
 		if err := p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call"); err != nil {

@@ -99,8 +99,10 @@ func (p *Pool) resolveAndApplyPolicy(worker *Worker, reason string) policyApplyR
 	if err := validate(); err != nil {
 		return policyApplyResult{ICCID: iccid, Reason: "owner_changed", Err: err}
 	}
+	p.mu.Lock() // the config lock: a background start reads these fields
 	applyPolicyToWorker(worker, pol, class)
 	effective := worker.Config
+	p.mu.Unlock()
 	logger.Info("已投影卡策略", "device", worker.ID, "iccid", iccid,
 		"network", effective.NetworkEnabled, "vowifi", effective.VoWiFiEnabled,
 		"airplane", effective.AirplaneEnabled, "reason", reason)

@@ -2556,13 +2556,13 @@ paths:
         '400':
           $ref: '#/components/responses/ErrorMessage'
         '409':
-          description: 等待期间被关闭、重连、切卡、重启或删除等后续操作取代（code 为 VOWIFI_START_SUPERSEDED），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段），或设置已保存但旧 VoWiFi 任务尚未退出（code 为 VOWIFI_OLD_TASK_EXITING，此时没有登记新任务），或本服务登记的开启/重连尚未返回且没有运行实例、或已停止的运行时尚未退出时请求改变实际生效的通话模式或数据策略（运行实例之后排着的开启或重连会被新目标的重连取代，不回 409）（code 为 VOWIFI_START_IN_PROGRESS，什么都没有改；服务自己发起的自动启动和恢复不在此列，新目标照基线排在它后面）
+          description: 准备或等待期间被关闭、重连、切卡、重启或删除等后续操作取代（code 为 VOWIFI_START_SUPERSEDED，设置已保存），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段），或设置已保存但旧 VoWiFi 任务尚未退出、运行时未应用（code 为 VOWIFI_OLD_TASK_EXITING：开启时旧任务仍在退出，此时没有登记新任务；或改变通话模式、数据策略时，旧任务被取消后未在期限内退出；或关闭时旧任务未在期限内退出）
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/VoWiFiStartResponse'
         '500':
-          description: 启动或重连失败；登记后的命令失败时带 device 和 task_generation
+          description: 启动、重连或关闭失败；登记后的命令失败时带 device 和 task_generation。卡策略已保存之后软件 IMS 开启或关闭失败时，code 为 card_policy_saved_vowifi_failed，message 写明设置已保存及运行时的情况（运行时未应用，或 VoWiFi 已停止、只是本地资源清理失败），客户端应重新读取卡策略
           content:
             application/json:
               schema:
@@ -2596,7 +2596,7 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorMessage'
         '409':
-          description: 等待期间被后续操作取代（code 为 VOWIFI_START_SUPERSEDED），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段）
+          description: 等待期间被后续操作取代（code 为 VOWIFI_START_SUPERSEDED），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段），或旧任务被取消后未在期限内退出、重连未执行（code 为 VOWIFI_OLD_TASK_EXITING）
           content:
             application/json:
               schema:
@@ -6601,7 +6601,7 @@ components:
           type: string
         code:
           type: string
-          description: 被后续操作取代时为 VOWIFI_START_SUPERSEDED；MBN 操作进行中时为 MBN_BUSY；旧任务尚未退出时为 VOWIFI_OLD_TASK_EXITING；启动进行中请求改目标时为 VOWIFI_START_IN_PROGRESS
+          description: 被后续操作取代时为 VOWIFI_START_SUPERSEDED；MBN 操作进行中时为 MBN_BUSY；旧任务尚未退出时为 VOWIFI_OLD_TASK_EXITING；设置 VoWiFi 启停时卡策略已保存、运行时失败为 card_policy_saved_vowifi_failed
         error:
           type: string
           description: code 为 MBN_BUSY 时的错误信息

@@ -1060,7 +1060,7 @@ func (s *Server) handleSMSDelivery(c *gin.Context) {
 
 // handleVoWiFiDisable 禁用 VoWiFi，保留当前射频/网络状态
 func (s *Server) handleVoWiFiDisableLocked(c *gin.Context, deviceID string) {
-	s.useVoWiFiDisableLocked(c, deviceID)
+	s.useVoWiFiDisableLocked(c, deviceID, false)
 }
 
 // handleStatusDetail 返回单个设备的详细状态

@@ -214,6 +214,14 @@ func (lifecycle *deviceLifecycle) acquireRun(ctx context.Context, cmd LifecycleC
 // lifecycle command ended first; that command may still own the modem.
 var ErrPreviousCommandRunning = errors.New("VoWiFi 前一个操作尚未结束")
 
+// Busy reports a lifecycle command running for the device now.
+func (c *LifecycleController) Busy(deviceID string) bool {
+	if c == nil {
+		return false
+	}
+	return len(c.device(strings.TrimSpace(deviceID)).runSlot) > 0
+}
+
 // WaitIdle returns once no lifecycle command runs for the device, or with an
 // error when ctx ends first.
 func (c *LifecycleController) WaitIdle(ctx context.Context, deviceID string) error {

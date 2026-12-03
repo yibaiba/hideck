@@ -47,11 +47,18 @@ func TestRedetectMWIForICCIDTouchesOnlyRunningRuntimesOfTheCard(t *testing.T) {
 				host.RuntimeStore().SetInstance(dev.id, &runtimehost.Instance{})
 			}
 		}
-		if err := pool.RedetectMWIForICCID("89490200000000000019F", reconnect); err != nil {
+		tasks, err := pool.RedetectMWIForICCID("89490200000000000019F", reconnect)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := pool.RedetectMWIForICCID("", reconnect); err != nil {
+		if _, err := pool.RedetectMWIForICCID("", reconnect); err != nil {
 			t.Fatal(err)
+		}
+		// The restarts run in the background now; wait for them before counting.
+		for _, task := range tasks {
+			if err := pool.WaitVoWiFiStart(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
 		}
 		mu.Lock()
 		sort.Strings(restarted)

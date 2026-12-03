@@ -3,13 +3,16 @@ package device
 import (
 	"context"
 	"errors"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/iniwex5/vowifi-go/runtimehost"
+	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/config"
+	mbimcore "github.com/yibaiba/hideck/internal/mbim"
 	"github.com/yibaiba/hideck/internal/vowifihost"
 )
 
@@ -54,7 +57,7 @@ func waitSignal(t *testing.T, ch <-chan struct{}, what string) {
 func startVoWiFiUnderMutation(t *testing.T, p *Pool) *VoWiFiStartTask {
 	t.Helper()
 	release := p.AcquireManagedDeviceMutation("dev-1")
-	task, err := p.StartVoWiFiAsync("dev-1", "test")
+	task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "test")
 	release()
 	if err != nil || task == nil {
 		t.Fatalf("StartVoWiFiAsync = %v, %v", task, err)
@@ -288,7 +291,7 @@ func TestStartVoWiFiAsyncLeavesRunningRuntime(t *testing.T) {
 	p.voWiFiHost().RuntimeStore().SetInstance("dev-1", &runtimehost.Instance{})
 	// A runtime that runs was started under some generation.
 	generation := p.voWiFiHost().NextLifecycleGeneration("dev-1")
-	task, err := p.StartVoWiFiAsync("dev-1", "test")
+	task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "test")
 	if err != nil {
 		t.Fatalf("StartVoWiFiAsync on a running runtime = %v", err)
 	}
@@ -495,12 +498,12 @@ func TestStartVoWiFiAsyncWaitsOutRetiredCommand(t *testing.T) {
 	old := startVoWiFiUnderMutation(t, p)
 	waitSignal(t, entered, "enable run")
 	p.voWiFiHost().InvalidateRuntime("dev-1", "test_change")
-	if _, err := p.StartVoWiFiAsync("dev-1", "retry"); !errors.Is(err, ErrVoWiFiOldTaskExiting) {
+	if _, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "retry"); !errors.Is(err, ErrVoWiFiOldTaskExiting) {
 		t.Fatalf("StartVoWiFiAsync while the retired command runs = %v, want ErrVoWiFiOldTaskExiting", err)
 	}
 	close(release)
 	waitSignal(t, old.done, "retired command return")
-	if task, err := p.StartVoWiFiAsync("dev-1", "retry"); err != nil || task == nil {
+	if task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "retry"); err != nil || task == nil {
 		t.Fatalf("StartVoWiFiAsync after the retired command returned = %v, %v", task, err)
 	}
 }
@@ -545,5 +548,266 @@ func TestStartSoftwareIMSForCallWithCanceledContextStartsNothing(t *testing.T) {
 	case <-b.entered:
 		t.Fatal("a canceled call ran a start")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// pausedCellularPreparation installs a cellular "always" worker whose data
+// connect blocks until release is closed, as the maintainer's 12-02 check did
+// with fakeController.connectHook.
+func pausedCellularPreparation(t *testing.T, p *Pool) (connecting <-chan struct{}, release chan struct{}) {
+	t.Helper()
+	entered := make(chan struct{}, 1)
+	release = make(chan struct{})
+	fc := &fakeController{connectHook: func() {
+		entered <- struct{}{}
+		<-release
+	}}
+	p.workers["dev-1"] = &Worker{ID: "dev-1", netOverride: fc,
+		Config: config.DeviceConfig{ID: "dev-1", PhoneMode: "cellular", DataStrategy: "always"}}
+	return entered, release
+}
+
+// Maintainer 12-02 problem 1 "在准备尚未完成、任务尚未登记时取消拨号 ctx，再放行准备":
+// the call returns canceled and no start is registered or run.
+func TestStartSoftwareIMSForCallCanceledDuringPreparationRegistersNothing(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	b := installBlockingVoWiFiStart(p)
+	connecting, release := pausedCellularPreparation(t, p)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- p.startSoftwareIMSForCall(ctx, "dev-1", "cellular_call") }()
+	waitSignal(t, connecting, "cellular data connect")
+	cancel()
+	close(release)
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("startSoftwareIMSForCall = %v, want context.Canceled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("startSoftwareIMSForCall did not return")
+	}
+	if _, pending := p.VoWiFiStartPending("dev-1"); pending {
+		t.Fatal("a call canceled during the preparation registered a start")
+	}
+	select {
+	case <-b.entered:
+		t.Fatal("a call canceled during the preparation ran a start")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Maintainer 12-02 problem 1 "暂停准备后先执行 host.Disable，等关闭返回，再放行旧准备":
+// the old call is superseded and does not register with the generation the
+// disable moved to.
+func TestStartVoWiFiAsyncDisabledDuringPreparationIsSuperseded(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	b := installBlockingVoWiFiStart(p)
+	connecting, release := pausedCellularPreparation(t, p)
+	type outcome struct {
+		task *VoWiFiStartTask
+		err  error
+	}
+	result := make(chan outcome, 1)
+	go func() {
+		task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "test")
+		result <- outcome{task, err}
+	}()
+	waitSignal(t, connecting, "cellular data connect")
+	if err := p.voWiFiHost().Disable(context.Background(), "dev-1", "test_disable", false); err != nil {
+		t.Fatalf("Disable = %v", err)
+	}
+	close(release)
+	select {
+	case got := <-result:
+		if got.task != nil || !errors.Is(got.err, ErrVoWiFiStartSuperseded) {
+			t.Fatalf("StartVoWiFiAsync = %+v, %v; want nil, ErrVoWiFiStartSuperseded", got.task, got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartVoWiFiAsync did not return")
+	}
+	if generation, pending := p.VoWiFiStartPending("dev-1"); pending {
+		t.Fatalf("the superseded call registered a start with generation %d", generation)
+	}
+	select {
+	case <-b.entered:
+		t.Fatal("the superseded call ran a start")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Maintainer 12-02 decision 2 "旧任务确实未交还资源或停止超时时可以明确报冲突": a
+// restart for a changed target whose old start does not exit in time reports
+// ErrVoWiFiOldTaskExiting, not a plain failure.
+func TestRestartVoWiFiAsyncReportsOldTaskThatDoesNotExit(t *testing.T) {
+	previous := voWiFiStopWaitTimeout
+	voWiFiStopWaitTimeout = 100 * time.Millisecond
+	defer func() { voWiFiStopWaitTimeout = previous }()
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	entered := make(chan struct{}, 2)
+	release := make(chan struct{})
+	defer close(release)
+	p.voWiFiHost().LifecycleControllerForTest().TestRun = func(ctx context.Context, cmd vowifihost.LifecycleCommand) error {
+		entered <- struct{}{}
+		<-release // ignores the cancel, like a runner that does not exit
+		return ctx.Err()
+	}
+	startVoWiFiUnderMutation(t, p)
+	waitSignal(t, entered, "enable run")
+	task := p.RestartVoWiFiAsync("dev-1", "phone_mode_change", true)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := p.WaitVoWiFiStart(ctx, task); !errors.Is(err, ErrVoWiFiOldTaskExiting) {
+		t.Fatalf("WaitVoWiFiStart = %v, want ErrVoWiFiOldTaskExiting", err)
+	}
+}
+
+// Maintainer 12-02 problem 1 "关闭后旧请求不能重新拉起" on the dial entry: a
+// disable while the call connects cellular data retires the call, which then
+// starts no software IMS.
+func TestPrepareCellularCallDisabledDuringDataConnectStartsNothing(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	b := installBlockingVoWiFiStart(p)
+	connecting, release := pausedCellularPreparation(t, p)
+	result := make(chan error, 1)
+	go func() { result <- p.PrepareCellularCall(context.Background(), "dev-1") }()
+	waitSignal(t, connecting, "cellular data connect")
+	if err := p.voWiFiHost().Disable(context.Background(), "dev-1", "test_disable", false); err != nil {
+		t.Fatalf("Disable = %v", err)
+	}
+	close(release)
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrVoWiFiStartSuperseded) {
+			t.Fatalf("PrepareCellularCall = %v, want ErrVoWiFiStartSuperseded", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("PrepareCellularCall did not return")
+	}
+	if _, pending := p.VoWiFiStartPending("dev-1"); pending {
+		t.Fatal("the retired call registered a start")
+	}
+	select {
+	case <-b.entered:
+		t.Fatal("the retired call ran a start")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+// Maintainer 12-02 problem 2: a background start's PrepareStart and the API's
+// policy writes run at once (他的复现："并发调用 p.PrepareStart(...) 与
+// p.SetWorkerNetworkPolicy(...)，go test -race 实际报告"). Under -race this
+// reports nothing once the start reads a snapshot under the config lock.
+func TestPrepareStartReadsConfigUnderTheConfigLock(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	p.workers["dev-1"] = &Worker{ID: "dev-1", Config: config.DeviceConfig{ID: "dev-1", PhoneMode: "wifi", VoWiFiEnabled: true}}
+	done := make(chan struct{})
+	writes := make(chan struct{})
+	go func() {
+		defer close(writes)
+		for i := 0; ; i++ {
+			select {
+			case <-done:
+				return
+			default:
+			}
+			p.SetWorkerNetworkPolicy("dev-1", i%2 == 0, "", "")
+			p.SetWorkerPhoneTarget("dev-1", "wifi", "on_demand")
+			// A failing background start's recovery reads the flag PrepareStart sets.
+			p.restoreNetworkAfterVoWiFiStartupFailure("race", "dev-1", p.GetWorker("dev-1"))
+		}
+	}()
+	for i := 0; i < 200; i++ {
+		_, _ = p.PrepareStart(context.Background(), "dev-1", "race", "")
+		_ = p.PrepareCellularCall(context.Background(), "dev-1") // the dial entry reads the mode too
+	}
+	close(done)
+	<-writes
+}
+
+// radioRestoreBackend runs a hook while the teardown turns the radio back on.
+type radioRestoreBackend struct {
+	*workerStatusBackendStub
+	onSetMode func()
+}
+
+func (b radioRestoreBackend) SetOperatingMode(ctx context.Context, mode backend.OperatingMode) error {
+	if b.onSetMode != nil {
+		b.onSetMode()
+	}
+	return b.workerStatusBackendStub.SetOperatingMode(ctx, mode)
+}
+
+// Maintainer 12-02 issue 2: the teardown reads the policy under the config
+// lock, and a data strategy changed to always while it turns the radio back on
+// keeps the data connection.
+func TestRestoreRadioAfterVoWiFiRereadsDataStrategyBeforeDisconnect(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	net := &fakeController{connected: true}
+	w := &Worker{ID: "dev-1", netOverride: net,
+		Config: config.DeviceConfig{ID: "dev-1", PhoneMode: "cellular", DataStrategy: "on_demand"}}
+	w.state.Identity.ICCID = "8963000000000000001"
+	w.state.Identity.IMSI = "515660000000001"
+	w.Backend = radioRestoreBackend{
+		workerStatusBackendStub: &workerStatusBackendStub{mode: backend.BackendQMI, opMode: backend.ModeRFOff},
+		onSetMode: func() {
+			p.updateWorkerConfig(w, func(c *config.DeviceConfig) { c.DataStrategy = "always" })
+		},
+	}
+	p.workers[w.ID] = w
+
+	if err := p.RestoreRadioAfterVoWiFi(w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !net.connected {
+		t.Fatal("the teardown disconnected data after the strategy changed to always")
+	}
+}
+
+// Maintainer 12-02 issue 2: a background start connects data through
+// StartNetwork, which hands the network config to the controller and to the
+// registration step; both read it under the config lock while API requests
+// change the policy.
+func TestStartNetworkReadsConfigUnderTheConfigLock(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	events := []string{}
+	w := &Worker{ID: "dev-1", Pool: p, netOverride: &fakeController{},
+		Backend:  &startNetworkMBIMBackendStub{events: &events, serving: &backend.ServingSystem{RegStatus: 1, PSAttached: true}},
+		MBIMCore: &mbimcore.Manager{},
+		Config:   config.DeviceConfig{ID: "dev-1", DeviceBackend: backend.BackendMBIM, PhoneMode: "cellular", NetworkEnabled: true}}
+	w.state.Identity.ICCID = "8963000000000000001"
+	w.state.Identity.IMSI = "515660000000001"
+	p.workers[w.ID] = w
+	done := make(chan struct{})
+	started := make(chan struct{})
+	writes := make(chan struct{})
+	go func() {
+		defer close(writes)
+		for i := 0; ; i++ {
+			p.SetWorkerNetworkPolicy("dev-1", true, []string{"v4", "v6"}[i%2], "")
+			if i == 0 {
+				close(started) // the reads below overlap the writes even on one CPU
+			}
+			select {
+			case <-done:
+				return
+			default:
+			}
+		}
+	}()
+	defer func() { close(done); <-writes }()
+	<-started
+	for i := 0; i < 50; i++ {
+		runtime.Gosched() // let the writer run between reads on one CPU too
+		if err := w.StartNetwork(); err != nil {
+			t.Fatalf("StartNetwork() = %v", err)
+		}
 	}
 }

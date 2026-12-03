@@ -33,6 +33,9 @@ type VoWiFiStartTask struct {
 	Generation uint64
 	Restart    bool
 	cmd        vowifihost.LifecycleCommand
+	// registeredAt orders the task against runtime states (State.UpdatedAt):
+	// an earlier state belongs to what ran before it.
+	registeredAt time.Time
 	// done closes when the lifecycle command returns.
 	done chan struct{}
 	err  error
@@ -42,8 +45,12 @@ type VoWiFiStartTask struct {
 // connection: the checks and the registration run now, the lifecycle command
 // runs with the pool context, and the caller waits with WaitVoWiFiStart. A nil
 // task means nothing runs in the background (native VoLTE, cellular idle).
-func (p *Pool) StartVoWiFiAsync(deviceID, reason string) (*VoWiFiStartTask, error) {
+// ctx is the caller's: canceling it before the registration starts nothing.
+func (p *Pool) StartVoWiFiAsync(ctx context.Context, deviceID, reason string) (*VoWiFiStartTask, error) {
 	deviceID = strings.TrimSpace(deviceID)
+	if ctx == nil {
+		ctx = p.ctx
+	}
 	host := p.voWiFiHost()
 	p.voWiFiStartMu.Lock()
 	task := p.runningVoWiFiStartLocked(deviceID, false)
@@ -60,17 +67,25 @@ func (p *Pool) StartVoWiFiAsync(deviceID, reason string) (*VoWiFiStartTask, erro
 			"retired_command_live", retiredLive, "stopped_runtime", stopped)
 		return nil, fmt.Errorf("%w: 设备 %s", ErrVoWiFiOldTaskExiting, deviceID)
 	}
+	// The start belongs to the lifecycle generation, Worker and SIM it began
+	// with: a disable, reconnect or switch during the preparation retires it.
+	// Keep the current generation, as captureVoWiFiReadyStart does: a desired
+	// recover already queued with it must still report its result (OnResult
+	// clears inFlight), and any later takeover advances it anyway.
+	generation, owned := p.voWiFiStartOwner(ctx, deviceID)
 	// As in main, cellular "always" data comes up here, before the command:
 	// the command's own EnsureCellularData then finds it connected.
-	submit, err := p.prepareVoWiFiEnable(deviceID)
+	submit, err := p.prepareVoWiFiEnable(ctx, deviceID, owned)
 	if err != nil || !submit {
 		return nil, err
 	}
 
-	// A new start must not show the previous attempt's failure. Done before
-	// the pool-wide registry lock: it waits for this device's state lock.
-	host.ClearIdleStartupState(deviceID)
 	p.voWiFiStartMu.Lock()
+	if err := owned(); err != nil {
+		p.voWiFiStartMu.Unlock()
+		logger.Info("VoWiFi 开启在准备期间被取消或取代，不登记", "device", deviceID, "generation", generation, "reason", reason, "err", err)
+		return nil, err
+	}
 	if task := p.runningVoWiFiStartLocked(deviceID, false); task != nil {
 		p.voWiFiStartMu.Unlock()
 		logger.Info("VoWiFi 开启复用进行中的启动", "device", deviceID, "generation", task.Generation, "reason", reason)
@@ -79,10 +94,6 @@ func (p *Pool) StartVoWiFiAsync(deviceID, reason string) (*VoWiFiStartTask, erro
 	// A running runtime or a start the pool launched itself is not
 	// short-cut: the enable queues behind it and the controller deduplicates
 	// in its slot, as main's EnableVoWiFi does.
-	// Keep the current generation, as captureVoWiFiReadyStart does: a desired
-	// recover already queued with it must still report its result (OnResult
-	// clears inFlight), and any later takeover advances it anyway.
-	generation := host.CurrentOrInitLifecycleGeneration(deviceID)
 	task = p.registerVoWiFiStartLocked(vowifihost.LifecycleCommand{
 		DeviceID:   deviceID,
 		Kind:       vowifihost.LifecycleCommandEnable,
@@ -90,6 +101,10 @@ func (p *Pool) StartVoWiFiAsync(deviceID, reason string) (*VoWiFiStartTask, erro
 		Generation: generation,
 	})
 	p.voWiFiStartMu.Unlock()
+	// A new start must not show the previous attempt's failure: cleared once
+	// it is registered, outside the pool-wide registry lock (it waits for this
+	// device's state lock).
+	host.ClearIdleStartupState(deviceID)
 	p.launchVoWiFiStart(task, reason)
 	return task, nil
 }
@@ -140,6 +155,45 @@ func (p *Pool) VoWiFiStartInFlight(deviceID string) bool {
 	return (inst != nil && inst.Stopped()) || (live && inst == nil)
 }
 
+// voWiFiStartOwner captures the lifecycle generation, Worker and SIM identity
+// a start begins with; owned reports the caller's cancel, or
+// ErrVoWiFiStartSuperseded once any of them changed.
+func (p *Pool) voWiFiStartOwner(ctx context.Context, deviceID string) (uint64, func() error) {
+	if ctx == nil {
+		ctx = p.ctx
+	}
+	host := p.voWiFiHost()
+	generation := host.CurrentOrInitLifecycleGeneration(deviceID)
+	worker := p.GetWorker(deviceID)
+	simGeneration := worker.SIMIdentityGeneration()
+	return generation, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		current := p.GetWorker(deviceID)
+		if host.CurrentLifecycleGeneration(deviceID) != generation || current != worker ||
+			current.SIMIdentityGeneration() != simGeneration {
+			return ErrVoWiFiStartSuperseded
+		}
+		return nil
+	}
+}
+
+// VoWiFiLifecycleBusy reports a lifecycle command running for the device,
+// including a start or recover the pool launched itself.
+func (p *Pool) VoWiFiLifecycleBusy(deviceID string) bool {
+	return p.voWiFiHost().LifecycleBusy(strings.TrimSpace(deviceID))
+}
+
+// StopSoftwareIMSForHandoff stops software IMS, whoever started it, and waits
+// for it to exit before voice moves to or from the modem (native VoLTE, modem
+// voice); the radio is left to what is applied next.
+func (p *Pool) StopSoftwareIMSForHandoff(deviceID string) error {
+	stopCtx, cancel := p.voWiFiStopContext()
+	defer cancel()
+	return p.voWiFiHost().StopOrDrain(stopCtx, strings.TrimSpace(deviceID), "phone_mode_handoff", false)
+}
+
 // stoppedRuntime reports a runtime that has been stopped but not exited yet,
 // from one read of the instance.
 func stoppedRuntime(host *vowifihost.Manager, deviceID string) bool {
@@ -149,7 +203,7 @@ func stoppedRuntime(host *vowifihost.Manager, deviceID string) bool {
 
 // FollowOrStartVoWiFi returns the device's registered start, nil for a
 // running runtime, or a new start; the caller waits with WaitVoWiFiStart.
-func (p *Pool) FollowOrStartVoWiFi(deviceID, reason string) (*VoWiFiStartTask, error) {
+func (p *Pool) FollowOrStartVoWiFi(ctx context.Context, deviceID, reason string) (*VoWiFiStartTask, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	p.voWiFiStartMu.Lock()
 	task := p.runningVoWiFiStartLocked(deviceID, false)
@@ -160,7 +214,7 @@ func (p *Pool) FollowOrStartVoWiFi(deviceID, reason string) (*VoWiFiStartTask, e
 	if task != nil || p.voWiFiHost().Active(deviceID) {
 		return task, nil
 	}
-	return p.StartVoWiFiAsync(deviceID, reason)
+	return p.StartVoWiFiAsync(ctx, deviceID, reason)
 }
 
 // VoWiFiInUse reports a running runtime, a start in progress or a launched
@@ -183,13 +237,20 @@ func (p *Pool) VoWiFiInUse(deviceID string) bool {
 // VoWiFiStartPending reports the generation of a start this pool registered
 // and is still running for the device.
 func (p *Pool) VoWiFiStartPending(deviceID string) (uint64, bool) {
+	generation, _, pending := p.VoWiFiStartPendingSince(deviceID)
+	return generation, pending
+}
+
+// VoWiFiStartPendingSince is VoWiFiStartPending with the time the start was
+// registered; a runtime state updated before it is not this start's.
+func (p *Pool) VoWiFiStartPendingSince(deviceID string) (uint64, time.Time, bool) {
 	p.voWiFiStartMu.Lock()
 	defer p.voWiFiStartMu.Unlock()
 	task := p.runningVoWiFiStartLocked(strings.TrimSpace(deviceID), false)
 	if task == nil {
-		return 0, false
+		return 0, time.Time{}, false
 	}
-	return task.Generation, true
+	return task.Generation, task.registeredAt, true
 }
 
 func (p *Pool) liveVoWiFiCommandLocked(deviceID string) bool {
@@ -212,11 +273,12 @@ func (p *Pool) runningVoWiFiStartLocked(deviceID string, restart bool) *VoWiFiSt
 
 func (p *Pool) registerVoWiFiStartLocked(cmd vowifihost.LifecycleCommand) *VoWiFiStartTask {
 	task := &VoWiFiStartTask{
-		DeviceID:   cmd.DeviceID,
-		Generation: cmd.Generation,
-		Restart:    cmd.Kind == vowifihost.LifecycleCommandRestart,
-		cmd:        cmd,
-		done:       make(chan struct{}),
+		DeviceID:     cmd.DeviceID,
+		Generation:   cmd.Generation,
+		Restart:      cmd.Kind == vowifihost.LifecycleCommandRestart,
+		cmd:          cmd,
+		registeredAt: time.Now(),
+		done:         make(chan struct{}),
 	}
 	if p.voWiFiStarts == nil {
 		p.voWiFiStarts = make(map[string]*VoWiFiStartTask)
@@ -317,6 +379,10 @@ func (p *Pool) voWiFiStartResult(task *VoWiFiStartTask) error {
 	// A start that failed on its own keeps its error, even when a later
 	// operation has taken the device over since.
 	if task.err != nil && !errors.Is(task.err, context.Canceled) {
+		// The old command or its runtime did not exit within the restart's wait.
+		if vowifihost.IsOldTaskRunning(task.err) {
+			return fmt.Errorf("%w: %w", ErrVoWiFiOldTaskExiting, task.err)
+		}
 		return task.err
 	}
 	// A takeover cancels the command (context.Canceled) or makes it return

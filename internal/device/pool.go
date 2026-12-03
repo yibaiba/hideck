@@ -2253,6 +2253,58 @@ func (p *Pool) MarkLifecycleRecovery(deviceID string, phase LifecyclePhase, reas
 	p.lifecycle.BeginRecovery(deviceID, phase, reason, ttl)
 }
 
+// workerConfig is a copy of w.Config read under p.mu, the lock its writers
+// hold: paths that run beside API requests (a background VoWiFi start, a
+// call) read the policy fields from it.
+func (p *Pool) workerConfig(w *Worker) config.DeviceConfig {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return w.Config
+}
+
+// configSnapshot is the worker's config, read under the config lock when the
+// worker belongs to a pool.
+func (w *Worker) configSnapshot() config.DeviceConfig {
+	if w.Pool != nil {
+		return w.Pool.workerConfig(w)
+	}
+	return w.Config
+}
+
+// WorkerPhoneMode is the worker's phone mode read under the config lock.
+func (p *Pool) WorkerPhoneMode(deviceID string) string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if w := p.workers[deviceID]; w != nil {
+		return w.Config.PhoneMode
+	}
+	return ""
+}
+
+// updateWorkerConfig changes w.Config under p.mu, the config lock; a worker
+// without a pool (tests) is changed directly.
+func (p *Pool) updateWorkerConfig(w *Worker, update func(*config.DeviceConfig)) {
+	if p != nil {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+	}
+	update(&w.Config)
+}
+
+// SetWorkerPhoneTarget sets the worker's phone mode and data strategy under
+// p.mu and returns the previous ones.
+func (p *Pool) SetWorkerPhoneTarget(deviceID, mode, strategy string) (prevMode, prevStrategy string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	w := p.workers[deviceID]
+	if w == nil {
+		return "", ""
+	}
+	prevMode, prevStrategy = w.Config.PhoneMode, w.Config.DataStrategy
+	w.Config.PhoneMode, w.Config.DataStrategy = mode, strategy
+	return prevMode, prevStrategy
+}
+
 // SetWorkerNetworkPolicy 在锁内同步 worker 运行时的网络策略字段（供热切换显示同步），
 // 不触发任何应用动作；返回该 worker（不存在返回 nil）。ipVersion 为空时不改。
 func (p *Pool) SetWorkerNetworkPolicy(deviceID string, networkEnabled bool, ipVersion, apn string) *Worker {
@@ -2470,7 +2522,8 @@ func (w *Worker) StartNetwork() error {
 	if class.IsLebara {
 		return ErrLebaraUKRFLocked
 	}
-	configChanged, err := nc.ApplyNetworkConfig(w.Config)
+	// Under the config lock: a background start connects data here.
+	configChanged, err := nc.ApplyNetworkConfig(w.configSnapshot())
 	if err != nil {
 		return fmt.Errorf("应用数据网络配置失败: %w", err)
 	}
