@@ -5,8 +5,9 @@ import { Loading } from '@element-plus/icons-vue'
 import type { CardPolicy } from '../types/api'
 import { devicesService } from '../services/devices'
 import { ElMessage } from 'element-plus'
-import { useCardPolicyToggles, type PolicyMirror } from '../composables/useCardPolicyToggles'
-import { CARD_POLICY_SAVED_RESTART_FAILED, useCardPolicyFields } from '../composables/useCardPolicyFields'
+import { useCardPolicyToggles, type PolicyMirror, type ToggleResult } from '../composables/useCardPolicyToggles'
+import { policyActionOutcome, savedButNotApplied } from '../utils/cardPolicyResult'
+import { useCardPolicyFields } from '../composables/useCardPolicyFields'
 import { cardsService } from '../services/cards'
 import { phoneModeLabel } from '../utils/phoneMode'
 import { useUpstreamProxyStore } from '../stores/upstream-proxy'
@@ -43,7 +44,13 @@ const mirror = computed<PolicyMirror | null>(() =>
 const { ipVersion, apn, vowifiUpstreamProxyID, localPhoneOverride, mwiMode, pending: fieldPending, error: fieldError, errorCode: fieldErrorCode, errorField, saveIPVersion, saveAPN, saveVowifiUpstreamProxy, saveLocalPhoneOverride, saveMWIMode, redetectMWI } =
   useCardPolicyFields(toRef(props, 'policy'), async (patch) => {
     if (!props.iccid) return { ok: false, error: { message: 'SIM 身份未就绪' } }
-    return cardsService.putPolicy(props.iccid, patch)
+    const r = await cardsService.putPolicy(props.iccid, patch)
+    // A proxy change or MWI redetect answers 202 while WiFi calling reconnects;
+    // a saved-but-not-applied error is told here too, as the reload that
+    // follows may replace the panel and its inline error.
+    const notice = policyActionOutcome(r).notice
+    if (notice) ElMessage[notice.level](notice.message)
+    return r
   }, () => emit('policyChanged'))
 
 const upstreamStore = useUpstreamProxyStore()
@@ -64,26 +71,13 @@ function onLocalPhoneEnter(event: KeyboardEvent) {
 }
 
 // live 执行器：调设备动作端点，即时生效。network 携带本组件的 ip/apn。
-// 202: the card policy is saved and VoWiFi keeps connecting in the background.
-// 409 VOWIFI_OLD_TASK_EXITING: the policy is saved too but no start was
-// registered; the toggle keeps the saved value.
-function notifyVoWiFiPending(r: { ok: boolean; data?: unknown; error?: { code?: string; message?: string } }) {
-  const data = r.ok ? (r.data as { pending?: boolean } | true) : undefined
-  if (data && data !== true && data.pending) {
-    ElMessage.info('卡策略已保存，VoWiFi 正在连接，结果见连接状态')
-    return true
-  }
-  if (!r.ok && r.error?.code === 'VOWIFI_OLD_TASK_EXITING') {
-    ElMessage.warning(r.error.message || '卡策略已保存；旧 VoWiFi 任务尚未退出，退出后再重连')
-    return true
-  }
-  // 409 VOWIFI_START_SUPERSEDED: the policy was saved, then a later operation
-  // took the device over; reloading shows what is saved now.
-  if (!r.ok && r.error?.code === 'VOWIFI_START_SUPERSEDED') {
-    ElMessage.warning(`卡策略已保存；${r.error.message || 'VoWiFi 启动已被后续操作取代'}`)
-    return true
-  }
-  return r.ok
+// One result handling for every action of this panel: 202, and a 409 whose
+// policy is saved (VOWIFI_START_SUPERSEDED, VOWIFI_OLD_TASK_EXITING), are
+// classified by policyActionOutcome; the latter reloads the saved policy.
+function outcome(r: { ok: boolean; data?: unknown; error?: { code?: string; message?: string } }): ToggleResult {
+  const o = policyActionOutcome(r)
+  if (o.notice) ElMessage[o.notice.level](o.notice.message)
+  return { ok: o.ok, resync: o.resync }
 }
 
 const {
@@ -109,7 +103,7 @@ const {
     const r = enabled
       ? await devicesService.startNetwork(props.deviceId, { ip_version: ipVersion.value, apn: apn.value })
       : await devicesService.stopNetwork(props.deviceId)
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyVoWiFi(enabled, next) {
     if (!props.deviceId) return { ok: false }
@@ -119,7 +113,7 @@ const {
           data_strategy: next.data_strategy
         })
       : await devicesService.disableVoWiFi(props.deviceId)
-    return { ok: notifyVoWiFiPending(r) }
+    return outcome(r)
   },
   async applyPhoneMode(next) {
     if (!props.deviceId) return { ok: false }
@@ -127,12 +121,12 @@ const {
       mode: next.phone_mode,
       data_strategy: next.data_strategy
     })
-    return { ok: notifyVoWiFiPending(r) }
+    return outcome(r)
   },
   async applyAirplane(enabled) {
     if (!props.deviceId) return { ok: false }
     const r = await devicesService.setFlightMode(props.deviceId, enabled)
-    return { ok: r.ok }
+    return outcome(r)
   },
   onChanged() {
     emit('policyChanged')
@@ -297,7 +291,7 @@ const airplaneHint = computed(() => {
             </el-select>
             <small v-if="fieldPending === 'vowifi_upstream_proxy_id'">{{ local.vowifi_enabled ? '正在保存并重连…' : '正在保存...' }}</small>
             <div v-if="fieldError && errorField === 'vowifi_upstream_proxy_id'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}<template v-if="fieldErrorCode !== CARD_POLICY_SAVED_RESTART_FAILED">，请重试</template>
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
             </div>
           </div>
         </div>
@@ -328,7 +322,7 @@ const airplaneHint = computed(() => {
             </div>
             <small v-if="fieldPending === 'mwi_mode'">正在保存...</small>
             <div v-if="fieldError && errorField === 'mwi_mode'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}，请重试
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
             </div>
           </div>
         </div>
