@@ -43,6 +43,19 @@ func TestDecodeIncomingSMSPDUKeepsAlphanumericSender(t *testing.T) {
 	}
 }
 
+// 前置几个无关字节会让常规候选全部落空，解码器应在少量偏移内重新对齐，
+// 而不是把整条消息当作垃圾丢掉。
+func TestDecodeIncomingSMSPDUResyncsShiftedTPDU(t *testing.T) {
+	raw := append([]byte{0xAA, 0x55}, fixturePDU(t)...)
+	sms, err := DecodeIncomingSMSPDU(raw, 1, 7)
+	if err != nil {
+		t.Fatalf("DecodeIncomingSMSPDU() error = %v", err)
+	}
+	if sms.Sender != "giffgaff" {
+		t.Fatalf("sender = %q, want giffgaff after resync", sms.Sender)
+	}
+}
+
 // 地址长度超过 TP-OA 上限（20 半字节）时必须拒绝，并把原始 PDU 带进错误信息，
 // 方便调用方落盘取证。
 func TestDecodeIncomingSMSPDURejectsAbsurdAddressLength(t *testing.T) {

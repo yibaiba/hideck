@@ -4408,6 +4408,22 @@ func DecodeIncomingSMSPDU(raw []byte, storageType uint8, index uint32) (*Decoded
 		consider(candidate.name, candidate.tpdu)
 	}
 
+	// Wrong framings (extra length prefix, short SMSC header, QMI text wrapper)
+	// shift the TPDU start by a few bytes and decode into an impossible address
+	// and timestamp. Retry the small set of plausible starts before dropping the
+	// message, otherwise it would be stored as a garbage contact.
+	if bestScore < minSMSDecodeScore {
+		for shift := 1; shift <= 12 && shift < len(raw); shift++ {
+			consider(fmt.Sprintf("shift_%d", shift), raw[shift:])
+			// 该偏移上如果又是一个“长度 + TOA + 号码”的 SMSC 头，跳过它再试一次。
+			if smscLen := int(raw[shift]); smscLen >= 1 {
+				if start := shift + 1 + smscLen; start < len(raw) {
+					consider(fmt.Sprintf("shift_%d_smsc", shift), raw[start:])
+				}
+			}
+		}
+	}
+
 	if best != nil && bestScore >= minSMSDecodeScore {
 		return best, nil
 	}
