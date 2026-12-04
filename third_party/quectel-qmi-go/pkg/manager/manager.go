@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/iniwex5/quectel-qmi-go/pkg/netcfg"
 	"github.com/iniwex5/quectel-qmi-go/pkg/qmi"
@@ -4333,25 +4334,84 @@ type DecodedSMS struct {
 	ConcatSeq   int
 }
 
+// minSMSDecodeScore is the least plausibility a decode must reach before it is
+// handed to callers. A wrong framing still decodes "successfully" often enough
+// that err == nil alone cannot be trusted.
+const minSMSDecodeScore = 4
+
+// smsDecodeScore rates how much a decoded SMS looks like a real message.
+// A valid TP-OA is at most 20 semi-octets and carries digits or an alphanumeric
+// sender id; a valid SCTS sits between 2000 and now. Wrong framings decode both
+// fields from unrelated bytes and fail those bounds.
+func smsDecodeScore(m *DecodedSMS) int {
+	if m == nil {
+		return 0
+	}
+	score := 0
+	if plausibleSMSAddress(m.Sender) {
+		score += 2
+	}
+	switch {
+	case m.Timestamp.IsZero():
+		score++ // SCTS omitted by some networks; not a reason to reject alone.
+	case m.Timestamp.Year() >= 2000 && m.Timestamp.Before(time.Now().Add(48*time.Hour)):
+		score += 2
+	}
+	if strings.TrimSpace(m.Message) != "" && utf8.ValidString(m.Message) {
+		score++
+	}
+	return score
+}
+
+// plausibleSMSAddress applies the 3GPP TS 23.040 TP-OA limits so a mis-decoded
+// length cannot masquerade as a contact.
+func plausibleSMSAddress(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" || len(s) > 20 {
+		return false
+	}
+	for _, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+		case r == '+', r == '*', r == '#':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func DecodeIncomingSMSPDU(raw []byte, storageType uint8, index uint32) (*DecodedSMS, error) {
 	if len(raw) == 0 {
 		return nil, fmt.Errorf("PDU too short")
 	}
 
 	candidates := incomingSMSPDUCandidates(raw)
+	errs := make([]string, 0, len(candidates)+8)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("PDU decode failed: no supported SMS PDU candidate")
+		errs = append(errs, "no supported SMS PDU candidate")
+	}
+	var best *DecodedSMS
+	bestScore := -1
+	consider := func(name string, tpduBytes []byte) {
+		resp, err := decodeIncomingTPDU(tpduBytes, storageType, index)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", name, err))
+			return
+		}
+		if score := smsDecodeScore(resp); score > bestScore {
+			best, bestScore = resp, score
+		}
+	}
+	for _, candidate := range candidates {
+		consider(candidate.name, candidate.tpdu)
 	}
 
-	errs := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		resp, err := decodeIncomingTPDU(candidate.tpdu, storageType, index)
-		if err == nil {
-			return resp, nil
-		}
-		errs = append(errs, fmt.Sprintf("%s: %v", candidate.name, err))
+	if best != nil && bestScore >= minSMSDecodeScore {
+		return best, nil
 	}
-	return nil, fmt.Errorf("PDU decode failed: %s", strings.Join(errs, "; "))
+	return nil, fmt.Errorf("PDU decode failed (raw=%x): %s", raw, strings.Join(errs, "; "))
 }
 
 type incomingSMSPDUCandidate struct {
