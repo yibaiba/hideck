@@ -202,6 +202,8 @@ export const en: typeof zhCN = {
     vowifiConnectedHint: 'Secure tunnel over Wi-Fi and IMS registered',
     vowifiSMSDegraded: 'IMS is registered, but SMS sending or receiving is not ready',
     vowifiBuilding: 'VoWiFi coming up',
+    vowifiConnecting: 'VoWiFi connecting',
+    vowifiRetrying: 'VoWiFi failed to connect, retrying',
     waitStages: 'Waiting for remaining stages',
     access: 'Access',
     dataplane: 'Data plane',

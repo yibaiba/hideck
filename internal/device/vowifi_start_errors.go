@@ -56,11 +56,13 @@ func (p *Pool) restoreNetworkAfterVoWiFiStartupFailure(traceID, deviceID string,
 	if w == nil {
 		return
 	}
-	defer func() {
-		w.restoreNetworkAfterVoWiFi = false
-	}()
+	// Read and consume under the config lock: API requests write these fields.
+	p.mu.Lock()
+	restore := w.restoreNetworkAfterVoWiFi
+	w.restoreNetworkAfterVoWiFi = false
+	p.mu.Unlock()
 	nc := w.NetworkController()
-	if nc == nil || !w.restoreNetworkAfterVoWiFi || w.Backend == nil {
+	if nc == nil || !restore || w.Backend == nil {
 		return
 	}
 	blocked, guardErr := p.guardLebaraUKRadioRestore(w, "vowifi_start_failed")
@@ -70,7 +72,8 @@ func (p *Pool) restoreNetworkAfterVoWiFiStartupFailure(traceID, deviceID string,
 	if blocked {
 		return
 	}
-	if !PhoneModeCampsOnCell(w.Config.PhoneMode) {
+	// Read after the Lebara check, right before the radio comes back.
+	if !PhoneModeCampsOnCell(p.workerConfig(w).PhoneMode) {
 		return
 	}
 	w.setCellularRadioSuppressed(false)

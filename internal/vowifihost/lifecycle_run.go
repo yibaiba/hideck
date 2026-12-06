@@ -45,6 +45,9 @@ func (m *Manager) runLifecycleCommand(ctx context.Context, cmd LifecycleCommand)
 		}
 		return m.disableRuntime(ctx, cmd.DeviceID, cmd.Reason, cmd.RestoreRadio, cmd.RuntimeInvalidated)
 	case LifecycleCommandRestart:
+		if cmd.Prepare != nil {
+			return m.enableWhenReady(ctx, cmd.DeviceID, lifecycleReadyTimeout, cmd.Reason, cmd.OverrideEPDG, cmd.Generation)
+		}
 		return m.restartRuntime(ctx, cmd.DeviceID, cmd.Generation)
 	case LifecycleCommandRecover:
 		return m.recoverRuntime(ctx, cmd.DeviceID, cmd.Reason, cmd.Generation, cmd.OverrideEPDG)

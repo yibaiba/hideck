@@ -58,6 +58,10 @@ export type NativeVoLTEStatus = {
 }
 
 export type VoWiFiRuntimeState = {
+  phase?: string
+  // An enable or reconnect this service registered (API, call, automatic task) is still running.
+  start_pending?: boolean
+  task_generation?: number
   device_id?: string
   dataplane_mode?: string
   iccid?: string

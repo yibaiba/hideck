@@ -129,7 +129,7 @@ func (p *Pool) MarkRuntimeStarted(req vowifihost.RuntimeStartedRequest) {
 	if w == nil {
 		return
 	}
-	if w.Config.PhoneMode == "cellular" {
+	if p.workerConfig(w).PhoneMode == "cellular" {
 		w.setCellularRadioSuppressed(false)
 	} else {
 		w.setCellularRadioSuppressed(true)
@@ -151,19 +151,23 @@ func (p *Pool) prepareVoWiFiStartContext(ctx context.Context, deviceID, traceID,
 	if w == nil {
 		return startCtx, fmt.Errorf("设备 %s 不存在", deviceID)
 	}
-	if err := w.CheckPhoneModeSupported(w.Config.PhoneMode); err != nil {
+	// One snapshot of the policy fields: API requests change them meanwhile.
+	cfg := p.workerConfig(w)
+	if err := w.CheckPhoneModeSupported(cfg.PhoneMode); err != nil {
 		return startCtx, err
 	}
 	startCtx.worker = w
-	if IsModemVoiceMode(w.Config.PhoneMode) {
+	if IsModemVoiceMode(cfg.PhoneMode) {
 		return startCtx, ErrModemVoiceSoftwareIMS
 	}
-	if IsNativeVoLTEMode(w.Config.PhoneMode) {
+	if IsNativeVoLTEMode(cfg.PhoneMode) {
 		return startCtx, fmt.Errorf("设备 %s 已选择原生 VoLTE，不能启动软件 IMS", deviceID)
 	}
-	w.restoreNetworkAfterVoWiFi = w.Config.NetworkEnabled
+	p.mu.Lock()
+	w.restoreNetworkAfterVoWiFi = cfg.NetworkEnabled
+	p.mu.Unlock()
 
-	if w.Config.PhoneMode == "cellular" {
+	if cfg.PhoneMode == "cellular" {
 		class, err := ClassifyWorkerLebaraUKForControl(p.Context(), w)
 		if err != nil {
 			return startCtx, fmt.Errorf("识别 Lebara UK 蜂窝模式策略失败: %w", err)
@@ -353,9 +357,10 @@ func (p *Pool) prepareCellularStartContext(
 	w *Worker,
 	deviceID, traceID, runtimeEPDGOverride string,
 ) (voWiFiStartContext, error) {
+	cfg := p.workerConfig(w)
 	// always: data must be up before SWu. on_demand: do not start without a bearer
 	// (EnableVoWiFi and desired-reconcile skip tunnel setup until dial time).
-	if w.Config.DataStrategy != "always" {
+	if cfg.DataStrategy != "always" {
 		if nc := w.NetworkController(); nc == nil || !nc.IsConnected() {
 			return startCtx, errCellularOnDemandIdle
 		}
@@ -377,7 +382,7 @@ func (p *Pool) prepareCellularStartContext(
 		}
 	}
 
-	ifaceName := strings.TrimSpace(w.Config.Interface)
+	ifaceName := strings.TrimSpace(cfg.Interface)
 	hasInternet := false
 	if ifaceName != "" {
 		probeCtx, cancel := context.WithTimeout(p.Context(), 3*time.Second)
@@ -470,14 +475,9 @@ func (p *Pool) prepareCellularStartContext(
 			"interface", ifaceName,
 			"proxy_id", transport.Proxy.ID,
 			"proxy_addr", transport.Proxy.Addr)
-		if w.Config.DataStrategy != "always" {
-			if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-				if err := w.StopNetwork(); err != nil {
-					logger.Warn("蜂窝 on_demand 回退代理后关闭数据失败", "trace_id", traceID, "device", deviceID, "err", err)
-				} else {
-					logger.Info("蜂窝 on_demand 已关闭无外网数据连接", "trace_id", traceID, "device", deviceID)
-				}
-			}
+		// Re-read: the strategy may have changed while the proxy was resolved.
+		if err := p.stopIdleCellularData(w); err != nil {
+			return startCtx, fmt.Errorf("蜂窝代理就绪后关闭数据失败: %w", err)
 		}
 	} else if transport.BindInterface != "" {
 		startCtx.Proxy = nil

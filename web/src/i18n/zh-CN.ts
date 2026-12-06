@@ -200,6 +200,8 @@ export const zhCN = {
     vowifiConnectedHint: '通过 Wi-Fi 建立安全隧道并注册 IMS',
     vowifiSMSDegraded: 'IMS 已注册，但短信发送或接收通道尚未就绪',
     vowifiBuilding: 'VoWiFi 正在建立',
+    vowifiConnecting: 'VoWiFi 正在连接',
+    vowifiRetrying: 'VoWiFi 连接失败，正在重试',
     waitStages: '等待剩余阶段就绪',
     access: '接入方式',
     dataplane: '数据平面',

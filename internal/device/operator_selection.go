@@ -9,6 +9,7 @@ import (
 
 	"github.com/iniwex5/quectel-qmi-go/pkg/qmi"
 	"github.com/yibaiba/hideck/internal/backend"
+	"github.com/yibaiba/hideck/internal/config"
 )
 
 var (
@@ -271,7 +272,7 @@ func (w *Worker) SetOperatorSelection(ctx context.Context, req backend.SetOperat
 	}
 
 	if w.Pool != nil {
-		if w.Pool.IsVoWiFiActive(w.ID) {
+		if w.Pool.VoWiFiInUse(w.ID) {
 			return backend.OperatorSelection{}, ErrVoWiFiActive
 		}
 		if w.Pool.IsESIMSwitching(w.ID) {
@@ -289,10 +290,13 @@ func (w *Worker) SetOperatorSelection(ctx context.Context, req backend.SetOperat
 		return backend.OperatorSelection{}, err
 	}
 
-	// Update worker memory config
-	w.Config.OperatorSelectionMode = string(req.Mode)
-	w.Config.OperatorSelectionPLMN = req.PLMN
-	w.Config.OperatorSelectionRAT = string(req.RAT)
+	// Update worker memory config, under the config lock (a background VoWiFi
+	// start copies w.Config).
+	w.Pool.updateWorkerConfig(w, func(c *config.DeviceConfig) {
+		c.OperatorSelectionMode = string(req.Mode)
+		c.OperatorSelectionPLMN = req.PLMN
+		c.OperatorSelectionRAT = string(req.RAT)
+	})
 
 	w.RefreshRuntime(ctx, "operator_selection_change")
 

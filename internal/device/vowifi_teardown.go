@@ -39,6 +39,14 @@ func (p *Pool) StopVoWiFiBeforeReboot(ctx context.Context, deviceID string) (had
 // until it really exits, the caller gets an error instead of waiting forever.
 var voWiFiStopWaitTimeout = 20 * time.Second
 
+// SetVoWiFiStopWaitTimeoutForTest shortens voWiFiStopWaitTimeout for tests in
+// other packages; the returned func restores it.
+func SetVoWiFiStopWaitTimeoutForTest(d time.Duration) (restore func()) {
+	previous := voWiFiStopWaitTimeout
+	voWiFiStopWaitTimeout = d
+	return func() { voWiFiStopWaitTimeout = previous }
+}
+
 func (p *Pool) voWiFiStopContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(p.Context(), voWiFiStopWaitTimeout)
 }
@@ -70,7 +78,9 @@ func (p *Pool) restoreSMSModeAfterVoWiFiTeardown(w *Worker) {
 	}
 
 	logger.Info("短信模式已恢复", "device", w.ID, "sms_mode", w.smsMode.String())
+	p.mu.Lock() // the config lock: a failing background start reads this flag
 	w.restoreNetworkAfterVoWiFi = false
+	p.mu.Unlock()
 }
 
 func (p *Pool) RestoreRadioAfterVoWiFi(deviceID string) error {
@@ -103,39 +113,15 @@ func (p *Pool) RestoreRadioAfterVoWiFi(deviceID string) error {
 		return nil
 	}
 
-	w.setCellularRadioSuppressed(shouldSuppressCellularRadio(w.Config))
-
-	if w.Config.AirplaneEnabled {
-		logger.Info("策略要求飞行，收尾不恢复射频", "device", deviceID)
-		if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-			_ = w.StopNetwork()
-		}
-		return nil
-	}
-
-	// Cellular mode: keep radio online so the card stays camped even without data.
-	if w.Config.PhoneMode == "cellular" {
-		logger.Info("蜂窝模式收尾：保持射频在线", "device", deviceID)
-		if err := w.Backend.SetOperatingMode(p.ctx, backend.ModeOnline); err != nil {
-			logger.Warn("蜂窝模式恢复射频失败", "device", deviceID, "err", err)
-		}
-		if w.QMICore != nil {
-			if err := w.QMICore.SetIMSServiceEnabled(p.ctx, true); err != nil {
-				logger.Warn("蜂窝模式恢复原生 IMS 失败", "device", deviceID, "err", err)
-			}
-		}
-		// on_demand: ensure data is closed (may already be closed by call flow).
-		if w.Config.DataStrategy != "always" {
-			if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-				_ = w.StopNetwork()
-			}
-		}
-		return nil
-	}
-
-	logger.Info("退出飞行模式恢复射频", "device", deviceID, "backend", w.Backend.Mode())
-	if err := w.Backend.SetOperatingMode(p.ctx, backend.ModeOnline); err != nil {
+	result, err := p.restoreRadioPolicy(w)
+	if err != nil {
 		return err
+	}
+	if !result.restored {
+		return p.stopAirplaneData(w)
+	}
+	if result.cellular {
+		return p.stopIdleCellularData(w)
 	}
 
 	logger.Info("等待射频及基带完全启动重获端口控制权...", "device", deviceID)
@@ -211,17 +197,19 @@ func (p *Pool) RestartVoWiFi(deviceID string) error {
 }
 
 // RedetectMWIForICCID clears the card's local MWI backoff, then has every
-// running runtime that holds the card re-check MWI: reconnect restarts it,
-// otherwise it is woken. A device without a running runtime is not started;
-// its next normal start reads the reset state (hideck#102).
-func (p *Pool) RedetectMWIForICCID(iccid string, reconnect bool) error {
+// running runtime that holds the card re-check MWI: reconnect registers a
+// restart, otherwise it is woken. A device without a running runtime is not
+// started; its next normal start reads the reset state (hideck#102). The caller
+// waits for the returned restarts with WaitVoWiFiStart, outside its locks.
+func (p *Pool) RedetectMWIForICCID(iccid string, reconnect bool) ([]*VoWiFiStartTask, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	iccid = db.CanonicalICCID(iccid)
 	if iccid == "" {
-		return nil
+		return nil, nil
 	}
+	var tasks []*VoWiFiStartTask
 	host := p.voWiFiHost()
 	host.ResetMWISubscriptionBackoff(func(value string) bool { return db.CanonicalICCID(value) == iccid })
 	running := 0
@@ -232,42 +220,63 @@ func (p *Pool) RedetectMWIForICCID(iccid string, reconnect bool) error {
 		running++
 		// Active is checked before Restart without holding the
 		// lifecycle; a runtime that stops in between is started again.
-		if reconnect && w.Config.VoWiFiEnabled && !UsesModemPhoneControl(w.Config.PhoneMode) {
-			if err := p.RestartVoWiFi(w.ID); err != nil {
-				return err
+		if reconnect {
+			if task := p.restartVoWiFiUnderMutation(w, iccid, "mwi_redetect", true); task != nil {
+				tasks = append(tasks, task)
+				continue
 			}
-			continue
+			// The wait for the device lock may have let a card switch in.
+			if p.GetWorker(w.ID) != w || db.CanonicalICCID(w.CurrentICCID()) != iccid {
+				continue
+			}
 		}
 		host.WakeMWISubscription(w.ID)
 	}
 	if running == 0 {
 		logger.Info("MWI 重新检测：这张卡没有运行中的 VoWiFi，只重置状态", "reconnect", reconnect)
 	}
-	return nil
+	return tasks, nil
 }
 
-func (p *Pool) RestartVoWiFiForICCID(iccid string) error {
+// RestartVoWiFiForICCID registers a restart for every device holding the card
+// with WiFi calling on; the caller waits for them with WaitVoWiFiStart,
+// outside its locks.
+func (p *Pool) RestartVoWiFiForICCID(iccid string) ([]*VoWiFiStartTask, error) {
 	if p == nil {
-		return nil
+		return nil, nil
 	}
 	iccid = db.CanonicalICCID(iccid)
 	if iccid == "" {
+		return nil, nil
+	}
+	var tasks []*VoWiFiStartTask
+	for _, w := range p.GetAllWorkers() {
+		if w == nil || db.CanonicalICCID(w.CurrentICCID()) != iccid {
+			continue
+		}
+		if task := p.restartVoWiFiUnderMutation(w, iccid, "card_policy_proxy_change", false); task != nil {
+			tasks = append(tasks, task)
+		}
+	}
+	return tasks, nil
+}
+
+// restartVoWiFiUnderMutation registers a restart under the device mutation
+// lock, as device operations do, so it does not slip into one (a phone mode
+// handoff, a data start) between its checks and its hardware steps. The
+// Worker, its card and its config are checked again there: the wait may have
+// let a card switch or a Worker rebuild in. activeOnly skips a device without
+// a runtime.
+func (p *Pool) restartVoWiFiUnderMutation(w *Worker, iccid, reason string, activeOnly bool) *VoWiFiStartTask {
+	release := p.AcquireManagedDeviceMutation(w.ID)
+	defer release()
+	if p.GetWorker(w.ID) != w || db.CanonicalICCID(w.CurrentICCID()) != iccid {
+		logger.Info("卡策略重连跳过：等设备锁期间换了卡或重建了 Worker", "device", w.ID, "reason", reason)
 		return nil
 	}
-	var deviceIDs []string
-	for _, w := range p.GetAllWorkers() {
-		if w == nil || !w.Config.VoWiFiEnabled || UsesModemPhoneControl(w.Config.PhoneMode) {
-			continue
-		}
-		if db.CanonicalICCID(w.CurrentICCID()) != iccid {
-			continue
-		}
-		deviceIDs = append(deviceIDs, w.ID)
+	cfg := p.workerConfig(w)
+	if !cfg.VoWiFiEnabled || UsesModemPhoneControl(cfg.PhoneMode) || (activeOnly && !p.voWiFiHost().Active(w.ID)) {
+		return nil
 	}
-	for _, deviceID := range deviceIDs {
-		if err := p.RestartVoWiFi(deviceID); err != nil {
-			return err
-		}
-	}
-	return nil
+	return p.RestartVoWiFiAsync(w.ID, reason, true)
 }

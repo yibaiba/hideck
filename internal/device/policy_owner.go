@@ -15,6 +15,7 @@ type policyTransition struct {
 	switchEpoch uint64
 	mbnSession  atomic.Pointer[mbnDeviceSession]
 	operations  sync.RWMutex // Ordinary operations share; MBN owns it through re-enumeration.
+	effects     sync.Mutex   // Effective policy writes and conditional hardware effects share ownership.
 }
 
 func (p *Pool) policyTransitionFor(deviceID string) *policyTransition {

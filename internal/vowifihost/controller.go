@@ -50,9 +50,13 @@ type LifecycleCommand struct {
 	AllowSwitch        bool
 	RuntimeInvalidated bool
 	Generation         uint64
+	StateSourceID      uint64
 	// QueueTimeout, when set, bounds only the wait for the previous command;
 	// the command itself still runs with the caller's context.
 	QueueTimeout time.Duration
+	// Prepare runs inside the command's resource slot. False means a native
+	// voice or standby transition completed without starting software IMS.
+	Prepare func(context.Context) (bool, error)
 }
 
 type LifecycleControllerOptions struct {
@@ -214,6 +218,14 @@ func (lifecycle *deviceLifecycle) acquireRun(ctx context.Context, cmd LifecycleC
 // lifecycle command ended first; that command may still own the modem.
 var ErrPreviousCommandRunning = errors.New("VoWiFi 前一个操作尚未结束")
 
+// Busy reports a lifecycle command running for the device now.
+func (c *LifecycleController) Busy(deviceID string) bool {
+	if c == nil {
+		return false
+	}
+	return len(c.device(strings.TrimSpace(deviceID)).runSlot) > 0
+}
+
 // WaitIdle returns once no lifecycle command runs for the device, or with an
 // error when ctx ends first.
 func (c *LifecycleController) WaitIdle(ctx context.Context, deviceID string) error {
@@ -235,6 +247,16 @@ func (c *LifecycleController) WaitIdle(ctx context.Context, deviceID string) err
 func (lifecycle *deviceLifecycle) releaseRun() { <-lifecycle.runSlot }
 
 func (c *LifecycleController) runCommand(ctx context.Context, cmd LifecycleCommand) error {
+	ctx = lifecycleCommandContext(ctx, cmd)
+	if cmd.Prepare != nil {
+		proceed, err := cmd.Prepare(ctx)
+		if err != nil || !proceed {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.TestRun != nil {
 		return c.TestRun(ctx, cmd)
 	}
@@ -269,6 +291,25 @@ func (c *LifecycleController) CurrentGeneration(deviceID string) uint64 {
 	}
 	lifecycle := c.device(trimmed)
 	return c.currentGeneration(lifecycle)
+}
+
+// CurrentOrInitGeneration returns the current generation, starting it at 1
+// when the device has none, in one step so concurrent first starts share it.
+func (c *LifecycleController) CurrentOrInitGeneration(deviceID string) uint64 {
+	if c == nil {
+		return 0
+	}
+	trimmed := strings.TrimSpace(deviceID)
+	if trimmed == "" {
+		return 0
+	}
+	lifecycle := c.device(trimmed)
+	lifecycle.generationMu.Lock()
+	defer lifecycle.generationMu.Unlock()
+	if lifecycle.generation == 0 {
+		lifecycle.generation++
+	}
+	return lifecycle.generation
 }
 
 func (c *LifecycleController) nextGeneration(lifecycle *deviceLifecycle) uint64 {

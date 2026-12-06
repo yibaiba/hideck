@@ -160,20 +160,30 @@ func (e *automaticTaskExecutor) prepareEnvironment(
 }
 
 func (e *automaticTaskExecutor) prepareVoWiFi(ctx context.Context, task automation.Task) error {
+	// A task that already gave up neither projects the policy nor starts VoWiFi.
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("enable VoWiFi: %w", err)
+	}
 	if err := e.server.pool.ApplyCurrentCardPolicy(task.DeviceID, "automatic_task_prepare_vowifi"); err != nil {
 		return err
 	}
-	if !e.server.pool.IsVoWiFiActive(task.DeviceID) {
-		if err := e.server.pool.EnableVoWiFi(task.DeviceID); err != nil {
-			return fmt.Errorf("enable VoWiFi: %w", err)
-		}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("enable VoWiFi: %w", err)
+	}
+	// The start runs with the pool lifecycle; the task only waits for it.
+	start, err := e.server.pool.FollowOrStartVoWiFi(ctx, task.DeviceID, "automatic_task")
+	if err == nil {
+		err = e.server.pool.WaitVoWiFiStart(ctx, start)
+	}
+	if err != nil {
+		return fmt.Errorf("enable VoWiFi: %w", err)
 	}
 	requireSMS := task.TaskType == automation.TaskTypeSMS
 	return waitForVoWiFiReady(ctx, e.server.pool, task.DeviceID, requireSMS)
 }
 
 func (e *automaticTaskExecutor) prepareCellular(task automation.Task) error {
-	if e.server.pool.IsVoWiFiActive(task.DeviceID) {
+	if e.server.pool.VoWiFiInUse(task.DeviceID) {
 		if err := e.server.pool.DisableVoWiFi(task.DeviceID); err != nil {
 			return fmt.Errorf("disable VoWiFi: %w", err)
 		}
@@ -195,7 +205,7 @@ func (e *automaticTaskExecutor) restoreEnvironment(request automaticTaskRestore)
 	if _, err := request.Owner.resolve(e.server.pool, request.DeviceID, request.ICCID); err != nil {
 		return fmt.Errorf("skip device restore after ownership changed: %w", err)
 	}
-	if !request.Snapshot.VoWiFiEnabled && e.server.pool.IsVoWiFiActive(request.DeviceID) {
+	if !request.Snapshot.VoWiFiEnabled && e.server.pool.VoWiFiInUse(request.DeviceID) {
 		if err := e.server.pool.DisableVoWiFi(request.DeviceID); err != nil {
 			return err
 		}
@@ -203,17 +213,21 @@ func (e *automaticTaskExecutor) restoreEnvironment(request automaticTaskRestore)
 	if err := e.server.pool.ApplyCurrentCardPolicy(request.DeviceID, "automatic_task_restore"); err != nil {
 		return err
 	}
-	if request.Snapshot.VoWiFiEnabled && !e.server.pool.IsVoWiFiActive(request.DeviceID) {
-		if err := e.server.pool.EnableVoWiFi(request.DeviceID); err != nil {
-			return err
-		}
+	if !request.Snapshot.VoWiFiEnabled {
+		return nil
 	}
-	if request.Snapshot.VoWiFiEnabled {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		return waitForVoWiFiReady(ctx, e.server.pool, request.DeviceID, false)
+	// The start runs with the pool lifecycle; the restore only waits for it.
+	start, err := e.server.pool.FollowOrStartVoWiFi(nil, request.DeviceID, "automatic_task_restore") // nil: the pool context, as before
+	if err != nil {
+		return err
 	}
-	return nil
+	// The deadline covers the connection, not the checks before it.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := e.server.pool.WaitVoWiFiStart(ctx, start); err != nil {
+		return err
+	}
+	return waitForVoWiFiReady(ctx, e.server.pool, request.DeviceID, false)
 }
 
 func restoreAutomaticTaskCardPolicy(snapshot db.CardPolicy) error {
@@ -339,6 +353,10 @@ func waitForVoWiFiReady(ctx context.Context, pool *device.Pool, deviceID string,
 	ticker := time.NewTicker(automationPollInterval)
 	defer ticker.Stop()
 	for {
+		// A canceled wait is not a ready one.
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("wait for VoWiFi readiness: %w", err)
+		}
 		state, ok := pool.GetVoWiFiRuntimeState(deviceID)
 		if ok && voWiFiReadyForTask(state, requireSMS) {
 			return nil

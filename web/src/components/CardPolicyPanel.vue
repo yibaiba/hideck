@@ -4,8 +4,10 @@ import { Sim24Regular } from '@vicons/fluent'
 import { Loading } from '@element-plus/icons-vue'
 import type { CardPolicy } from '../types/api'
 import { devicesService } from '../services/devices'
-import { useCardPolicyToggles, type PolicyMirror } from '../composables/useCardPolicyToggles'
-import { CARD_POLICY_SAVED_RESTART_FAILED, useCardPolicyFields } from '../composables/useCardPolicyFields'
+import { ElMessage } from 'element-plus'
+import { useCardPolicyToggles, type PolicyMirror, type ToggleResult } from '../composables/useCardPolicyToggles'
+import { policyActionOutcome, savedButNotApplied } from '../utils/cardPolicyResult'
+import { useCardPolicyFields } from '../composables/useCardPolicyFields'
 import { cardsService } from '../services/cards'
 import { phoneModeLabel } from '../utils/phoneMode'
 import { useUpstreamProxyStore } from '../stores/upstream-proxy'
@@ -42,7 +44,13 @@ const mirror = computed<PolicyMirror | null>(() =>
 const { ipVersion, apn, vowifiUpstreamProxyID, localPhoneOverride, mwiMode, pending: fieldPending, error: fieldError, errorCode: fieldErrorCode, errorField, saveIPVersion, saveAPN, saveVowifiUpstreamProxy, saveLocalPhoneOverride, saveMWIMode, redetectMWI } =
   useCardPolicyFields(toRef(props, 'policy'), async (patch) => {
     if (!props.iccid) return { ok: false, error: { message: 'SIM 身份未就绪' } }
-    return cardsService.putPolicy(props.iccid, patch)
+    const r = await cardsService.putPolicy(props.iccid, patch)
+    // A proxy change or MWI redetect answers 202 while WiFi calling reconnects;
+    // a saved-but-not-applied error is told here too, as the reload that
+    // follows may replace the panel and its inline error.
+    const notice = policyActionOutcome(r).notice
+    if (notice) ElMessage[notice.level](notice.message)
+    return r
   }, () => emit('policyChanged'))
 
 const upstreamStore = useUpstreamProxyStore()
@@ -63,6 +71,15 @@ function onLocalPhoneEnter(event: KeyboardEvent) {
 }
 
 // live 执行器：调设备动作端点，即时生效。network 携带本组件的 ip/apn。
+// One result handling for every action of this panel: 202, and a 409 whose
+// policy is saved (VOWIFI_START_SUPERSEDED, VOWIFI_OLD_TASK_EXITING), are
+// classified by policyActionOutcome; the latter reloads the saved policy.
+function outcome(r: { ok: boolean; data?: unknown; error?: { code?: string; message?: string } }): ToggleResult {
+  const o = policyActionOutcome(r)
+  if (o.notice) ElMessage[o.notice.level](o.notice.message)
+  return { ok: o.ok, resync: o.resync }
+}
+
 const {
   local,
   networkPending,
@@ -86,7 +103,7 @@ const {
     const r = enabled
       ? await devicesService.startNetwork(props.deviceId, { ip_version: ipVersion.value, apn: apn.value })
       : await devicesService.stopNetwork(props.deviceId)
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyVoWiFi(enabled, next) {
     if (!props.deviceId) return { ok: false }
@@ -96,7 +113,7 @@ const {
           data_strategy: next.data_strategy
         })
       : await devicesService.disableVoWiFi(props.deviceId)
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyPhoneMode(next) {
     if (!props.deviceId) return { ok: false }
@@ -104,12 +121,12 @@ const {
       mode: next.phone_mode,
       data_strategy: next.data_strategy
     })
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyAirplane(enabled) {
     if (!props.deviceId) return { ok: false }
     const r = await devicesService.setFlightMode(props.deviceId, enabled)
-    return { ok: r.ok }
+    return outcome(r)
   },
   onChanged() {
     emit('policyChanged')
@@ -274,7 +291,7 @@ const airplaneHint = computed(() => {
             </el-select>
             <small v-if="fieldPending === 'vowifi_upstream_proxy_id'">{{ local.vowifi_enabled ? '正在保存并重连…' : '正在保存...' }}</small>
             <div v-if="fieldError && errorField === 'vowifi_upstream_proxy_id'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}<template v-if="fieldErrorCode !== CARD_POLICY_SAVED_RESTART_FAILED">，请重试</template>
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
             </div>
           </div>
         </div>
@@ -305,7 +322,7 @@ const airplaneHint = computed(() => {
             </div>
             <small v-if="fieldPending === 'mwi_mode'">正在保存...</small>
             <div v-if="fieldError && errorField === 'mwi_mode'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}，请重试
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
             </div>
           </div>
         </div>

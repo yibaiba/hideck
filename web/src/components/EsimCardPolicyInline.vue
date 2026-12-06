@@ -4,7 +4,10 @@ import { Loading } from '@element-plus/icons-vue'
 import type { CardPolicy } from '../types/api'
 import { cardsService } from '../services/cards'
 import { devicesService } from '../services/devices'
-import { useCardPolicyToggles, type PolicyMirror } from '../composables/useCardPolicyToggles'
+import { ElMessage } from 'element-plus'
+import { useCardPolicyToggles, type PolicyMirror, type ToggleResult } from '../composables/useCardPolicyToggles'
+import { policyActionOutcome } from '../utils/cardPolicyResult'
+import { createLatestRequestGate } from '../utils/latestRequestGate'
 import { useCardPolicyFields } from '../composables/useCardPolicyFields'
 
 const props = defineProps<{
@@ -45,10 +48,17 @@ const mirror = computed<PolicyMirror | null>(() =>
     : null
 )
 
+// Reloads after an action keep the form in place; only the latest request's
+// answer is used, so an earlier GET that comes back last does not win.
+const policyGate = createLatestRequestGate()
+
 async function loadPolicy() {
-  loading.value = true
+  const ticket = policyGate.begin()
+  // A retry after a failed load hides the stale form until the policy is back.
+  if (!policy.value || loadFailed.value) loading.value = true
   loadFailed.value = false
   const r = await cardsService.getPolicy(props.iccid)
+  if (!ticket.isCurrent()) return
   loading.value = false
   if (r.ok) {
     policy.value = r.data
@@ -76,7 +86,7 @@ function onLocalPhoneEnter(event: KeyboardEvent) {
 }
 
 // stored 执行器：PUT 互斥后的完整三元组
-async function putTriple(next: PolicyMirror): Promise<{ ok: boolean }> {
+async function putTriple(next: PolicyMirror): Promise<ToggleResult> {
   const r = await cardsService.putPolicy(props.iccid, {
     network_enabled: next.network_enabled,
     vowifi_enabled: next.vowifi_enabled,
@@ -84,7 +94,16 @@ async function putTriple(next: PolicyMirror): Promise<{ ok: boolean }> {
     phone_mode: next.phone_mode,
     data_strategy: next.data_strategy
   })
-  return { ok: r.ok }
+  return outcome(r)
+}
+
+// One result handling for every action of this panel: 202, and a 409 whose
+// policy is saved (VOWIFI_START_SUPERSEDED, VOWIFI_OLD_TASK_EXITING), are
+// classified by policyActionOutcome; the latter reloads the saved policy.
+function outcome(r: { ok: boolean; data?: unknown; error?: { code?: string; message?: string } }): ToggleResult {
+  const o = policyActionOutcome(r)
+  if (o.notice) ElMessage[o.notice.level](o.notice.message)
+  return { ok: o.ok, resync: o.resync }
 }
 
 const {
@@ -113,7 +132,7 @@ const {
           apn: policy.value?.apn || ''
         })
       : await devicesService.stopNetwork(props.deviceId)
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyVoWiFi(enabled, next) {
     if (mode.value === 'stored') return putTriple(next)
@@ -123,7 +142,7 @@ const {
           data_strategy: next.data_strategy
         })
       : await devicesService.disableVoWiFi(props.deviceId)
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyPhoneMode(next) {
     if (mode.value === 'stored') return putTriple(next)
@@ -131,14 +150,16 @@ const {
       mode: next.phone_mode,
       data_strategy: next.data_strategy
     })
-    return { ok: r.ok }
+    return outcome(r)
   },
   async applyAirplane(enabled, next) {
     if (mode.value === 'stored') return putTriple(next)
     const r = await devicesService.setFlightMode(props.deviceId, enabled)
-    return { ok: r.ok }
+    return outcome(r)
   },
   onChanged() {
+    // The switches follow the saved policy: a resync needs it reloaded here.
+    void loadPolicy()
     emit('policyChanged')
   }
 })

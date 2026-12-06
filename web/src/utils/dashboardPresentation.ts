@@ -83,14 +83,17 @@ export function formatDashboardSignal(value: unknown, rsrp?: unknown): string {
 export function createDashboardStages(
   runtime?: VoWiFiRuntimeState
 ): readonly DashboardConnectionStage[] {
+  // A start in progress has not failed the stages it has not reached yet.
+  const starting = (runtime?.start_pending === true || runtime?.phase === 'starting') && runtime?.phase !== 'error'
+  const stage = (ready?: boolean) => (starting && ready !== true ? undefined : ready)
   const smsSendReady = runtime?.sms_mo_ready ?? runtime?.sms_ready
   return Object.freeze([
-    Object.freeze({ key: 'SIM', ready: runtime?.sim_ready }),
-    Object.freeze({ key: 'Access', ready: runtime?.access_ready }),
-    Object.freeze({ key: 'Tunnel', ready: runtime?.tunnel_ready }),
-    Object.freeze({ key: 'IMS', ready: runtime?.ims_ready }),
-    Object.freeze({ key: 'SMS TX', ready: smsSendReady }),
-    Object.freeze({ key: 'SMS RX', ready: smsReceptionPending(runtime) ? undefined : runtime?.sms_ready,
+    Object.freeze({ key: 'SIM', ready: stage(runtime?.sim_ready) }),
+    Object.freeze({ key: 'Access', ready: stage(runtime?.access_ready) }),
+    Object.freeze({ key: 'Tunnel', ready: stage(runtime?.tunnel_ready) }),
+    Object.freeze({ key: 'IMS', ready: stage(runtime?.ims_ready) }),
+    Object.freeze({ key: 'SMS TX', ready: stage(smsSendReady) }),
+    Object.freeze({ key: 'SMS RX', ready: smsReceptionPending(runtime) ? undefined : stage(runtime?.sms_ready),
       ...(smsReceptionPending(runtime) ? { pending: true } : {}) })
   ])
 }

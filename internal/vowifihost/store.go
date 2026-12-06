@@ -79,6 +79,7 @@ func (s *Store) BeginStart(deviceID string) StartClaim {
 	}
 	slot.starting = true
 	slot.epoch++
+	slot.state = runtimehost.State{}
 	slot.lastErr = ""
 	slot.updatedAt = time.Now()
 	return StartClaim{Epoch: slot.epoch, Accepted: true}
@@ -162,8 +163,9 @@ func (s *Store) ClearStartupState(deviceID string) bool {
 		return false
 	}
 	slot.state = runtimehost.State{}
+	slot.lastErr = "" // State reports it; a cleared slot must not
 	slot.updatedAt = time.Now()
-	if slot.epoch == 0 && slot.instance == nil && !slot.starting && slot.lastErr == "" {
+	if slot.epoch == 0 && slot.instance == nil && !slot.starting {
 		delete(s.slots, deviceID)
 	}
 	return true
@@ -282,6 +284,10 @@ func (s *Store) State(deviceID string) (runtimehost.State, bool) {
 	}
 	inst := slot.instance
 	state := slot.state
+	if state.LastError == "" {
+		// FailStart keeps the start error apart from the runtime state.
+		state.LastError = slot.lastErr
+	}
 	hasState := !state.UpdatedAt.IsZero() || state.Phase != "" || slot.starting
 	s.mu.RUnlock()
 	if inst != nil {

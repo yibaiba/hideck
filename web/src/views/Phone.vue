@@ -81,15 +81,31 @@ onMounted(async () => {
 const statusAbort = new AbortController()
 let statusPending = false
 let modeRevision = 0
+let pollError = ''
 const statusTimer = window.setInterval(async () => {
-  if (selected.value?.phone_mode !== 'modem_voice' || statusPending || modePending.value) return
+  const device = selected.value
+  // Modem voice, and a software IMS start that answered 202 and is still
+  // connecting: the connection result arrives through these refreshes.
+  // Cellular on_demand starts only for a call and airplane mode stays idle;
+  // neither is polled.
+  const softwareIMS = (device?.phone_mode || 'wifi') === 'wifi'
+    || (device?.phone_mode === 'cellular' && device.data_strategy === 'always' && device.network_enabled === true)
+  const connecting = device?.vowifi_enabled === true && softwareIMS && !isDeviceReady(device)
+  if ((device?.phone_mode !== 'modem_voice' && !connecting) || statusPending || modePending.value) return
   statusPending = true
   const revision = modeRevision
   try {
     const devices = await phoneService.devices(statusAbort.signal)
-    if (!statusAbort.signal.aborted && !modePending.value && revision === modeRevision) phone.devices = devices
+    if (!statusAbort.signal.aborted && !modePending.value && revision === modeRevision) {
+      phone.devices = devices
+      if (pollError && phone.error === pollError) phone.clearError()
+      pollError = ''
+    }
   } catch (error) {
-    if (!statusAbort.signal.aborted) phone.error = phoneErrorMessage(error, '模组直拨状态刷新失败')
+    if (!statusAbort.signal.aborted && !modePending.value && revision === modeRevision) {
+      pollError = phoneErrorMessage(error, '通话状态刷新失败')
+      phone.error = pollError
+    }
   } finally { statusPending = false }
 }, 2_000)
 onUnmounted(() => { window.clearInterval(statusTimer); statusAbort.abort() })
@@ -171,6 +187,7 @@ async function retryLebaraIdentity() {
   const iccid = selected.value?.lebara_identity_iccid || selected.value?.iccid
   if (!selectedDevice.value || !iccid || modePending.value) return
   modePending.value = true
+  modeRevision++
   phone.clearError()
   try {
     const result = await devicesService.recoverLebaraIdentity(selectedDevice.value, iccid)
@@ -184,11 +201,22 @@ async function retryLebaraIdentity() {
   }
 }
 
+// A failed enable can still have saved the policy (old task exiting,
+// superseded, start error): reload the devices in the background to show it.
+function voWiFiChangeError(result: { error?: { message?: string } }, fallback: string) {
+  const revision = modeRevision
+  void phoneService.devices(statusAbort.signal).then((devices) => {
+    if (revision === modeRevision) phone.devices = devices
+  }).catch(() => undefined)
+  return new Error(result.error?.message || fallback)
+}
+
 async function toggleWifiCalling(rawVal: string | number | boolean) {
   const enabled = rawVal === true
   if (!selectedDevice.value || !!call.value || modePending.value) return
   if (enabled === (selected.value?.vowifi_enabled === true)) return
   modePending.value = true
+  modeRevision++
   phone.clearError()
   try {
     const result = enabled
@@ -197,9 +225,13 @@ async function toggleWifiCalling(rawVal: string | number | boolean) {
           data_strategy: selectedStrategy.value
         })
       : await devicesService.disableVoWiFi(selectedDevice.value)
-    if (!result.ok) throw new Error(result.error?.message || (enabled ? '打开 WiFi calling 失败' : '关闭 WiFi calling 失败'))
+    if (!result.ok) throw voWiFiChangeError(result, enabled ? '打开 WiFi calling 失败' : '关闭 WiFi calling 失败')
     await phone.refresh()
-    ElMessage.success(enabled ? 'WiFi calling 已打开' : 'WiFi calling 已关闭')
+    if (enabled && typeof result.data === 'object' && result.data.pending) {
+      ElMessage.info('WiFi calling 已打开，正在连接，结果见连接状态')
+    } else {
+      ElMessage.success(enabled ? 'WiFi calling 已打开' : 'WiFi calling 已关闭')
+    }
   } catch (error) {
     phone.error = phoneErrorMessage(error, enabled ? '打开 WiFi calling 失败' : '关闭 WiFi calling 失败')
   } finally {
@@ -225,6 +257,7 @@ async function changePhoneMode(mode: string | number | boolean | undefined) {
   modeRevision++
   phone.clearError()
   try {
+    let connecting = false
     const changed = await confirmPhoneModeChange({
       target, mode, current: () => selected.value, hasCall: () => !!call.value,
       confirm: ({ title, message }) => ElMessageBox.confirm(message, title, {
@@ -233,19 +266,26 @@ async function changePhoneMode(mode: string | number | boolean | undefined) {
       }),
       apply: async () => {
         const result = await devicesService.enableVoWiFi(target.id, { mode, data_strategy: strategy })
-        if (!result.ok) throw new Error(result.error?.message || '切换通话方式失败')
+        if (!result.ok) throw voWiFiChangeError(result, '切换通话方式失败')
+        connecting = result.data.pending
       }
     })
     if (!changed) return
     await phone.refresh()
-    if (mode === 'cellular') {
+    if (mode === 'cellular' && connecting) {
+      ElMessage.info('已切到蜂窝，软件电话正在连接，结果见连接状态')
+    } else if (mode === 'cellular') {
       ElMessage.success('已切到蜂窝。会正常驻网；要走流量再到卡策略打开「网络」')
     } else if (mode === 'modem_voice') {
       ElMessage.success('已选择模组直拨，正在检查设备并准备音频')
     } else if (mode === 'volte') {
       ElMessage.success('已切到 VoLTE。会驻网并由模组原生 IMS 打电话；打开「网络」才会走上网流量')
     } else {
-      ElMessage.success('已切换到 WiFi calling')
+      if (connecting) {
+        ElMessage.info('已切换到 WiFi calling，正在连接，结果见连接状态')
+      } else {
+        ElMessage.success('已切换到 WiFi calling')
+      }
     }
   } catch (error) {
     phone.error = phoneErrorMessage(error, '切换通话方式失败')
@@ -257,17 +297,23 @@ async function changePhoneMode(mode: string | number | boolean | undefined) {
 async function changeDataStrategy(strategy: string) {
   if (!selectedDevice.value || !!call.value || modePending.value) return
   modePending.value = true
+  modeRevision++
   phone.clearError()
   try {
     const result = await devicesService.enableVoWiFi(selectedDevice.value, {
       mode: 'cellular',
       data_strategy: strategy
     })
-    if (!result.ok) throw new Error(result.error?.message || '切换数据策略失败')
+    if (!result.ok) throw voWiFiChangeError(result, '切换数据策略失败')
     await phone.refresh()
-    ElMessage.success(strategy === 'always'
+    const notice = strategy === 'always'
       ? '已改为长时间开启数据。打开「网络」后会一直走流量'
-      : '已改为仅打电话时开数据。打开「网络」后，拨号才会连流量')
+      : '已改为仅打电话时开数据。打开「网络」后，拨号才会连流量'
+    if (result.data.pending) {
+      ElMessage.info(`${notice}；软件电话正在连接，结果见连接状态`)
+    } else {
+      ElMessage.success(notice)
+    }
   } catch (error) {
     phone.error = phoneErrorMessage(error, '切换数据策略失败')
   } finally {

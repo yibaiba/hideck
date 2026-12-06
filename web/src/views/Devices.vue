@@ -909,7 +909,11 @@ async function reconnectVoWiFi() {
   try {
     const result = await devicesService.reconnectVoWiFi(id)
     if (!result.ok) throw new Error(result.error.message || '重连请求失败')
-    ElMessage.success('已触发重连指令，VoWiFi 服务正在重启...')
+    if (result.data.pending) {
+      ElMessage.info('VoWiFi 正在重连，结果见连接状态')
+    } else {
+      ElMessage.success('已触发重连指令，VoWiFi 服务正在重启...')
+    }
     void refreshDeviceViews().catch(() => {})
     scheduleRefreshDeviceViews(4000)
   } catch (e: unknown) {

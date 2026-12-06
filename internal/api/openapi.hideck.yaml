@@ -2525,6 +2525,13 @@ paths:
     patch:
       tags: [vowifi]
       summary: 设置设备 VoWiFi 启停状态
+      description: |
+        开启时先保存卡策略，再在设备管理锁内登记启动任务；锁释放后最多等待 40 秒。
+        启动命令在等待期内返回时返回 200，时点与之前返回“已启用”相同（新建的 WiFi 运行时此时 SWu 隧道已建立、
+        IMS 随后注册；读卡器模式下 runtime 已启动；已有运行时则不重建，当前隧道和 IMS 状态以概览/SSE 为准）；启动命令返回错误时返回 500；
+        等待期结束时启动仍在进行（例如一直拿不到 ePDG、持续认证失败时 runtime 自己在重试）返回 202，结果通过概览接口和
+        `/devices/{device_id}/overview/stream` 里的 `vowifi_runtime` 获取。
+        返回 202 不代表连接成功，只代表卡策略已保存、启动仍在后台进行。
       parameters:
         - $ref: '#/components/parameters/DeviceIDPath'
       requestBody:
@@ -2535,33 +2542,71 @@ paths:
               $ref: '#/components/schemas/EnabledStateRequest'
       responses:
         '200':
-          description: 设置成功
+          description: 设置成功；登记了软件 IMS 启动时，表示启动命令已返回
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/DeviceStatusResponse'
+        '202':
+          description: 卡策略已保存，等待期结束时 VoWiFi 仍在后台连接
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
         '400':
           $ref: '#/components/responses/ErrorMessage'
+        '409':
+          description: 准备或等待期间被关闭、重连、切卡、重启或删除等后续操作取代（code 为 VOWIFI_START_SUPERSEDED，设置已保存），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段），或设置已保存但旧 VoWiFi 任务尚未退出、运行时未应用（code 为 VOWIFI_OLD_TASK_EXITING：开启时旧任务仍在退出，此时没有登记新任务；或改变通话模式、数据策略时，旧任务被取消后未在期限内退出；或关闭时旧任务未在期限内退出）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
         '500':
-          $ref: '#/components/responses/ErrorMessage'
+          description: 启动、重连或关闭失败；登记后的命令失败时带 device 和 task_generation。卡策略已保存之后软件 IMS 开启或关闭失败时，code 为 card_policy_saved_vowifi_failed，message 写明设置已保存及运行时的情况（运行时未应用，或 VoWiFi 已停止、只是本地资源清理失败），客户端应重新读取卡策略
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
 
   /devices/{device_id}/vowifi/actions/reconnect:
     post:
       tags: [vowifi]
       summary: 触发设备 VoWiFi 重连
+      description: |
+        在设备管理锁内取消当前任务并登记重连任务；锁释放后最多等待 40 秒。
+        重连命令在等待期内返回时返回 200，返回错误时返回 500；等待期结束时仍在进行返回 202，
+        结果通过 `vowifi_runtime` 获取。重复重连会复用进行中的重连任务。
       parameters:
         - $ref: '#/components/parameters/DeviceIDPath'
       responses:
         '200':
-          description: 已触发重连
+          description: 重连命令已返回
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/StatusResponse'
+                $ref: '#/components/schemas/VoWiFiStartResponse'
+        '202':
+          description: 等待期结束时 VoWiFi 仍在后台重连
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
         '400':
           $ref: '#/components/responses/ErrorMessage'
         '404':
           $ref: '#/components/responses/ErrorMessage'
+        '409':
+          description: 等待期间被后续操作取代（code 为 VOWIFI_START_SUPERSEDED），或设备正在切换 SIM，或 MBN 操作进行中（code 为 MBN_BUSY，错误信息在 error 字段），或旧任务被取消后未在期限内退出、重连未执行（code 为 VOWIFI_OLD_TASK_EXITING）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
+        '500':
+          description: 启动或重连失败；登记后的命令失败时带 device 和 task_generation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoWiFiStartResponse'
 
   /devices/{device_id}/vowifi/calls:
     post:
@@ -4766,6 +4811,16 @@ components:
       properties:
         device_id:
           type: string
+        phase:
+          type: string
+          description: 运行态阶段，如 starting、retrying、ipsec_up、ims_ready、sms_ready、error、stopped；运行态尚未记录阶段时为 starting（含服务自己发起的启动），启动失败且没有阶段时为 error
+        start_pending:
+          type: boolean
+          description: 本服务登记的开启或重连（含拨号、自动任务发起的）仍在运行
+        task_generation:
+          type: integer
+          format: uint64
+          description: 仍在运行的开启或重连所属的生命周期代数，与开启/重连接口返回的 task_generation 对应
         dataplane_mode:
           type: string
         sim_ready:
@@ -6529,6 +6584,34 @@ components:
           type: string
         device:
           type: string
+        task_generation:
+          type: integer
+          format: uint64
+          description: 开启时登记的 VoWiFi 生命周期代数：关闭、重连、切卡等接管操作才会让它变化，同一代内的重试共用；与 `vowifi_runtime.task_generation` 对应
+
+    VoWiFiStartResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok, pending, error]
+        message:
+          type: string
+        device:
+          type: string
+        code:
+          type: string
+          description: 被后续操作取代时为 VOWIFI_START_SUPERSEDED；MBN 操作进行中时为 MBN_BUSY；旧任务尚未退出时为 VOWIFI_OLD_TASK_EXITING；设置 VoWiFi 启停时卡策略已保存、运行时失败为 card_policy_saved_vowifi_failed
+        error:
+          type: string
+          description: code 为 MBN_BUSY 时的错误信息
+        rf_lock:
+          type: string
+          description: Lebara UK 射频锁拒绝时的锁类型（既有响应）
+        task_generation:
+          type: integer
+          format: uint64
+          description: 启动或重连登记的 VoWiFi 生命周期代数：接管操作才会让它变化，同一代内的重试共用；与 `vowifi_runtime.task_generation` 对应
 
     LogEntry:
       type: object
