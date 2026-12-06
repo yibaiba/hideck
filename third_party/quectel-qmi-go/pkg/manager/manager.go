@@ -4340,7 +4340,7 @@ func DecodeIncomingSMSPDU(raw []byte, storageType uint8, index uint32) (*Decoded
 
 	candidates := incomingSMSPDUCandidates(raw)
 	if len(candidates) == 0 {
-		return nil, fmt.Errorf("PDU decode failed: no supported SMS PDU candidate")
+		return nil, fmt.Errorf("PDU decode failed: no supported SMS PDU candidate (length=%d)", len(raw))
 	}
 
 	errs := make([]string, 0, len(candidates))
@@ -4386,8 +4386,20 @@ func incomingSMSPDUCandidates(raw []byte) []incomingSMSPDUCandidate {
 	return candidates
 }
 
+// TS 23.040 section 9.1.2.5 limits the originating address to 20 useful
+// semi-octets. Validate the encoded field, not the decoded UTF-8 string: an
+// international '+' is not a digit and alphanumeric addresses use GSM 7-bit.
+const maxSMSOriginatingAddressSemiOctets = 20
+
 func looksLikeDeliverTPDU(tpduBytes []byte) bool {
-	return len(tpduBytes) > 0 && tpduBytes[0]&0x03 == 0
+	if len(tpduBytes) < 3 || tpduBytes[0]&0x03 != 0 {
+		return false
+	}
+	if tpduBytes[1] > maxSMSOriginatingAddressSemiOctets || tpduBytes[2]&0x80 == 0 {
+		return false
+	}
+	_, _, _, ok := deliverTPDUDeclaredLength(tpduBytes)
+	return ok
 }
 
 func extractFullPDUWithSMSC(raw []byte) ([]byte, bool) {
@@ -4446,6 +4458,9 @@ func skipRPAddress(raw []byte, i *int) bool {
 }
 
 func decodeIncomingTPDU(tpduBytes []byte, storageType uint8, index uint32) (*DecodedSMS, error) {
+	if !looksLikeDeliverTPDU(tpduBytes) {
+		return nil, fmt.Errorf("invalid SMS-DELIVER address or declared length")
+	}
 	if trimmed, ok := trimDeliverTPDUToDeclaredLength(tpduBytes); ok {
 		tpduBytes = trimmed
 	}
