@@ -113,41 +113,15 @@ func (p *Pool) RestoreRadioAfterVoWiFi(deviceID string) error {
 		return nil
 	}
 
-	cfg := p.workerConfig(w) // under the config lock: API requests change it meanwhile
-	w.setCellularRadioSuppressed(shouldSuppressCellularRadio(cfg))
-
-	if cfg.AirplaneEnabled {
-		logger.Info("策略要求飞行，收尾不恢复射频", "device", deviceID)
-		if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-			_ = w.StopNetwork()
-		}
-		return nil
-	}
-
-	// Cellular mode: keep radio online so the card stays camped even without data.
-	if cfg.PhoneMode == "cellular" {
-		logger.Info("蜂窝模式收尾：保持射频在线", "device", deviceID)
-		if err := w.Backend.SetOperatingMode(p.ctx, backend.ModeOnline); err != nil {
-			logger.Warn("蜂窝模式恢复射频失败", "device", deviceID, "err", err)
-		}
-		if w.QMICore != nil {
-			if err := w.QMICore.SetIMSServiceEnabled(p.ctx, true); err != nil {
-				logger.Warn("蜂窝模式恢复原生 IMS 失败", "device", deviceID, "err", err)
-			}
-		}
-		// on_demand: ensure data is closed (may already be closed by call flow).
-		// Re-read: the strategy may have changed during the radio calls above.
-		if p.workerConfig(w).DataStrategy != "always" {
-			if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-				_ = w.StopNetwork()
-			}
-		}
-		return nil
-	}
-
-	logger.Info("退出飞行模式恢复射频", "device", deviceID, "backend", w.Backend.Mode())
-	if err := w.Backend.SetOperatingMode(p.ctx, backend.ModeOnline); err != nil {
+	result, err := p.restoreRadioPolicy(w)
+	if err != nil {
 		return err
+	}
+	if !result.restored {
+		return p.stopAirplaneData(w)
+	}
+	if result.cellular {
+		return p.stopIdleCellularData(w)
 	}
 
 	logger.Info("等待射频及基带完全启动重获端口控制权...", "device", deviceID)

@@ -238,12 +238,12 @@ func (p *Pool) prepareVoWiFiEnable(ctx context.Context, deviceID string, owned f
 		cfg := p.workerConfig(w)
 		if cfg.AirplaneEnabled {
 			logger.Info("蜂窝飞行：待机不建 SWu 隧道", "device", deviceID)
-			return false, p.StopVoWiFiRuntimeForCellularIdle(deviceID)
+			return false, p.stopCellularIdleDuringPreparation(ctx, deviceID)
 		}
 		if cfg.DataStrategy != "always" {
 			if nc := w.NetworkController(); nc == nil || !nc.IsConnected() {
 				logger.Info("蜂窝 on_demand：待机不建 SWu 隧道，拨号时再连数据", "device", deviceID)
-				return false, p.StopVoWiFiRuntimeForCellularIdle(deviceID)
+				return false, p.stopCellularIdleDuringPreparation(ctx, deviceID)
 			}
 		} else if err := p.EnsureCellularData(ctx, deviceID); err != nil {
 			return false, err

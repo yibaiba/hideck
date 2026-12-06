@@ -212,6 +212,7 @@ type Pool struct {
 	mu                        sync.RWMutex
 	managedMutationMu         sync.Mutex
 	managedMutations          map[string]*managedDeviceMutation
+	voWiFiStartNextID         uint64
 	voWiFiStartMu             sync.Mutex
 	voWiFiStarts              map[string]*VoWiFiStartTask
 	voWiFiStartsLive          map[*VoWiFiStartTask]struct{} // launched, command not returned yet (replaced ones too)
@@ -2285,6 +2286,9 @@ func (p *Pool) WorkerPhoneMode(deviceID string) string {
 // without a pool (tests) is changed directly.
 func (p *Pool) updateWorkerConfig(w *Worker, update func(*config.DeviceConfig)) {
 	if p != nil {
+		effects := &p.policyTransitionFor(w.ID).effects
+		effects.Lock()
+		defer effects.Unlock()
 		p.mu.Lock()
 		defer p.mu.Unlock()
 	}
@@ -2294,6 +2298,9 @@ func (p *Pool) updateWorkerConfig(w *Worker, update func(*config.DeviceConfig)) 
 // SetWorkerPhoneTarget sets the worker's phone mode and data strategy under
 // p.mu and returns the previous ones.
 func (p *Pool) SetWorkerPhoneTarget(deviceID, mode, strategy string) (prevMode, prevStrategy string) {
+	effects := &p.policyTransitionFor(deviceID).effects
+	effects.Lock()
+	defer effects.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[deviceID]
@@ -2308,6 +2315,9 @@ func (p *Pool) SetWorkerPhoneTarget(deviceID, mode, strategy string) (prevMode, 
 // SetWorkerNetworkPolicy 在锁内同步 worker 运行时的网络策略字段（供热切换显示同步），
 // 不触发任何应用动作；返回该 worker（不存在返回 nil）。ipVersion 为空时不改。
 func (p *Pool) SetWorkerNetworkPolicy(deviceID string, networkEnabled bool, ipVersion, apn string) *Worker {
+	effects := &p.policyTransitionFor(deviceID).effects
+	effects.Lock()
+	defer effects.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[deviceID]
@@ -2337,6 +2347,9 @@ func (p *Pool) SetWorkerNetworkPolicy(deviceID string, networkEnabled bool, ipVe
 // 关电话仅清 vowifi，不在此清 airplane——airplane 反映用户的纯飞行意图，
 // 由随后的 resolveAndApplyPolicy 按当前卡策略重投影回退。
 func (p *Pool) SetWorkerVoWiFiPolicy(deviceID string, vowifiEnabled bool) *Worker {
+	effects := &p.policyTransitionFor(deviceID).effects
+	effects.Lock()
+	defer effects.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[deviceID]
@@ -2354,6 +2367,9 @@ func (p *Pool) SetWorkerVoWiFiPolicy(deviceID string, vowifiEnabled bool) *Worke
 // SetWorkerAirplanePolicy 同步 worker 运行时的飞行(airplane)策略字段。
 // 开飞行 ⇒ 关流量；WiFi calling 占用射频一并关掉；蜂窝软件电话可保持。关飞行仅清 airplane。
 func (p *Pool) SetWorkerAirplanePolicy(deviceID string, airplaneEnabled bool) *Worker {
+	effects := &p.policyTransitionFor(deviceID).effects
+	effects.Lock()
+	defer effects.Unlock()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	w := p.workers[deviceID]

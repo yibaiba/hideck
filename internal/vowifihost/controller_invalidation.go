@@ -45,9 +45,9 @@ func (c *LifecycleController) bindCommandRun(ctx context.Context, lifecycle *dev
 
 // Invalidate cancels the running command and makes already queued commands
 // stale, without canceling commands submitted after this ownership boundary.
-func (c *LifecycleController) Invalidate(deviceID string) {
+func (c *LifecycleController) Invalidate(deviceID string) uint64 {
 	if c == nil {
-		return
+		return 0
 	}
 	lifecycle := c.device(deviceID)
 	lifecycle.generationMu.Lock()
@@ -56,7 +56,9 @@ func (c *LifecycleController) Invalidate(deviceID string) {
 	if lifecycle.runCancel != nil {
 		lifecycle.runCancel()
 	}
+	generation := lifecycle.generation
 	lifecycle.generationMu.Unlock()
+	return generation
 }
 
 func (c *LifecycleController) invalidationVersion(lifecycle *deviceLifecycle) uint64 {

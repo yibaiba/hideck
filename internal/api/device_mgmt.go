@@ -472,6 +472,7 @@ type deviceMgmtListItem struct {
 }
 
 type voWiFiRuntimeDTO struct {
+	sourceID           uint64    // captured with the source state; never assigned at send time
 	DeviceID           string    `json:"device_id"`
 	Phase              string    `json:"phase"`
 	DataplaneMode      string    `json:"dataplane_mode"`
@@ -528,15 +529,8 @@ func runtimeStateToDTO(st runtimehost.State, status modem.DeviceStatus) *voWiFiR
 	}
 }
 
-func runtimeStateSnapshotToDTO(st runtimehost.State, status modem.DeviceStatus) *voWiFiRuntimeDTO {
-	if st.Phase == "" && st.UpdatedAt.IsZero() {
-		return nil
-	}
-	return runtimeStateToDTO(st, status)
-}
-
 func (s *Server) getVoWiFiRuntimeDTO(deviceID string) *voWiFiRuntimeDTO {
-	st, ok := s.pool.GetVoWiFiRuntimeState(deviceID)
+	snapshot, ok := s.pool.GetVoWiFiRuntimeSnapshot(deviceID)
 	if !ok {
 		return s.attachVoWiFiStart(nil, deviceID)
 	}
@@ -544,7 +538,9 @@ func (s *Server) getVoWiFiRuntimeDTO(deviceID string) *voWiFiRuntimeDTO {
 	if w := s.pool.GetWorker(deviceID); w != nil {
 		status = w.ProjectDeviceStatus()
 	}
-	return s.attachVoWiFiStart(s.attachVoWiFiMWI(runtimeStateToDTO(st, status), deviceID), deviceID)
+	dto := runtimeStateToDTO(snapshot.State, status)
+	dto.sourceID = snapshot.SourceID
+	return s.attachVoWiFiStart(s.attachVoWiFiMWI(dto, deviceID), deviceID)
 }
 
 // attachVoWiFiStart marks a runtime whose registered start is still running, and
@@ -553,14 +549,8 @@ func (s *Server) attachVoWiFiStart(dto *voWiFiRuntimeDTO, deviceID string) *voWi
 	if s == nil || s.pool == nil {
 		return dto
 	}
-	generation, since, pending := s.pool.VoWiFiStartPendingSince(deviceID)
-	// A snapshot from before the start was registered (a queued SSE frame, the
-	// state a reconnect broadcasts as it begins) is the previous run's. IMS
-	// readiness while the start runs is treated as an old instance's too (one
-	// still being torn down): cellular calling, whose IMS can register before
-	// the start command returns, shows "starting" until it does. Neither is
-	// shown under the new task number; the start's own progress and errors are.
-	if pending && dto != nil && (dto.UpdatedAt.Before(since) || dto.IMSReady) {
+	generation, sourceID, pending := s.pool.VoWiFiStartIdentity(deviceID)
+	if pending && dto != nil && dto.sourceID != sourceID {
 		dto = s.attachVoWiFiMWI(&voWiFiRuntimeDTO{DeviceID: deviceID}, deviceID) // the card's MWI stays
 	}
 	if dto != nil && dto.Phase == "" {
@@ -3288,7 +3278,7 @@ func (s *Server) handleDeviceMgmtOverviewStreamSingle(c *gin.Context) {
 		return md
 	}
 
-	sendData := func(refreshConfig bool, fromStateEvent bool, stateSnapshot *runtimehost.State) {
+	sendData := func(refreshConfig bool, fromStateEvent bool) {
 		md := getConfig(refreshConfig)
 		if md == nil {
 			return
@@ -3340,9 +3330,9 @@ func (s *Server) handleDeviceMgmtOverviewStreamSingle(c *gin.Context) {
 			}
 			s.applyLifecycleToOverviewLiteItem(&item, nil, *md)
 		}
-		if stateSnapshot != nil {
-			item.VoWiFiRuntime = s.attachVoWiFiStart(s.attachVoWiFiMWI(runtimeStateSnapshotToDTO(*stateSnapshot, status), deviceID), deviceID)
-		}
+		// State events wake the stream; re-read the host's source-bound snapshot.
+		// Queued events must not be combined with the current task identity.
+		item.VoWiFiRuntime = s.getVoWiFiRuntimeDTO(deviceID)
 
 		trafficCh = trafficStream.sync(item)
 		curr := newOverviewStreamEmitVersion(item)
@@ -3383,7 +3373,7 @@ func (s *Server) handleDeviceMgmtOverviewStreamSingle(c *gin.Context) {
 		c.Writer.Flush()
 	}
 
-	sendData(true, false, nil)
+	sendData(true, false)
 
 	for {
 		select {
@@ -3394,9 +3384,9 @@ func (s *Server) handleDeviceMgmtOverviewStreamSingle(c *gin.Context) {
 		case <-s.shutdownCh:
 			return
 		case <-ticker.C:
-			sendData(true, false, nil)
-		case state := <-stateCh: // 按事件快照推送，避免连续状态被合并成最终态。
-			sendData(false, true, &state)
+			sendData(true, false)
+		case <-stateCh:
+			sendData(false, true)
 		case snap, ok := <-trafficCh:
 			if !ok {
 				trafficStream.stop()

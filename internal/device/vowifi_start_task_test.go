@@ -567,74 +567,84 @@ func pausedCellularPreparation(t *testing.T, p *Pool) (connecting <-chan struct{
 	return entered, release
 }
 
-// Maintainer 12-02 problem 1 "在准备尚未完成、任务尚未登记时取消拨号 ctx，再放行准备":
-// the call returns canceled and no start is registered or run.
-func TestStartSoftwareIMSForCallCanceledDuringPreparationRegistersNothing(t *testing.T) {
+// Hardware preparation starts after task acceptance. A canceled caller stops
+// waiting, while a device takeover cancels and drains the accepted task.
+func TestAcceptedVoWiFiPreparationOutlivesCallerWait(t *testing.T) {
 	p := NewPool(&config.Config{})
 	defer p.cancel()
-	b := installBlockingVoWiFiStart(p)
+	installBlockingVoWiFiStart(p)
 	connecting, release := pausedCellularPreparation(t, p)
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() { result <- p.startSoftwareIMSForCall(ctx, "dev-1", "cellular_call") }()
 	waitSignal(t, connecting, "cellular data connect")
+	if _, pending := p.VoWiFiStartPending("dev-1"); !pending {
+		t.Fatal("preparation has no registered owner")
+	}
 	cancel()
-	close(release)
 	select {
 	case err := <-result:
 		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("startSoftwareIMSForCall = %v, want context.Canceled", err)
+			t.Fatalf("caller result = %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("startSoftwareIMSForCall did not return")
+		t.Fatal("caller cancellation did not end the wait")
 	}
-	if _, pending := p.VoWiFiStartPending("dev-1"); pending {
-		t.Fatal("a call canceled during the preparation registered a start")
-	}
-	select {
-	case <-b.entered:
-		t.Fatal("a call canceled during the preparation ran a start")
-	case <-time.After(50 * time.Millisecond):
-	}
+	disablePausedVoWiFiPreparation(t, p, release)
 }
 
-// Maintainer 12-02 problem 1 "暂停准备后先执行 host.Disable，等关闭返回，再放行旧准备":
-// the old call is superseded and does not register with the generation the
-// disable moved to.
 func TestStartVoWiFiAsyncDisabledDuringPreparationIsSuperseded(t *testing.T) {
 	p := NewPool(&config.Config{})
 	defer p.cancel()
-	b := installBlockingVoWiFiStart(p)
+	runs := installBlockingVoWiFiStart(p)
 	connecting, release := pausedCellularPreparation(t, p)
-	type outcome struct {
-		task *VoWiFiStartTask
-		err  error
+	task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "test")
+	if err != nil || task == nil {
+		t.Fatalf("accept start = %v, %v", task, err)
 	}
-	result := make(chan outcome, 1)
-	go func() {
-		task, err := p.StartVoWiFiAsync(context.Background(), "dev-1", "test")
-		result <- outcome{task, err}
-	}()
 	waitSignal(t, connecting, "cellular data connect")
-	if err := p.voWiFiHost().Disable(context.Background(), "dev-1", "test_disable", false); err != nil {
-		t.Fatalf("Disable = %v", err)
+	disablePausedVoWiFiPreparation(t, p, release)
+	waitSignal(t, task.done, "retired preparation exit")
+	if err := p.voWiFiStartResult(task); !errors.Is(err, ErrVoWiFiStartSuperseded) {
+		t.Fatalf("retired result = %v", err)
+	}
+	if task.Generation == p.voWiFiHost().CurrentLifecycleGeneration("dev-1") {
+		t.Fatal("old task adopted the disable generation")
+	}
+	select {
+	case <-runs.entered:
+		t.Fatal("retired preparation ran a new start")
+	default:
+	}
+}
+
+// The controller's generation advances immediately; its resource slot remains
+// held until the context-less data controller actually returns.
+func disablePausedVoWiFiPreparation(t *testing.T, p *Pool, release chan struct{}) {
+	t.Helper()
+	generation := p.voWiFiHost().CurrentLifecycleGeneration("dev-1")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- p.voWiFiHost().Disable(ctx, "dev-1", "test_disable", false) }()
+	if err := waitForCondition(ctx, 10*time.Millisecond, func() bool { return p.voWiFiHost().CurrentLifecycleGeneration("dev-1") != generation }); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		close(release)
+		t.Fatalf("disable returned before preparation released resources: %v", err)
+	default:
 	}
 	close(release)
 	select {
-	case got := <-result:
-		if got.task != nil || !errors.Is(got.err, ErrVoWiFiStartSuperseded) {
-			t.Fatalf("StartVoWiFiAsync = %+v, %v; want nil, ErrVoWiFiStartSuperseded", got.task, got.err)
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("StartVoWiFiAsync did not return")
-	}
-	if generation, pending := p.VoWiFiStartPending("dev-1"); pending {
-		t.Fatalf("the superseded call registered a start with generation %d", generation)
-	}
-	select {
-	case <-b.entered:
-		t.Fatal("the superseded call ran a start")
-	case <-time.After(50 * time.Millisecond):
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }
 
@@ -676,10 +686,7 @@ func TestPrepareCellularCallDisabledDuringDataConnectStartsNothing(t *testing.T)
 	result := make(chan error, 1)
 	go func() { result <- p.PrepareCellularCall(context.Background(), "dev-1") }()
 	waitSignal(t, connecting, "cellular data connect")
-	if err := p.voWiFiHost().Disable(context.Background(), "dev-1", "test_disable", false); err != nil {
-		t.Fatalf("Disable = %v", err)
-	}
-	close(release)
+	disablePausedVoWiFiPreparation(t, p, release)
 	select {
 	case err := <-result:
 		if !errors.Is(err, ErrVoWiFiStartSuperseded) {
@@ -743,13 +750,14 @@ func (b radioRestoreBackend) SetOperatingMode(ctx context.Context, mode backend.
 	return b.workerStatusBackendStub.SetOperatingMode(ctx, mode)
 }
 
-// Maintainer 12-02 issue 2: the teardown reads the policy under the config
-// lock, and a data strategy changed to always while it turns the radio back on
-// keeps the data connection.
-func TestRestoreRadioAfterVoWiFiRereadsDataStrategyBeforeDisconnect(t *testing.T) {
+// A policy writer cannot commit while an earlier radio effect owns the
+// device. Once it commits, the later data-cleanup stage observes always.
+func TestRestoreRadioAfterVoWiFiSerializesPolicyAndEffects(t *testing.T) {
 	p := NewPool(&config.Config{})
 	defer p.cancel()
-	net := &fakeController{connected: true}
+	saved := make(chan struct{})
+	attempted := make(chan struct{})
+	net := &policyChangeController{fakeController: &fakeController{connected: true}}
 	w := &Worker{ID: "dev-1", netOverride: net,
 		Config: config.DeviceConfig{ID: "dev-1", PhoneMode: "cellular", DataStrategy: "on_demand"}}
 	w.state.Identity.ICCID = "8963000000000000001"
@@ -757,16 +765,27 @@ func TestRestoreRadioAfterVoWiFiRereadsDataStrategyBeforeDisconnect(t *testing.T
 	w.Backend = radioRestoreBackend{
 		workerStatusBackendStub: &workerStatusBackendStub{mode: backend.BackendQMI, opMode: backend.ModeRFOff},
 		onSetMode: func() {
-			p.updateWorkerConfig(w, func(c *config.DeviceConfig) { c.DataStrategy = "always" })
+			go func() {
+				close(attempted)
+				p.SetWorkerPhoneTarget(w.ID, "cellular", "always")
+				close(saved)
+			}()
+			<-attempted
+			const policyWriteProbe = 50 * time.Millisecond
+			select {
+			case <-saved:
+				t.Error("new policy committed before the old radio effect completed")
+			case <-time.After(policyWriteProbe):
+			}
 		},
 	}
 	p.workers[w.ID] = w
-
+	net.onConnected = func() { waitSignal(t, saved, "new policy commit") }
 	if err := p.RestoreRadioAfterVoWiFi(w.ID); err != nil {
 		t.Fatal(err)
 	}
 	if !net.connected {
-		t.Fatal("the teardown disconnected data after the strategy changed to always")
+		t.Fatal("old teardown disconnected new always policy")
 	}
 }
 

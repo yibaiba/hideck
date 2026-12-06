@@ -79,6 +79,7 @@ func (s *Store) BeginStart(deviceID string) StartClaim {
 	}
 	slot.starting = true
 	slot.epoch++
+	slot.state = runtimehost.State{}
 	slot.lastErr = ""
 	slot.updatedAt = time.Now()
 	return StartClaim{Epoch: slot.epoch, Accepted: true}

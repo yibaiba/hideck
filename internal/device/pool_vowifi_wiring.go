@@ -102,6 +102,7 @@ func (p *Pool) EnsureCellularData(ctx context.Context, deviceID string) error {
 }
 
 func (p *Pool) PrepareCellularCall(ctx context.Context, deviceID string) error {
+	generation, owned := p.voWiFiStartOwner(p.ctx, deviceID)
 	w := p.GetWorker(deviceID)
 	if w == nil {
 		return nil
@@ -113,41 +114,44 @@ func (p *Pool) PrepareCellularCall(ctx context.Context, deviceID string) error {
 	if cfg.AirplaneEnabled {
 		return fmt.Errorf("飞行模式已开启，无法拨号")
 	}
-	// A disable or switch during the data connect retires the call: it does
-	// not start software IMS again.
-	_, owned := p.voWiFiStartOwner(ctx, deviceID)
-	if err := p.EnsureCellularData(ctx, deviceID); err != nil {
-		return err
-	}
-	if err := owned(); err != nil {
-		return fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", err)
-	}
-	logger.Info("蜂窝模式：拨号前确认软件 IMS", "device", deviceID)
-	return p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call")
+	return p.startSoftwareIMSForCallOwned(ctx, voWiFiStartRequest{
+		deviceID: deviceID, reason: "cellular_call", generation: generation, owned: owned, cellularCall: true,
+	})
 }
 
 // startSoftwareIMSForCall follows or starts software IMS with the pool
 // lifecycle, and waits with the caller's ctx and a deadline: only IMS registration
 // lets the call continue, and ending the wait does not cancel the start.
 func (p *Pool) startSoftwareIMSForCall(ctx context.Context, deviceID, reason string) error {
+	generation, owned := p.voWiFiStartOwner(p.ctx, deviceID)
+	return p.startSoftwareIMSForCallOwned(ctx, voWiFiStartRequest{
+		deviceID: deviceID, reason: reason, generation: generation, owned: owned, cellularCall: true,
+	})
+}
+
+func (p *Pool) startSoftwareIMSForCallOwned(ctx context.Context, req voWiFiStartRequest) error {
 	if ctx == nil {
 		ctx = p.ctx
 	}
-	// A caller that already gave up starts nothing.
-	err := ctx.Err()
-	var task *VoWiFiStartTask
+	deviceID, owned := req.deviceID, req.owned
+	waitCtx, cancel := context.WithTimeout(ctx, cellularIMSReadyTimeout)
+	defer cancel()
+	task, err := p.followOrStartVoWiFiOwned(waitCtx, req)
 	if err == nil {
-		task, err = p.FollowOrStartVoWiFi(ctx, deviceID, reason)
-	}
-	if err == nil {
-		// The deadline covers the connection, not the checks before it.
-		waitCtx, cancel := context.WithTimeout(ctx, cellularIMSReadyTimeout)
-		defer cancel()
 		err = p.WaitVoWiFiStart(waitCtx, task)
+	}
+	// A followed ordinary enable may have selected on-demand standby.
+	// Retain the original owner when the call now needs its own bearer.
+	if err == nil && !p.IsVoWiFiActive(deviceID) && task != nil && !task.cellularCall {
+		task, err = p.startVoWiFiOwned(waitCtx, req)
 		if err == nil {
-			err = p.WaitVoWiFiIMSReady(waitCtx, deviceID)
+			err = p.WaitVoWiFiStart(waitCtx, task)
 		}
 	}
+	if err == nil {
+		err = p.waitVoWiFiIMSReadyOwned(waitCtx, deviceID, owned)
+	}
+
 	if err != nil {
 		return fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", classifyCellularIMSError(err))
 	}
@@ -157,9 +161,16 @@ func (p *Pool) startSoftwareIMSForCall(ctx context.Context, deviceID, reason str
 const cellularIMSReadyTimeout = 45 * time.Second
 
 func (p *Pool) WaitVoWiFiIMSReady(ctx context.Context, deviceID string) error {
+	return p.waitVoWiFiIMSReadyOwned(ctx, deviceID, func() error { return nil })
+}
+
+func (p *Pool) waitVoWiFiIMSReadyOwned(ctx context.Context, deviceID string, owned func() error) error {
 	ticker := time.NewTicker(400 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if err := owned(); err != nil {
+			return err
+		}
 		// A canceled wait is not a ready one.
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("等待软件 IMS 就绪: %w", err)
@@ -195,8 +206,15 @@ func (p *Pool) SimulateCallWithCellularData(
 	deviceID string,
 	req voicehost.SimulateCallRequest,
 ) (*voicehost.SimulateCallResult, error) {
+	generation, owned := p.voWiFiStartOwner(p.ctx, deviceID)
 	w := p.GetWorker(deviceID)
-	checkOwner := p.outboundOwnerCheck(w)
+	outboundOwner := p.outboundOwnerCheck(w)
+	checkOwner := func() error {
+		if err := owned(); err != nil {
+			return err
+		}
+		return outboundOwner()
+	}
 	if err := p.AuthorizeOutboundCall(ctx, deviceID, req.Callee); err != nil {
 		return nil, err
 	}
@@ -208,15 +226,9 @@ func (p *Pool) SimulateCallWithCellularData(
 	onDemand := cellular && cfg.DataStrategy != "always"
 
 	if cellular {
-		_, owned := p.voWiFiStartOwner(ctx, deviceID)
-		if err := p.EnsureCellularData(ctx, deviceID); err != nil {
-			return nil, err
-		}
-		if err := owned(); err != nil {
-			return nil, fmt.Errorf("蜂窝模式启动软件 IMS 失败: %w", err)
-		}
-		logger.Info("蜂窝模式：数据已连通，确认软件 IMS", "device", deviceID)
-		if err := p.startSoftwareIMSForCall(ctx, deviceID, "cellular_call"); err != nil {
+		if err := p.startSoftwareIMSForCallOwned(ctx, voWiFiStartRequest{
+			deviceID: deviceID, reason: "cellular_call", generation: generation, owned: owned, cellularCall: true,
+		}); err != nil {
 			return nil, err
 		}
 	}
@@ -235,29 +247,4 @@ func (p *Pool) SimulateCallWithCellularData(
 	}
 
 	return result, err
-}
-
-func (p *Pool) cleanupOnDemandCellularCall(w *Worker, checkOwner func() error) {
-	if p == nil || w == nil || checkOwner == nil {
-		return
-	}
-	release, err := p.acquireOutboundOperation(w)
-	if err != nil {
-		logger.Info("蜂窝 on_demand：设备已进入切换流程，跳过旧通话清理", "device", w.ID, "err", err)
-		return
-	}
-	defer release()
-	if err = checkOwner(); err != nil {
-		logger.Info("蜂窝 on_demand：设备或 SIM 已更换，跳过旧通话清理", "device", w.ID, "err", err)
-		return
-	}
-	if err = p.StopVoWiFiRuntimeForCellularIdle(w.ID); err != nil {
-		logger.Warn("蜂窝 on_demand：挂断后停止 IMS 失败", "device", w.ID, "err", err)
-	}
-	if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-		logger.Info("蜂窝 on_demand：挂断后关闭数据连接", "device", w.ID)
-		if err = w.StopNetwork(); err != nil {
-			logger.Warn("蜂窝 on_demand 关闭数据连接失败", "device", w.ID, "err", err)
-		}
-	}
 }

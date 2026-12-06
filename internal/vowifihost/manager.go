@@ -14,6 +14,7 @@ import (
 type Manager struct {
 	stateLocksMu   sync.Mutex
 	stateLocks     map[string]*sync.Mutex
+	stateSources   sync.Map // device ID -> immutable runtimeStateSource
 	runtimeStore   RuntimeStore
 	stateHub       *StateHub
 	recoverStore   *DesiredRecoverStore

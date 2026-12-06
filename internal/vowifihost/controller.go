@@ -50,9 +50,13 @@ type LifecycleCommand struct {
 	AllowSwitch        bool
 	RuntimeInvalidated bool
 	Generation         uint64
+	StateSourceID      uint64
 	// QueueTimeout, when set, bounds only the wait for the previous command;
 	// the command itself still runs with the caller's context.
 	QueueTimeout time.Duration
+	// Prepare runs inside the command's resource slot. False means a native
+	// voice or standby transition completed without starting software IMS.
+	Prepare func(context.Context) (bool, error)
 }
 
 type LifecycleControllerOptions struct {
@@ -243,6 +247,16 @@ func (c *LifecycleController) WaitIdle(ctx context.Context, deviceID string) err
 func (lifecycle *deviceLifecycle) releaseRun() { <-lifecycle.runSlot }
 
 func (c *LifecycleController) runCommand(ctx context.Context, cmd LifecycleCommand) error {
+	ctx = lifecycleCommandContext(ctx, cmd)
+	if cmd.Prepare != nil {
+		proceed, err := cmd.Prepare(ctx)
+		if err != nil || !proceed {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if c.TestRun != nil {
 		return c.TestRun(ctx, cmd)
 	}

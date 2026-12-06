@@ -175,6 +175,10 @@ func (p *Pool) SubscribeVoWiFiState(deviceID string) (<-chan runtimehost.State, 
 	return p.voWiFiHost().SubscribeState(deviceID)
 }
 
+func (p *Pool) GetVoWiFiRuntimeSnapshot(deviceID string) (vowifihost.StateSnapshot, bool) {
+	return p.voWiFiHost().Snapshot(deviceID)
+}
+
 func (p *Pool) recordVoWiFiStartupState(deviceID string, state runtimehost.State) {
 	p.voWiFiHost().RecordStartupState(deviceID, state)
 }

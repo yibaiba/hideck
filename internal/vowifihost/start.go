@@ -31,6 +31,7 @@ func (m *Manager) beginRuntimeStart(ctx context.Context, deviceID string) (Start
 	}
 	claim := m.RuntimeStore().BeginStart(deviceID)
 	if claim.Accepted {
+		m.bindRuntimeStateSource(ctx, deviceID, claim.Epoch)
 		m.BeginWiFiCallingHealth(deviceID)
 	}
 	return claim, nil

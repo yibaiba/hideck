@@ -183,15 +183,8 @@ func (m *Manager) teardownForSwitch(ctx context.Context, deviceID string) (bool,
 }
 
 func (m *Manager) InvalidateRuntime(deviceID, reason string) uint64 {
-	if m == nil || strings.TrimSpace(deviceID) == "" {
-		return 0
-	}
-	stateMu := m.stateLock(deviceID)
-	stateMu.Lock()
-	defer stateMu.Unlock()
-	m.lifecycleController().Invalidate(deviceID)
-	m.ClearDesiredRecoverState(deviceID)
-	return m.invalidateRuntimeStateLocked(deviceID, reason)
+	_, epoch := m.invalidateLifecycle(deviceID, reason)
+	return epoch
 }
 
 // Internal teardown must not cancel its own lifecycle command.

@@ -476,14 +476,8 @@ func (p *Pool) prepareCellularStartContext(
 			"proxy_id", transport.Proxy.ID,
 			"proxy_addr", transport.Proxy.Addr)
 		// Re-read: the strategy may have changed while the proxy was resolved.
-		if p.workerConfig(w).DataStrategy != "always" {
-			if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
-				if err := w.StopNetwork(); err != nil {
-					logger.Warn("蜂窝 on_demand 回退代理后关闭数据失败", "trace_id", traceID, "device", deviceID, "err", err)
-				} else {
-					logger.Info("蜂窝 on_demand 已关闭无外网数据连接", "trace_id", traceID, "device", deviceID)
-				}
-			}
+		if err := p.stopIdleCellularData(w); err != nil {
+			return startCtx, fmt.Errorf("蜂窝代理就绪后关闭数据失败: %w", err)
 		}
 	} else if transport.BindInterface != "" {
 		startCtx.Proxy = nil

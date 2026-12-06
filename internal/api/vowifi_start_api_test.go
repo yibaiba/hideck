@@ -601,6 +601,9 @@ func TestVoWiFiPatchReportsSavedWhenOldStartDoesNotExit(t *testing.T) {
 			if tc.store.policy.PhoneMode != tt.mode || tc.store.policy.DataStrategy != tt.strategy {
 				t.Fatalf("policy = %q/%q, want the saved new target %q/%q", tc.store.policy.PhoneMode, tc.store.policy.DataStrategy, tt.mode, tt.strategy)
 			}
+			if target := tc.pool.WorkerPhoneTarget("test-phone"); target.Mode != "wifi" || target.DataStrategy != "on_demand" {
+				t.Fatalf("old task still owns resources but effective target changed: %+v", target)
+			}
 		})
 	}
 }
@@ -845,7 +848,7 @@ func TestAttachVoWiFiStartKeepsOldSnapshotsOffTheNewTask(t *testing.T) {
 		t.Fatalf("IMS readiness while the start runs = %+v; want only starting with task %d", later, task.Generation)
 	}
 	// The start's own attempts stay visible: a persistent failure shows why.
-	own := s.attachVoWiFiStart(&voWiFiRuntimeDTO{DeviceID: "dev-1", Phase: "retrying", LastError: "IKE_AUTH rejected", UpdatedAt: time.Now()}, "dev-1")
+	own := s.attachVoWiFiStart(&voWiFiRuntimeDTO{sourceID: task.SourceID, DeviceID: "dev-1", Phase: "retrying", LastError: "IKE_AUTH rejected", UpdatedAt: time.Now()}, "dev-1")
 	if own.Phase != "retrying" || own.LastError != "IKE_AUTH rejected" || own.TaskGeneration != task.Generation {
 		t.Fatalf("the start's own retry = %+v; want it shown with task %d", own, task.Generation)
 	}
