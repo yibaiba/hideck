@@ -6,7 +6,6 @@ import (
 	"time"
 
 	qmimanager "github.com/iniwex5/quectel-qmi-go/pkg/manager"
-	"github.com/yibaiba/hideck/internal/vowifihost"
 	"github.com/yibaiba/hideck/pkg/logger"
 )
 
@@ -253,16 +252,19 @@ func (p *Pool) prepareVoWiFiEnable(ctx context.Context, deviceID string, owned f
 }
 
 func (p *Pool) enableVoWiFi(deviceID string, lifecycleGeneration uint64) error {
-	if submit, err := p.prepareVoWiFiEnable(p.ctx, deviceID, nil); err != nil || !submit {
+	generation, owned := p.voWiFiStartOwner(p.ctx, deviceID)
+	if lifecycleGeneration != 0 && generation != lifecycleGeneration {
+		return ErrVoWiFiStartSuperseded
+	}
+	if w := p.GetWorker(deviceID); w != nil && IsNativeVoLTEMode(p.workerConfig(w).PhoneMode) {
+		_, err := p.prepareVoWiFiEnable(p.ctx, deviceID, owned)
 		return err
 	}
-	if lifecycleGeneration == 0 {
-		return p.voWiFiHost().Enable(p.ctx, deviceID)
-	}
-	return p.voWiFiHost().SubmitLifecycle(p.ctx, vowifihost.LifecycleCommand{
-		DeviceID:   deviceID,
-		Kind:       vowifihost.LifecycleCommandEnable,
-		Reason:     "enable_when_ready",
-		Generation: lifecycleGeneration,
+	task, err := p.startVoWiFiOwned(p.ctx, voWiFiStartRequest{
+		deviceID: deviceID, reason: "enable_when_ready", generation: generation, owned: owned,
 	})
+	if err != nil {
+		return err
+	}
+	return p.WaitVoWiFiStart(p.ctx, task)
 }

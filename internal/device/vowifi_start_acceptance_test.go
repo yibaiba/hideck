@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/yibaiba/hideck/internal/config"
 	"testing"
+	"time"
 )
 
 func TestVoWiFiCanceledBeforeAcceptanceStartsNothing(t *testing.T) {
@@ -18,6 +19,28 @@ func TestVoWiFiCanceledBeforeAcceptanceStartsNothing(t *testing.T) {
 	}
 	if _, pending := p.VoWiFiStartPending("dev-1"); pending {
 		t.Fatal("canceled request registered a start")
+	}
+}
+
+func TestLegacyVoWiFiEnableRegistersAndDrainsPreparation(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	installBlockingVoWiFiStart(p)
+	connecting, release := pausedCellularPreparation(t, p)
+	result := make(chan error, 1)
+	go func() { result <- p.EnableVoWiFi("dev-1") }()
+	waitSignal(t, connecting, "legacy cellular preparation")
+	if _, pending := p.VoWiFiStartPending("dev-1"); !pending {
+		t.Fatal("legacy preparation bypassed the shared task registry")
+	}
+	disablePausedVoWiFiPreparation(t, p, release)
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrVoWiFiStartSuperseded) {
+			t.Fatalf("retired legacy start = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("legacy start did not retire")
 	}
 }
 
