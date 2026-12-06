@@ -123,3 +123,71 @@ func TestVoWiFiSnapshotDistinguishesRetriesAndPreservesOwnReadiness(t *testing.T
 		t.Fatalf("current source readiness was suppressed: %+v", own)
 	}
 }
+
+func TestVoWiFiTargetRevertSupersedesPendingChange(t *testing.T) {
+	previous := voWiFiStartWaitBudget
+	voWiFiStartWaitBudget = 50 * time.Millisecond
+	defer func() { voWiFiStartWaitBudget = previous }()
+	release := make(chan struct{})
+	defer close(release)
+	tc := newVoWiFiPatchTest(t, func(ctx context.Context, cmd vowifihost.LifecycleCommand) error {
+		if cmd.Kind == vowifihost.LifecycleCommandEnable {
+			<-ctx.Done()
+			<-release
+		}
+		return ctx.Err()
+	})
+	if rec := tc.patch(`{"enabled":true,"mode":"wifi"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("first status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec := tc.patch(`{"enabled":true,"mode":"wifi","data_strategy":"always"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("change status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	changedGeneration, _ := tc.pool.VoWiFiStartPending("test-phone")
+	if rec := tc.patch(`{"enabled":true,"mode":"wifi","data_strategy":"on_demand"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("revert status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	revertedGeneration, pending := tc.pool.VoWiFiStartPending("test-phone")
+	if !pending || revertedGeneration == changedGeneration || tc.store.policy.DataStrategy != "on_demand" {
+		t.Fatal("revert reused the pending always target instead of superseding it")
+	}
+}
+
+func TestVoWiFiRepeatedOnDemandEnableDoesNotStopCallStart(t *testing.T) {
+	previous := voWiFiStartWaitBudget
+	voWiFiStartWaitBudget = 50 * time.Millisecond
+	defer func() { voWiFiStartWaitBudget = previous }()
+	entered, cancelled := make(chan struct{}, 1), make(chan struct{}, 1)
+	tc := newVoWiFiPatchTest(t, func(ctx context.Context, cmd vowifihost.LifecycleCommand) error {
+		if cmd.Kind != vowifihost.LifecycleCommandEnable {
+			return nil
+		}
+		entered <- struct{}{}
+		<-ctx.Done()
+		cancelled <- struct{}{}
+		return ctx.Err()
+	})
+	tc.pool.SetWorkerPhoneTarget("test-phone", "cellular", "on_demand")
+	tc.pool.SetWorkerVoWiFiPolicy("test-phone", true)
+	tc.store.policy.PhoneMode = "cellular"
+	// A call has already accepted an IMS start; duplicate phone-enable must follow it.
+	// Use a plain enable lifecycle command to keep the fixture independent of a bearer.
+	go func() {
+		_ = tc.host.SubmitLifecycle(context.Background(), vowifihost.LifecycleCommand{
+			DeviceID: "test-phone", Kind: vowifihost.LifecycleCommandEnable,
+			Generation: tc.host.CurrentOrInitLifecycleGeneration("test-phone"),
+		})
+	}()
+	waitAPISignal(t, entered, "call start")
+	defer tc.pool.DisableVoWiFi("test-phone")
+	// BeginStart also represents the automatic/call runtime preparing outside the API registry.
+	tc.host.BeginStart("test-phone")
+	if rec := tc.patch(`{"enabled":true,"mode":"cellular","data_strategy":"on_demand"}`); rec.Code != http.StatusAccepted {
+		t.Fatalf("repeat status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	select {
+	case <-cancelled:
+		t.Fatal("same-target phone enable canceled the call's startup")
+	default:
+	}
+}

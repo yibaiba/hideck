@@ -12,6 +12,13 @@ type PhoneTarget struct {
 	DataStrategy string
 }
 
+func (p *Pool) PhoneTargetTransitionPending(deviceID string) bool {
+	p.voWiFiStartMu.Lock()
+	defer p.voWiFiStartMu.Unlock()
+	task := p.runningVoWiFiStartLocked(deviceID, false)
+	return task != nil && task.target != nil
+}
+
 func (p *Pool) WorkerPhoneTarget(deviceID string) PhoneTarget {
 	w := p.GetWorker(deviceID)
 	if w == nil {

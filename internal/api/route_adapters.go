@@ -205,7 +205,7 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 		previous := s.pool.WorkerPhoneTarget(deviceID)
 		changed := mode != previous.Mode || strategy != previous.DataStrategy
 		handoff := modemOwnsVoice(mode) || (mode != previous.Mode && modemOwnsVoice(previous.Mode))
-		if changed && !handoff {
+		if !handoff && (changed || s.pool.PhoneTargetTransitionPending(deviceID)) {
 			return &voWiFiStart{
 				task:    s.pool.ChangePhoneTargetAsync(deviceID, device.PhoneTarget{Mode: mode, DataStrategy: strategy}),
 				message: "通话模式已切换", errPrefix: "切换通话模式失败: ", saved: true,
@@ -240,6 +240,9 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 			return nil
 		}
 		if w := s.pool.GetWorker(deviceID); w != nil && w.Config.PhoneMode == "cellular" && w.Config.DataStrategy != "always" {
+			if s.pool.VoWiFiInUse(deviceID) {
+				return s.startVoWiFiLocked(c, deviceID)
+			}
 			if err := s.pool.StopVoWiFiRuntimeForCellularIdle(deviceID); err != nil {
 				// The policy is saved; the old task did not exit.
 				writeVoWiFiOldTaskExiting(c, deviceID, err)
