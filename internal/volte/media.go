@@ -1,6 +1,7 @@
 package volte
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strconv"
@@ -10,10 +11,34 @@ import (
 
 type callMedia struct {
 	// The bridge pointer stays immutable; Close and SetRemote synchronize inside it.
-	bridge *PCMBridge
-	conn   net.PacketConn
-	sdp    string
-	pcm    PCMPort
+	bridge   *PCMBridge
+	conn     net.PacketConn
+	sdp      string
+	pcm      PCMPort
+	deferred *deferredPCM
+}
+
+func (c *Controller) startIncomingMedia(deviceID, callID string) (*callMedia, error) {
+	pcm := newDeferredPCM(func(ctx context.Context) (PCMPort, error) {
+		return c.acquireCallPCM(pcmOpenRequest{ctx: ctx, deviceID: deviceID, callID: callID})
+	})
+	media, err := startCallMedia("", pcm, false)
+	if err != nil {
+		return nil, err
+	}
+	media.deferred = pcm
+	return media, nil
+}
+
+func (m *callMedia) activate(ctx context.Context) error {
+	if m.deferred != nil {
+		return m.deferred.activate(ctx)
+	}
+	return nil
+}
+
+func (m *callMedia) active() bool {
+	return m != nil && (m.deferred == nil || m.deferred.active())
 }
 
 func pcmuOfferSDP(port int) string {
@@ -109,4 +134,31 @@ func (t *mediaTable) get(id string) *callMedia {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.items[id]
+}
+
+func (t *mediaTable) ensure(id string, create func() (*callMedia, error)) (*callMedia, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if media := t.items[id]; media != nil {
+		return media, nil
+	}
+	media, err := create()
+	if err != nil {
+		return nil, err
+	}
+	if t.items == nil {
+		t.items = make(map[string]*callMedia)
+	}
+	t.items[id] = media
+	return media, nil
+}
+
+func (t *mediaTable) takeIf(id string, owner *callMedia) *callMedia {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.items[id] != owner {
+		return nil
+	}
+	delete(t.items, id)
+	return owner
 }

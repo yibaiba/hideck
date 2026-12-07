@@ -1,6 +1,7 @@
 package volte
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strings"
@@ -9,11 +10,21 @@ import (
 )
 
 func (c *Controller) UpdateCallMedia(deviceID, callID, sdp string) error {
+	return c.updateCallMedia(mediaUpdate{ctx: context.Background(), deviceID: deviceID, callID: callID, sdp: sdp})
+}
+
+type mediaUpdate struct {
+	ctx                   context.Context
+	deviceID, callID, sdp string
+}
+
+func (c *Controller) updateCallMedia(request mediaUpdate) error {
+	deviceID, callID, sdp := request.deviceID, request.callID, request.sdp
 	deviceID = strings.TrimSpace(deviceID)
 	if c == nil || deviceID == "" {
 		return fmt.Errorf("volte: controller or device is unavailable")
 	}
-	bridge, err := c.mediaBridgeForUpdate(deviceID, callID)
+	media, err := c.callMediaForUpdate(deviceID, callID)
 	if err != nil {
 		return err
 	}
@@ -21,11 +32,14 @@ func (c *Controller) UpdateCallMedia(deviceID, callID, sdp string) error {
 	if err != nil {
 		return err
 	}
+	if err := media.activate(request.ctx); err != nil {
+		return fmt.Errorf("volte: activate call %s media: %w", callID, err)
+	}
 	// Never wait for media I/O with the device lock held: teardown needs that
 	// lock to close PCM and unblock playback. The bridge reference stays valid;
 	// swapRemote rejects it if teardown closes it before the update.
 	remote := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port}
-	previous, err := bridge.swapRemote(remote)
+	previous, err := media.bridge.swapRemote(remote)
 	if err != nil {
 		return fmt.Errorf("volte: update call %s media: %w", callID, err)
 	}
@@ -38,8 +52,8 @@ func (c *Controller) UpdateCallMedia(deviceID, callID, sdp string) error {
 	return nil
 }
 
-func (c *Controller) mediaBridgeForUpdate(deviceID, callID string) (*PCMBridge, error) {
-	var bridge *PCMBridge
+func (c *Controller) callMediaForUpdate(deviceID, callID string) (*callMedia, error) {
+	var current *callMedia
 	err := c.withDevice(deviceID, func() error {
 		call, ok := c.lookup(deviceID, callID)
 		if !ok || call.State == "completed" {
@@ -49,8 +63,8 @@ func (c *Controller) mediaBridgeForUpdate(deviceID, callID string) (*PCMBridge, 
 		if media == nil || media.bridge == nil {
 			return fmt.Errorf("volte: call %s media bridge is unavailable", callID)
 		}
-		bridge = media.bridge
+		current = media
 		return nil
 	})
-	return bridge, err
+	return current, err
 }

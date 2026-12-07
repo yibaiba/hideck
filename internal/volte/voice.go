@@ -343,23 +343,6 @@ func (c *Controller) HangupCall(ctx context.Context, deviceID, id string) error 
 	return nil
 }
 
-func (c *Controller) AnswerIncomingCall(ctx context.Context, request voicehost.AnswerRequest) (voicehost.AnswerResult, error) {
-	call, ok := c.lookup(request.DeviceID, request.CallID)
-	if !ok {
-		return voicehost.AnswerResult{}, fmt.Errorf("volte: call %s not found", request.CallID)
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// 模组重启后 QPCMV 路由会丢失；来电与外呼必须在改变
-	// QMI 通话状态前重新连接 USB 语音路由。
-	c.armVoicePCM(request.DeviceID)
-	if err := c.host.VOICEAnswer(ctx, request.DeviceID, call.QMI); err != nil {
-		return voicehost.AnswerResult{}, err
-	}
-	return voicehost.AnswerResult{CallID: call.ID, State: "connected"}, nil
-}
-
 func (c *Controller) RejectIncomingCall(request voicehost.RejectRequest) error {
 	call, ok := c.lookup(request.DeviceID, request.CallID)
 	if !ok {
@@ -495,13 +478,11 @@ func (c *Controller) StartCallCapture(deviceID, id, basePath string) error {
 	if c.media.get(id) != nil {
 		return nil
 	}
-	media, err := startCallMedia("", c.callPCM(deviceID), true)
+	media, err := c.startIncomingMedia(deviceID, id)
 	if err != nil {
 		return err
 	}
 	c.media.put(id, media)
-	_ = deviceID
-	_ = basePath
 	return nil
 }
 
@@ -610,10 +591,12 @@ func (c *Controller) handleVoiceInfo(deviceID string, vs *voiceSession, info *qm
 		vs.put(next)
 		if dir == "inbound" && vs.markIncoming(id) {
 			if next.ClientSDP == "" {
-				if media, err := startCallMedia("", c.callPCM(deviceID), false); err == nil {
+				if media, err := c.startIncomingMedia(deviceID, id); err == nil {
 					next.ClientSDP = media.sdp
 					vs.put(next)
 					c.media.put(id, media)
+				} else {
+					logger.Warn("VoLTE 来电媒体协商端点未建立", "device", deviceID, "call_id", id, "err", err)
 				}
 			}
 			c.emitIncoming(deviceID, voicehost.IncomingCall{
@@ -632,7 +615,7 @@ func (c *Controller) handleVoiceInfo(deviceID string, vs *voiceSession, info *qm
 			Direction: dir, State: state, Time: now, Reason: reason, AudioCodec: codec,
 			RecordingError: audioError(c.Status(deviceID)),
 		})
-		if eventType == "CallAnswered" && c.audio != nil {
+		if eventType == "CallAnswered" && c.audio != nil && c.media.get(id).active() {
 			if err := c.audio.Start(deviceID, id); err != nil {
 				c.setError(deviceID, err)
 			}
@@ -788,77 +771,6 @@ func audioError(st Status) string {
 		return "VoLTE 音频需要 UAC，模组可能要重启后才有声卡"
 	}
 	return "VoLTE 音频不可用：未检测到 UAC 声卡"
-}
-
-// alsaOpenBudget 覆盖"端点激活（最坏 2×1.2s）+ 打开正式流"。这个预算一旦
-// 超时，callPCM 会把 alsaUnavailable 永久置位，后续所有通话都无音频，
-// 所以必须留足余量。
-const alsaOpenBudget = 3 * time.Second
-
-func openALSAPCMBounded(device string, budget time.Duration) (PCMPort, error) {
-	if budget <= 0 {
-		budget = alsaOpenBudget
-	}
-	type result struct {
-		pcm PCMPort
-		err error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		pcm, err := openALSAPCM(device)
-		ch <- result{pcm: pcm, err: err}
-	}()
-	timer := time.NewTimer(budget)
-	defer timer.Stop()
-	select {
-	case r := <-ch:
-		return r.pcm, r.err
-	case <-timer.C:
-		return nil, fmt.Errorf("volte: open %s timed out after %s", device, budget)
-	}
-}
-
-func (c *Controller) callPCM(deviceID string) PCMPort {
-	if c == nil || c.host == nil {
-		return nullPCM{}
-	}
-	if c.usbAudioUnusable(deviceID) {
-		c.markALSAUnavailable(deviceID)
-		logger.Info("VoLTE 跳过不支持的模组声卡，继续无音频通话", "device", deviceID)
-		return nullPCM{}
-	}
-	c.ensureVoicePCM(deviceID)
-	if c.alsaUnavailable(deviceID) {
-		return nullPCM{}
-	}
-	dev := strings.TrimSpace(c.host.AudioDevice(deviceID))
-	if dev == "" {
-		c.markALSAUnavailable(deviceID)
-		logger.Info("VoLTE 无模组声卡，本次通话无音频", "device", deviceID)
-		return nullPCM{}
-	}
-	pcm, err := openALSAPCMBounded(dev, alsaOpenBudget)
-	if err != nil {
-		c.markALSAUnavailable(deviceID)
-		logger.Warn("VoLTE 打开模组声卡失败，本次通话无音频，后续不再打开",
-			"device", deviceID, "alsa", dev, "err", err)
-		return nullPCM{}
-	}
-	return pcm
-}
-
-func (c *Controller) alsaUnavailable(deviceID string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s := c.sess[strings.TrimSpace(deviceID)]
-	return s != nil && s.alsaUnavailable
-}
-
-func (c *Controller) markALSAUnavailable(deviceID string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s := c.ensureLocked(deviceID)
-	s.alsaUnavailable = true
 }
 
 func (c *Controller) sessionVoice(deviceID string) *voiceSession {
