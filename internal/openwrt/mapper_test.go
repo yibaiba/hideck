@@ -41,6 +41,39 @@ func TestDisabledMapperMakesNoExecutorCalls(t *testing.T) {
 	}
 }
 
+func TestMapperRemovalDoesNotValidateUnmappedPCSCNames(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		executor := &executorStub{}
+		mapper := NewMapperWithDependencies(enabled, environmentStub{err: errors.New("not OpenWrt")}, executor)
+		if err := mapper.Remove(context.Background(), "One NZ"); err != nil {
+			t.Fatalf("unmapped PCSC device cleanup failed with enabled=%v: %v", enabled, err)
+		}
+		if len(executor.calls) != 0 {
+			t.Fatalf("unmapped device triggered ubus: %v", executor.calls)
+		}
+	}
+}
+
+func TestMapperRemovalStillCleansBindingsAfterDisabling(t *testing.T) {
+	executor := &executorStub{}
+	mapper := NewMapperWithDependencies(true, environmentStub{}, executor)
+	if err := mapper.Add(context.Background(), "wwan0", "wwan0"); err != nil {
+		t.Fatal(err)
+	}
+	mapper.SetEnabled(false)
+	executor.err = errors.New("ubus unavailable")
+	if err := mapper.Remove(context.Background(), "wwan0"); !errors.Is(err, executor.err) {
+		t.Fatalf("disabled mapper hid cleanup failure: %v", err)
+	}
+	executor.err = nil
+	if err := mapper.Remove(context.Background(), "wwan0"); err != nil {
+		t.Fatal(err)
+	}
+	if len(executor.calls) != 3 {
+		t.Fatalf("existing mapping was not removed: %v", executor.calls)
+	}
+}
+
 func TestMapperUsesStructuredUbusArguments(t *testing.T) {
 	executor := &executorStub{}
 	mapper := NewMapperWithDependencies(true, environmentStub{}, executor)

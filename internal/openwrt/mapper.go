@@ -121,13 +121,13 @@ func (m *Mapper) Remove(ctx context.Context, deviceID string) error {
 	if m == nil {
 		return nil
 	}
-	if err := validateDeviceID(deviceID); err != nil {
-		return err
-	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.bindings[deviceID]; !exists {
 		return nil
+	}
+	if err := validateDeviceID(deviceID); err != nil {
+		return err
 	}
 	if err := m.Validate(); err != nil {
 		return err
