@@ -19,5 +19,6 @@ func (CardPolicyResolver) Resolve(iccid string) (cardpolicy.Policy, error) {
 		APN:             p.APN,
 		PhoneMode:       p.PhoneMode,
 		DataStrategy:    p.DataStrategy,
+		Revision:        p.Revision,
 	}, nil
 }
