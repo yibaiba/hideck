@@ -69,16 +69,6 @@ func TestPoolTeardownDelegatesRuntimeMutationToHost(t *testing.T) {
 }
 
 func TestPoolDoesNotOwnVoWiFiStartRuntimeOrchestration(t *testing.T) {
-	srcBytes, err := os.ReadFile("pool_vowifi_runtime.go")
-	if err != nil {
-		t.Fatalf("read pool_vowifi_runtime.go: %v", err)
-	}
-	src := string(srcBytes)
-
-	if !strings.Contains(src, ".Enable(") {
-		t.Fatalf("pool_vowifi_runtime.go should submit enable through vowifihost.Manager")
-	}
-
 	forbiddenSnippets := []string{
 		".BeginStart(",
 		".FailStart(",
@@ -93,9 +83,26 @@ func TestPoolDoesNotOwnVoWiFiStartRuntimeOrchestration(t *testing.T) {
 		"prepareVoWiFiStartContext(",
 		"beforeVoWiFiStart(",
 	}
-	for _, snippet := range forbiddenSnippets {
-		if strings.Contains(src, snippet) {
-			t.Fatalf("pool_vowifi_runtime.go still mutates startup runtime directly via %q", snippet)
+	// Startup now submits an asynchronous lifecycle command through these
+	// three files; the host still owns preparation and runtime execution.
+	requiredByFile := map[string]string{
+		"pool_vowifi_runtime.go":  ".startVoWiFiOwned(",
+		"vowifi_start_prepare.go": "Kind: vowifihost.LifecycleCommandEnable",
+		"vowifi_start_task.go":    ".SubmitLifecycle(",
+	}
+	for file, required := range requiredByFile {
+		srcBytes, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("read %s: %v", file, err)
+		}
+		src := string(srcBytes)
+		if !strings.Contains(src, required) {
+			t.Fatalf("%s should submit startup through vowifihost.Manager; missing %q", file, required)
+		}
+		for _, snippet := range forbiddenSnippets {
+			if strings.Contains(src, snippet) {
+				t.Fatalf("%s still mutates startup runtime directly via %q", file, snippet)
+			}
 		}
 	}
 }
