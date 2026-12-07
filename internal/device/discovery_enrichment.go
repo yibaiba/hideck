@@ -97,7 +97,7 @@ func EnrichDiscoveredCompatibleModem(dev CompatibleModem, opts CompatibleModemEn
 	}
 
 	qmiAttempted := false
-	if imei == "" && opts.EnableQMIIMEIProbe && strings.TrimSpace(dev.ControlPath) != "" {
+	if imei == "" && opts.EnableQMIIMEIProbe && compatibleModemBackend(dev) != "mbim" && strings.TrimSpace(dev.ControlPath) != "" {
 		qmiAttempted = true
 		if qmiIMEI, err := probeIMEIViaQMIFn(dev.ControlPath, opts.QMIClientOptions); err == nil && qmiIMEI != "" {
 			imei = qmiIMEI

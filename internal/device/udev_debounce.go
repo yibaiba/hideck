@@ -79,7 +79,7 @@ func udevEventHasControlPath(data []byte) bool {
 	if strings.Contains(s, "SUBSYSTEM=usbmisc") && strings.Contains(s, "cdc-wdm") {
 		return true
 	}
-	if strings.Contains(s, "SUBSYSTEM=wwan") && (strings.Contains(s, "qmi") || strings.Contains(s, "cdc-wdm")) {
+	if strings.Contains(s, "SUBSYSTEM=wwan") && (strings.Contains(s, "qmi") || strings.Contains(s, "mbim") || strings.Contains(s, "cdc-wdm")) {
 		return true
 	}
 	return false

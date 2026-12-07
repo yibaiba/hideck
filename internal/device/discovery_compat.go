@@ -45,9 +45,14 @@ func (id usbDeviceIdentity) atProfile() modem.ATProfile {
 
 var discoverFallbackModemsFn = discoverFallbackModems
 
-// DiscoveryKey 用于去重 (USBPath + ATPort)。
+// DiscoveryKey uses the physical attachment, or the control port when no sysfs
+// attachment is visible, plus the optional AT port.
 func (m CompatibleModem) DiscoveryKey() string {
-	return strings.TrimSpace(m.USBPath) + "|" + strings.TrimSpace(m.ATPort)
+	path := strings.TrimSpace(m.USBPath)
+	if path == "" {
+		path = strings.TrimSpace(m.ControlPath)
+	}
+	return path + "|" + strings.TrimSpace(m.ATPort)
 }
 
 // DiscoverCompatibleModems 发现 QMI 与非QMI设备。
@@ -106,7 +111,10 @@ func DiscoverCompatibleModemsFromQMI(qmiList []QMIDevice) ([]CompatibleModem, er
 }
 
 func discoverFallbackModems() ([]CompatibleModem, error) {
-	out := make([]CompatibleModem, 0)
+	out, err := discoverWWANMBIMDevicesAt(wwanDiscoveryPaths{devDir: "/dev", classDir: "/sys/class/wwan"})
+	if err != nil {
+		return nil, err
+	}
 	if wwanList, err := discoverWWANQMIDevices(); err == nil {
 		for _, d := range wwanList {
 			out = append(out, compatibleModemFromQMIStaticDevice(d))

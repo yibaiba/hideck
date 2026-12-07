@@ -205,7 +205,8 @@ func attachmentFromCompatibleModem(
 		USBPath:       strings.TrimSpace(modem.USBPath),
 		ATPort:        strings.TrimSpace(modem.ATPort),
 	}
-	if attachment.ControlDevice == "" || attachment.Interface == "" || attachment.ATPort == "" {
+	needsATAndInterface := !strings.EqualFold(backend, "mbim")
+	if attachment.ControlDevice == "" || (needsATAndInterface && (attachment.Interface == "" || attachment.ATPort == "")) {
 		return BackendAttachment{}, fmt.Errorf(
 			"IMEI %s 的 %s 枚举不完整: control=%q interface=%q at=%q",
 			imei,

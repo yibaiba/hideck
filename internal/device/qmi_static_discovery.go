@@ -303,13 +303,16 @@ func splitWWANPortName(name string) (iface, kind string) {
 	if !strings.HasPrefix(name, "wwan") {
 		return "", ""
 	}
-	for _, marker := range []string{"qmi", "at"} {
+	for _, marker := range []string{"qmi", "mbim", "at"} {
 		idx := strings.Index(name, marker)
 		if idx <= len("wwan") {
 			continue
 		}
 		prefix := name[:idx]
 		if !isBareWWANInterfaceName(prefix) {
+			continue
+		}
+		if !isBareWWANInterfaceName("wwan" + name[idx+len(marker):]) {
 			continue
 		}
 		return prefix, marker
