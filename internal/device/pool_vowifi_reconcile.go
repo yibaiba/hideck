@@ -97,6 +97,10 @@ func (p *Pool) shouldReconcileVoWiFiForReason(w *Worker, reason string) bool {
 	if deviceID == "" {
 		return false
 	}
+	if UsesModemPhoneControl(p.workerConfig(w).PhoneMode) {
+		p.clearDesiredVoWiFiRecoverState(deviceID)
+		return false
+	}
 	if p.isWorkerRebuilding(deviceID) {
 		return false
 	}
@@ -125,12 +129,6 @@ func (p *Pool) shouldReconcileVoWiFiForReason(w *Worker, reason string) bool {
 		logger.Warn("VoWiFi 目标态恢复跳过：SIM 身份未就绪", "event", "VOWIFI_DESIRED_RECOVER_SKIPPED_IDENTITY", "device", deviceID)
 		return false
 	}
-	mcc, _, _ := vowifiProfileMCCMNC(status)
-	if mcc != "" && carrier.IsVoWiFiBlockedMCC(mcc) {
-		p.clearDesiredVoWiFiRecoverState(deviceID)
-		logger.Warn("VoWiFi 目标态恢复跳过：MCC 策略禁止", "event", "VOWIFI_DESIRED_RECOVER_SKIPPED_POLICY", "device", deviceID, "mcc", formatVoWiFiPLMN3(mcc), "imsi", imsi)
-		return false
-	}
 	class, err := ClassifyWorkerLebaraUK(w)
 	if err != nil {
 		logger.Warn("VoWiFi 目标态恢复跳过：无法识别 Lebara UK 状态",
@@ -144,7 +142,16 @@ func (p *Pool) shouldReconcileVoWiFiForReason(w *Worker, reason string) bool {
 			"device", deviceID, "imsi", class.LiveIMSI)
 		return false
 	}
-	return p.currentCardPolicyAllowsVoWiFi(w, status.ICCID, reason, class)
+	if !p.currentCardPolicyAllowsVoWiFi(w, status.ICCID, reason, class) {
+		return false
+	}
+	mcc, _, _ := vowifiProfileMCCMNC(status)
+	if mcc != "" && carrier.IsVoWiFiBlockedMCC(mcc) {
+		p.clearDesiredVoWiFiRecoverState(deviceID)
+		logger.Warn("VoWiFi 目标态恢复跳过：MCC 策略禁止", "event", "VOWIFI_DESIRED_RECOVER_SKIPPED_POLICY", "device", deviceID, "mcc", formatVoWiFiPLMN3(mcc), "imsi", imsi)
+		return false
+	}
+	return true
 }
 
 func (p *Pool) stopLebaraUKFlippedVoWiFi(w *Worker, class LebaraUKClass) {
@@ -221,7 +228,7 @@ func (p *Pool) currentCardPolicyAllowsVoWiFi(w *Worker, statusICCID, reason stri
 		return false
 	}
 	pol = effectiveCardPhonePolicy(w, pol, class)
-	if UsesModemPhoneControl(pol.PhoneMode) || UsesModemPhoneControl(w.Config.PhoneMode) {
+	if UsesModemPhoneControl(pol.PhoneMode) || UsesModemPhoneControl(p.workerConfig(w).PhoneMode) {
 		p.clearDesiredVoWiFiRecoverState(deviceID)
 		return false
 	}

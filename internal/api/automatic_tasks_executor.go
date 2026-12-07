@@ -34,6 +34,9 @@ func (e *automaticTaskExecutor) Execute(
 	if e == nil || e.server == nil || e.server.pool == nil {
 		return "", errors.New("device pool is unavailable")
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	worker := e.server.pool.GetWorker(task.DeviceID)
 	if worker == nil {
 		return "", fmt.Errorf("device %s is offline", task.DeviceID)
@@ -61,6 +64,20 @@ func (e *automaticTaskExecutor) Execute(
 			return "", fmt.Errorf("device %s went offline after switching profiles", task.DeviceID)
 		}
 		owner = captureAutomaticTaskDeviceOwner(e.server.pool, worker)
+	}
+
+	if task.TaskType == automation.TaskTypeSMS && task.Environment == automation.EnvironmentCellular {
+		reuse, err := e.server.pool.CanReuseCellularSMSRuntime(task.DeviceID)
+		if err != nil {
+			return "", err
+		}
+		if reuse {
+			worker, err := owner.resolve(e.server.pool, task.DeviceID, task.ProfileICCID)
+			if err != nil {
+				return "", err
+			}
+			return e.executeSMS(ctx, worker, task, progress)
+		}
 	}
 
 	snapshot, err := db.ResolveCardPolicy(task.ProfileICCID)
@@ -213,7 +230,7 @@ func (e *automaticTaskExecutor) restoreEnvironment(request automaticTaskRestore)
 	if err := e.server.pool.ApplyCurrentCardPolicy(request.DeviceID, "automatic_task_restore"); err != nil {
 		return err
 	}
-	if !request.Snapshot.VoWiFiEnabled {
+	if !request.Snapshot.VoWiFiEnabled || device.UsesModemPhoneControl(e.server.pool.WorkerPhoneMode(request.DeviceID)) {
 		return nil
 	}
 	// The start runs with the pool lifecycle; the restore only waits for it.

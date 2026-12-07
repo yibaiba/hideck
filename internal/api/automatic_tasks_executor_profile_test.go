@@ -19,6 +19,14 @@ func TestResolveAutomaticTaskProfileUsesCurrentPhysicalSIM(t *testing.T) {
 	}
 }
 
+func TestAutomaticTaskKeepsExplicitProfileAIDSelection(t *testing.T) {
+	task := automation.Task{ProfileICCID: "8944101234567890123", ProfileAID: "A0000005591010FFFFFFFF8900000100"}
+	action, err := resolveAutomaticTaskProfile(task, task.ProfileICCID)
+	if err != nil || action != automaticTaskSwitchESIM {
+		t.Fatalf("explicit profile selection was bypassed: action=%v err=%v", action, err)
+	}
+}
+
 func TestAutomaticTaskRestoreKeepsManualPhoneEditedDuringTask(t *testing.T) {
 	openTestDB(t)
 	const iccid = "8944101234567890123"

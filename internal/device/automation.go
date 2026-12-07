@@ -12,6 +12,24 @@ import (
 
 const automationStatePollInterval = 500 * time.Millisecond
 
+// Native SMS uses the existing modem phone environment. It does not need to
+// toggle phone service, host data, or the native IMS scheduler.
+func (p *Pool) CanReuseCellularSMSRuntime(deviceID string) (bool, error) {
+	w := p.GetWorker(deviceID)
+	if w == nil {
+		return false, nil
+	}
+	cfg := p.workerConfig(w)
+	if !UsesModemPhoneControl(cfg.PhoneMode) || cfg.AirplaneEnabled || p.VoWiFiInUse(deviceID) {
+		return false, nil
+	}
+	class, err := ClassifyWorkerLebaraUK(w)
+	if err != nil {
+		return false, err
+	}
+	return !class.IsLebara && !class.BlocksVoWiFi(), nil
+}
+
 type automationDeviceOwner struct {
 	worker  *Worker
 	imei    string

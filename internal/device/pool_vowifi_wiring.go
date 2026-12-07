@@ -41,13 +41,14 @@ func cellularRecoverFields(w *Worker, pol cardpolicy.Policy) (mode, strategy str
 	strategy = strings.TrimSpace(pol.DataStrategy)
 	airplane = pol.AirplaneEnabled
 	if w != nil {
-		if m := strings.TrimSpace(w.Config.PhoneMode); m != "" {
+		cfg := w.configSnapshot()
+		if m := strings.TrimSpace(cfg.PhoneMode); m != "" {
 			mode = m
 		}
-		if s := strings.TrimSpace(w.Config.DataStrategy); s != "" {
+		if s := strings.TrimSpace(cfg.DataStrategy); s != "" {
 			strategy = s
 		}
-		if w.Config.AirplaneEnabled {
+		if cfg.AirplaneEnabled {
 			airplane = true
 		}
 	}
