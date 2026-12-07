@@ -1341,22 +1341,27 @@ func (s *Server) useDeviceMgmtDiscovered(c businessContext) {
 }
 
 func buildDiscoveredPCSCDevices(readers []pcsc.Reader, managed []config.DeviceConfig) []discoveredDevice {
-	configuredByPath := make(map[string]string)
-	configuredByName := make(map[string]string)
+	configured := make(map[pcsc.Selector]string)
+	slotsByPath := make(map[string]int)
+	for _, reader := range readers {
+		slotsByPath[strings.TrimSpace(reader.USBPath)]++
+	}
 	for _, cfg := range managed {
 		if strings.EqualFold(strings.TrimSpace(cfg.DeviceBackend), pcsc.HardwareKind) {
-			configuredByPath[strings.TrimSpace(cfg.PCSCUSBPath)] = cfg.ID
-			configuredByName[strings.TrimSpace(cfg.PCSCReaderName)] = cfg.ID
+			if reader, ok := pcsc.MatchReader(readers, pcscSelectorFromConfig(cfg)); ok {
+				configured[reader.Selector()] = cfg.ID
+			}
 		}
 	}
 	result := make([]discoveredDevice, 0, len(readers))
 	for _, reader := range readers {
-		configuredID := configuredByPath[strings.TrimSpace(reader.USBPath)]
-		if configuredID == "" {
-			configuredID = configuredByName[strings.TrimSpace(reader.Name)]
+		configuredID := configured[reader.Selector()]
+		discoveryKey := pcsc.DeviceID(reader)
+		if slotsByPath[strings.TrimSpace(reader.USBPath)] > 1 {
+			discoveryKey = pcsc.SlotDeviceID(reader)
 		}
 		result = append(result, discoveredDevice{
-			DiscoveryKey: pcsc.DeviceID(reader), ControlPath: reader.Name, USBPath: reader.USBPath,
+			DiscoveryKey: discoveryKey, ControlPath: reader.Name, USBPath: reader.USBPath,
 			DriverName: "pcsc", Mode: pcsc.HardwareKind, HardwareKind: pcsc.HardwareKind,
 			ReaderName: reader.Name, CardPresent: reader.CardPresent, ATR: reader.ATR,
 			NetworkCapable: false, Configured: configuredID != "", ConfiguredID: configuredID,
@@ -1534,12 +1539,15 @@ func detectDeviceBindingConflictInList(cfg config.DeviceConfig, excludeID string
 	for _, binding := range deviceBindingKeys(cfg) {
 		claimed[binding.field] = binding.value
 	}
-	if len(claimed) == 0 {
-		return nil
-	}
 	for _, existing := range devices {
 		existingID := strings.TrimSpace(existing.ID)
 		if existingID == "" || existingID == strings.TrimSpace(excludeID) {
+			continue
+		}
+		if conflict, handled := pcscDeviceBindingConflict(cfg, existing); handled {
+			if conflict != nil {
+				return conflict
+			}
 			continue
 		}
 		for _, binding := range deviceBindingKeys(existing) {

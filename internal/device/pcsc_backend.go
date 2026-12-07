@@ -25,6 +25,9 @@ type pcscDeviceBackend struct {
 	identity   pcsc.Identity
 	channelsMu sync.Mutex
 	channels   map[int]*pcsc.Channel
+	closeOnce  sync.Once
+	closeErr   error
+	onClosed   func()
 }
 
 func newPCSCDeviceBackend(service *pcsc.Service, selector pcsc.Selector, pinEnv string) (*pcscDeviceBackend, error) {
@@ -43,15 +46,21 @@ func newPCSCDeviceBackend(service *pcsc.Service, selector pcsc.Selector, pinEnv 
 func (device *pcscDeviceBackend) Mode() string { return backend.BackendPCSC }
 
 func (device *pcscDeviceBackend) Close() error {
-	device.channelsMu.Lock()
-	channels := device.channels
-	device.channels = make(map[int]*pcsc.Channel)
-	device.channelsMu.Unlock()
-	var failures []error
-	for logical, channel := range channels {
-		failures = append(failures, channel.CloseLogicalChannel(byte(logical)), channel.Disconnect())
-	}
-	return errors.Join(failures...)
+	device.closeOnce.Do(func() {
+		device.channelsMu.Lock()
+		channels := device.channels
+		device.channels = make(map[int]*pcsc.Channel)
+		device.channelsMu.Unlock()
+		var failures []error
+		for logical, channel := range channels {
+			failures = append(failures, channel.CloseLogicalChannel(byte(logical)), channel.Disconnect())
+		}
+		device.closeErr = errors.Join(failures...)
+		if device.onClosed != nil {
+			device.onClosed()
+		}
+	})
+	return device.closeErr
 }
 
 func (device *pcscDeviceBackend) simPIN() (string, error) {

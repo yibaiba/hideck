@@ -29,6 +29,15 @@ func DeviceID(reader Reader) string {
 	if stable == "" {
 		stable = strings.TrimSpace(reader.Name)
 	}
+	return readerDeviceID(stable)
+}
+
+// SlotDeviceID distinguishes slots that share one physical USB path.
+func SlotDeviceID(reader Reader) string {
+	return readerDeviceID(strings.TrimSpace(reader.USBPath) + "\x00" + strings.TrimSpace(reader.Name))
+}
+
+func readerDeviceID(stable string) string {
 	digest := sha256.Sum256([]byte(stable))
 	return "pcsc-" + hex.EncodeToString(digest[:6])
 }
@@ -51,7 +60,7 @@ func selectorLockKey(selector Selector) string {
 }
 
 func canonicalSelector(reader Reader) Selector {
-	return Selector{USBPath: strings.TrimSpace(reader.USBPath), ReaderName: strings.TrimSpace(reader.Name)}
+	return reader.Selector()
 }
 
 func (service *Service) resolveSelector(ctx context.Context, selector Selector) (Selector, error) {
@@ -206,22 +215,6 @@ func (service *Service) ReadIdentity(ctx context.Context, selector Selector, pin
 	}
 	defer session.Close()
 	return session.readIdentity(ctx, pin)
-}
-
-func MatchReader(readers []Reader, selector Selector) (Reader, bool) {
-	path := strings.TrimSpace(selector.USBPath)
-	name := strings.TrimSpace(selector.ReaderName)
-	for _, reader := range readers {
-		if path != "" && reader.USBPath == path {
-			return reader, true
-		}
-	}
-	for _, reader := range readers {
-		if name != "" && reader.Name == name {
-			return reader, true
-		}
-	}
-	return Reader{}, false
 }
 
 func requireService(service *Service) error {

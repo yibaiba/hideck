@@ -25,23 +25,28 @@ func pcscSelector(cfg config.DeviceConfig) pcsc.Selector {
 
 func (p *Pool) addPCSCWorkerFromConfig(devCfg config.DeviceConfig, attempt uint64) (*Worker, error) {
 	service := p.sharedPCSCService()
-	reader, err := resolvePCSCReader(p.ctx, service, pcscSelector(devCfg))
+	selection, err := resolvePCSCReader(p.ctx, service, pcscSelector(devCfg))
 	if err != nil {
 		return nil, err
 	}
+	reader := selection.reader
 	devCfg = bindPCSCReader(devCfg, reader)
 	deviceBackend, err := newPCSCDeviceBackend(service, pcscSelector(devCfg), devCfg.SIMPINEnv)
 	if err != nil {
 		return nil, err
 	}
 	w := newPCSCWorker(p, devCfg, service, deviceBackend)
+	deviceBackend.onClosed = func() { p.releasePCSCReader(w) }
 	p.assignWorkerGeneration(w)
 	w.EsimMgr = p.newPCSCEsimManager(w, service, pcscSelector(devCfg))
 	if !p.isRebuildAttemptCurrent(devCfg.ID, attempt) {
 		_ = deviceBackend.Close()
 		return nil, fmt.Errorf("设备 %s 启动流程已超时放弃", devCfg.ID)
 	}
-	if err := p.registerWorkerStarting(w); err != nil {
+	if err := p.registerWorkerStartingChecked(w, func() error {
+		return p.claimPCSCReaderLocked(w, selection)
+	}); err != nil {
+		logger.Warn("PC/SC 读卡器登记失败", "device", w.ID, "reader", reader.Name, "usb_path", reader.USBPath, "err", err)
 		_ = deviceBackend.Close()
 		return nil, err
 	}
@@ -181,19 +186,19 @@ func (p *Pool) enablePCSCVoWiFiAfterRecovery(start voWiFiReadyStart) {
 	}
 }
 
-func resolvePCSCReader(ctx context.Context, service *pcsc.Service, selector pcsc.Selector) (pcsc.Reader, error) {
+func resolvePCSCReader(ctx context.Context, service *pcsc.Service, selector pcsc.Selector) (pcscReaderSelection, error) {
 	readers, err := service.Readers(ctx)
 	if err != nil {
-		return pcsc.Reader{}, fmt.Errorf("发现 PC/SC 读卡器失败: %w", err)
+		return pcscReaderSelection{}, fmt.Errorf("发现 PC/SC 读卡器失败: %w", err)
 	}
 	reader, ok := pcsc.MatchReader(readers, selector)
 	if !ok {
-		return pcsc.Reader{}, pcsc.ErrReaderNotFound
+		return pcscReaderSelection{}, pcsc.ErrReaderNotFound
 	}
 	if !reader.CardPresent {
-		return pcsc.Reader{}, pcsc.ErrNoCard
+		return pcscReaderSelection{}, pcsc.ErrNoCard
 	}
-	return reader, nil
+	return pcscReaderSelection{reader: reader, readers: readers}, nil
 }
 
 func bindPCSCReader(cfg config.DeviceConfig, reader pcsc.Reader) config.DeviceConfig {

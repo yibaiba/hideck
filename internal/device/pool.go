@@ -276,6 +276,7 @@ type Pool struct {
 	// runtimeQMIAttachments 记住 Worker 上次成功用过的 QMI 路径。
 	// 配置文件不持久化 control_device，拔掉 Worker 后恢复只能靠这份内存快照做路径兜底。
 	runtimeQMIAttachments map[string]config.DeviceConfig
+	pcscReaderClaims      map[*Worker]pcsc.Reader
 	pcscService           *pcsc.Service
 	pcscReconcileMu       sync.Mutex
 }
@@ -414,6 +415,12 @@ func (p *Pool) workerLifecycleOwnerCurrent(owner workerLifecycleOwner) bool {
 }
 
 func (p *Pool) registerWorkerStarting(worker *Worker) error {
+	return p.registerWorkerStartingChecked(worker, nil)
+}
+
+// check runs under p.mu with publication so physical resource claims also
+// exclude other workers that are still initializing.
+func (p *Pool) registerWorkerStartingChecked(worker *Worker, check func() error) error {
 	if p == nil || worker == nil || strings.TrimSpace(worker.ID) == "" {
 		return fmt.Errorf("worker_nil")
 	}
@@ -424,6 +431,12 @@ func (p *Pool) registerWorkerStarting(worker *Worker) error {
 	if current := p.workers[worker.ID]; current != nil && current != worker {
 		p.mu.Unlock()
 		return fmt.Errorf("设备已存在")
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			p.mu.Unlock()
+			return err
+		}
 	}
 	if worker.generation == 0 {
 		worker.generation = p.nextWorkerGenerationLocked(worker.ID)
