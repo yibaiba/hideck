@@ -136,23 +136,9 @@ func GetCardPolicy(iccid string) (CardPolicy, error) {
 
 // UpsertCardPolicy 写入/覆盖一行（归一化不变式后落库）。
 func UpsertCardPolicy(p CardPolicy) error {
-	if DB == nil {
-		return errors.New("db 未初始化")
+	if err := prepareCardPolicySave(&p); err != nil {
+		return err
 	}
-	NormalizeCardPolicy(&p)
-	phone, err := NormalizeManualPhoneNumber(p.LocalPhoneOverride)
-	if err != nil {
-		return fmt.Errorf("invalid local phone override: %w", err)
-	}
-	p.LocalPhoneOverride = phone
-	if p.ICCID == "" {
-		return errors.New("ICCID 为空")
-	}
-	now := time.Now()
-	if p.CreatedAt.IsZero() {
-		p.CreatedAt = now
-	}
-	p.UpdatedAt = now
 	return DB.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "iccid"}},
 		DoUpdates: clause.Assignments(map[string]any{
@@ -181,12 +167,42 @@ func ResolveCardPolicy(iccid string) (CardPolicy, error) {
 	if !errors.Is(err, ErrCardPolicyNotFound) {
 		return CardPolicy{}, err
 	}
-	def := DefaultCardPolicy(iccid)
-	if def.ICCID == "" {
-		return CardPolicy{}, ErrCardPolicyNotFound
-	}
-	if err := UpsertCardPolicy(def); err != nil {
+	if err := createDefaultCardPolicyIfAbsent(iccid); err != nil {
 		return CardPolicy{}, err
 	}
 	return GetCardPolicy(iccid)
+}
+
+// createDefaultCardPolicyIfAbsent inserts the default row, leaving a row saved
+// meanwhile untouched.
+func createDefaultCardPolicyIfAbsent(iccid string) error {
+	def := DefaultCardPolicy(iccid)
+	if def.ICCID == "" {
+		return ErrCardPolicyNotFound
+	}
+	if err := prepareCardPolicySave(&def); err != nil {
+		return err
+	}
+	return DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "iccid"}}, DoNothing: true}).Create(&def).Error
+}
+
+func prepareCardPolicySave(p *CardPolicy) error {
+	if DB == nil {
+		return errors.New("db 未初始化")
+	}
+	NormalizeCardPolicy(p)
+	phone, err := NormalizeManualPhoneNumber(p.LocalPhoneOverride)
+	if err != nil {
+		return fmt.Errorf("invalid local phone override: %w", err)
+	}
+	p.LocalPhoneOverride = phone
+	if p.ICCID == "" {
+		return errors.New("ICCID 为空")
+	}
+	now := time.Now()
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now
+	}
+	p.UpdatedAt = now
+	return nil
 }
