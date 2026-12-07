@@ -171,10 +171,21 @@ func (p *Pool) enterAirplaneModeFromPolicy(w *Worker, reason string) {
 	if w == nil {
 		return
 	}
+	p.prepareAirplaneMode(w, reason)
+	p.airplaneModeEffect(w, reason)
+}
+
+// prepareAirplaneMode suppresses cellular registration and waits for its run to
+// stop: the slow part of entering flight mode.
+func (p *Pool) prepareAirplaneMode(w *Worker, reason string) {
 	w.setCellularRadioSuppressed(true)
 	if p.ctx != nil {
 		_ = w.cancelRadioRegistrationReconcile(p.ctx, reason)
 	}
+}
+
+// airplaneModeEffect turns data and the radio off.
+func (p *Pool) airplaneModeEffect(w *Worker, reason string) {
 	if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
 		_ = w.StopNetwork()
 	}

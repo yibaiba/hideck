@@ -1208,14 +1208,18 @@ func (p *Pool) keepLebaraUKRadioOffAfterSwitch(worker *Worker, snapshot esimSwit
 	return true
 }
 
+// enforceLebaraUKRadioOff writes the RF lock and turns data and the radio off
+// under the effects lock, so no policy effect runs between the two; waiting for
+// the registration run to stop happens before it.
 func (p *Pool) enforceLebaraUKRadioOff(worker *Worker, reason string) {
+	p.prepareAirplaneMode(worker, reason)
 	effects := &p.policyTransitionFor(worker.ID).effects
 	effects.Lock()
+	defer effects.Unlock()
 	p.mu.Lock() // the config lock: a background start reads these fields
 	applyLebaraUKRFLock(worker)
 	p.mu.Unlock()
-	effects.Unlock()
-	p.enterAirplaneModeFromPolicy(worker, reason)
+	p.airplaneModeEffect(worker, reason)
 }
 
 func (p *Pool) handleESIMSwitchFailed(deviceID string, token uint64) {

@@ -218,6 +218,8 @@ type Pool struct {
 	voWiFiStartsLive          map[*VoWiFiStartTask]struct{} // launched, command not returned yet (replaced ones too)
 	policyTransitionsMu       sync.Mutex
 	policyTransitions         map[string]*policyTransition
+	cardPolicyCommitsMu       sync.Mutex
+	cardPolicyCommits         map[string]*sync.Mutex // by canonical ICCID; see cardPolicyCommitFor
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	dataConnectHandlersMu     sync.RWMutex
@@ -1757,24 +1759,43 @@ func (p *Pool) applyNetworkPreference(worker *Worker) error {
 	if worker == nil {
 		return fmt.Errorf("worker 不存在")
 	}
+	cfg := p.workerConfig(worker)
+	if err := p.ensureRegistrationForNetworkPreference(worker, cfg); err != nil {
+		return err
+	}
+	// Not an owned effect: nothing rechecked the decision since the wait, so
+	// the start checks registration and the radio suppression again, as before.
+	return p.networkPreferenceEffect(worker, cfg, true)
+}
+
+// ensureRegistrationForNetworkPreference waits for cellular registration when
+// data is wanted: the slow part of applying the network preference.
+func (p *Pool) ensureRegistrationForNetworkPreference(worker *Worker, cfg config.DeviceConfig) error {
+	if !cfg.NetworkEnabled || worker.NetworkController() == nil {
+		return nil
+	}
+	if worker.MBIMCore != nil {
+		return worker.EnsureMBIMRegistration(p.ctx, true)
+	}
+	if worker.QMICore != nil {
+		return worker.EnsureQMIRegistration(p.ctx, true)
+	}
+	return nil
+}
+
+// networkPreferenceEffect connects or disconnects data as cfg asks, once
+// registration is in place. An owned effect, whose decision was rechecked after
+// the wait, passes ensureRegistration false.
+func (p *Pool) networkPreferenceEffect(worker *Worker, cfg config.DeviceConfig, ensureRegistration bool) error {
 	nc := worker.NetworkController()
 	if nc == nil {
-		if worker.Config.NetworkEnabled {
+		if cfg.NetworkEnabled {
 			return fmt.Errorf("当前设备缺少数据面能力")
 		}
 		return nil
 	}
 
-	if worker.Config.NetworkEnabled {
-		if worker.MBIMCore != nil {
-			if err := worker.EnsureMBIMRegistration(p.ctx, true); err != nil {
-				return err
-			}
-		} else if worker.QMICore != nil {
-			if err := worker.EnsureQMIRegistration(p.ctx, true); err != nil {
-				return err
-			}
-		}
+	if cfg.NetworkEnabled {
 		if p.IsVoWiFiActive(worker.ID) {
 			logger.Info("设备当前处于 VoWiFi 模式，跳过自动连接数据网络", "device", worker.ID)
 			return nil
@@ -1787,7 +1808,7 @@ func (p *Pool) applyNetworkPreference(worker *Worker) error {
 			p.refreshIPs(worker, true)
 			return nil
 		}
-		if err := worker.StartNetwork(); err != nil {
+		if err := worker.startNetwork(ensureRegistration); err != nil {
 			return err
 		}
 		p.refreshIPs(worker, true)
@@ -2403,10 +2424,17 @@ func (p *Pool) SetWorkerAirplanePolicy(deviceID string, airplaneEnabled bool) *W
 }
 
 func (p *Pool) UpdateWorkerConfig(id string, cfg config.DeviceConfig, applyAll bool) bool {
+	if p.GetWorker(id) == nil {
+		return false
+	}
+	// Policy fields are replaced too: the same lock as the other config writers.
+	effects := &p.policyTransitionFor(id).effects
+	effects.Lock()
 	p.mu.Lock()
 	w := p.workers[id]
 	if w == nil {
 		p.mu.Unlock()
+		effects.Unlock()
 		return false
 	}
 	if applyAll {
@@ -2416,6 +2444,7 @@ func (p *Pool) UpdateWorkerConfig(id string, cfg config.DeviceConfig, applyAll b
 		w.Config.Name = cfg.Name
 	}
 	p.mu.Unlock()
+	effects.Unlock()
 
 	p.resolveAndApplyPolicy(w, "config_update")
 	return true
@@ -2540,6 +2569,12 @@ func (w *Worker) Rotate() (oldIP, newIP string, err error) {
 }
 
 func (w *Worker) StartNetwork() error {
+	return w.startNetwork(true)
+}
+
+// startNetwork connects data. The cellular registration it needs is waited for
+// here unless the caller already did, outside the locks it holds.
+func (w *Worker) startNetwork(ensureRegistration bool) error {
 	nc := w.NetworkController()
 	if w == nil || nc == nil {
 		return fmt.Errorf("network_not_available")
@@ -2561,13 +2596,15 @@ func (w *Worker) StartNetwork() error {
 			return fmt.Errorf("重配数据网络前断开旧承载失败: %w", err)
 		}
 	}
-	if w.QMICore != nil {
-		if err := w.EnsureQMIRegistration(context.Background(), true); err != nil {
-			return err
-		}
-	} else if w.MBIMCore != nil {
-		if err := w.EnsureMBIMRegistration(context.Background(), true); err != nil {
-			return err
+	if ensureRegistration {
+		if w.QMICore != nil {
+			if err := w.EnsureQMIRegistration(context.Background(), true); err != nil {
+				return err
+			}
+		} else if w.MBIMCore != nil {
+			if err := w.EnsureMBIMRegistration(context.Background(), true); err != nil {
+				return err
+			}
 		}
 	}
 	if err := nc.Connect(); err != nil {
@@ -2918,7 +2955,8 @@ func (p *Pool) PersistIdentityState(worker *Worker) {
 		if operator == "" {
 			operator = strings.TrimSpace(status.NativeSPN)
 		}
-		if err := db.UpsertSIMCard(iccid, imsi, "", operator, nil); err != nil {
+		// Under the card's commit lock: the upsert can merge aliased policy rows.
+		if err := p.WithCardPolicyCommit(iccid, func() error { return db.UpsertSIMCard(iccid, imsi, "", operator, nil) }); err != nil {
 			logger.Warn(fmt.Sprintf("[%s] 更新 SIM 卡信息失败", worker.ID), "err", err)
 		}
 		return
@@ -2929,7 +2967,7 @@ func (p *Pool) PersistIdentityState(worker *Worker) {
 		return
 	}
 
-	if err := db.UpsertSIMCard(iccid, imsi, "", operator, &imei); err != nil {
+	if err := p.WithCardPolicyCommit(iccid, func() error { return db.UpsertSIMCard(iccid, imsi, "", operator, &imei) }); err != nil {
 		logger.Warn(fmt.Sprintf("[%s] 更新 SIM 卡信息失败", worker.ID), "err", err)
 	}
 	if err := db.UpdateDeviceCurrentSIM(imei, &iccid); err != nil {
