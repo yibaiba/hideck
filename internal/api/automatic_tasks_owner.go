@@ -20,7 +20,10 @@ type automaticTaskRestore struct {
 	DeviceID string
 	ICCID    string
 	Snapshot db.CardPolicy
-	Owner    automaticTaskDeviceOwner
+	// Written is the policy the task saved for its run; the zero value when it
+	// saved none.
+	Written db.CardPolicy
+	Owner   automaticTaskDeviceOwner
 }
 
 func captureAutomaticTaskDeviceOwner(pool *device.Pool, worker *device.Worker) automaticTaskDeviceOwner {

@@ -776,10 +776,11 @@ func TestCardPolicyReconnectWaitsForDeviceOperation(t *testing.T) {
 	})
 	tc.w.Config.VoWiFiEnabled = true
 	putDone := make(chan *httptest.ResponseRecorder, 1)
+	iccid := tc.store.policy.ICCID // read before the PUT races the store write
 	tc.hook.onUpsert = func() {
 		tc.hook.onUpsert = nil
 		go func() {
-			putDone <- tc.do(http.MethodPut, "/api/cards/"+tc.store.policy.ICCID+"/policy", `{"vowifi_enabled":true,"vowifi_upstream_proxy_id":"direct"}`)
+			putDone <- tc.do(http.MethodPut, "/api/cards/"+iccid+"/policy", `{"vowifi_enabled":true,"vowifi_upstream_proxy_id":"direct"}`)
 		}()
 		select {
 		case kind := <-kinds:

@@ -44,7 +44,9 @@ func TestAutomaticTaskRestoreKeepsManualPhoneEditedDuringTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreAutomaticTaskCardPolicy(snapshot); err != nil {
+	written := snapshot
+	written.NetworkEnabled, written.Source = true, "automatic_task" // what the task saved for its run
+	if _, err := restoreAutomaticTaskCardPolicy(nil, snapshot, written); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.GetCardPolicy(iccid)
@@ -72,7 +74,9 @@ func TestAutomaticTaskRestoreKeepsMWIModeEditedDuringTask(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := restoreAutomaticTaskCardPolicy(snapshot); err != nil {
+	written := snapshot
+	written.NetworkEnabled, written.Source = true, "automatic_task" // what the task saved for its run
+	if _, err := restoreAutomaticTaskCardPolicy(nil, snapshot, written); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.GetCardPolicy(iccid)
