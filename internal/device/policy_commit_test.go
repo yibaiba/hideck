@@ -117,17 +117,35 @@ func TestPolicyEffectHoldsCardCommitDuringCommand(t *testing.T) {
 // A policy saved again on every round is reported pending, not applied.
 func TestPolicyApplyReportsPendingAfterRepeatedSaves(t *testing.T) {
 	store := &revisionResolver{pol: cardpolicy.Policy{ICCID: "8986001111111111111", AirplaneEnabled: true, Revision: 1}}
-	store.onRead = func(int) { store.save(store.pol) }
+	release := make(chan struct{})
+	saving := true
+	store.onRead = func(int) {
+		if saving {
+			store.save(store.pol)
+		}
+	}
 	be := &workerStatusBackendStub{opMode: backend.ModeOnline}
 	p, w := policyRevisionPool(t, store, be)
+	// The continuation's first round waits until the caller has seen pending.
+	p.policyPendingRoundHook = func() {
+		<-release
+		saving = false
+	}
 
 	res := p.resolveAndApplyPolicy(w, "test")
 
-	if res.Applied || res.Reason != "policy_revision_pending" {
-		t.Fatalf("result = %+v; want pending", res)
+	if res.Applied || res.Reason != "policy_revision_pending" || res.pending == nil {
+		t.Fatalf("result = %+v; want pending, handed to the policy coordination", res)
 	}
 	if len(be.setOpModeCalls) != 0 {
 		t.Fatalf("radio commands = %v; want none for a decision that is never current", be.setOpModeCalls)
+	}
+	close(release)
+	if final := res.pending.wait(); !final.Applied {
+		t.Fatalf("continuation = %+v; want the latest revision applied once saves stop", final)
+	}
+	if want := []backend.OperatingMode{backend.ModeRFOff}; !reflect.DeepEqual(be.setOpModeCalls, want) || !w.Config.AirplaneEnabled {
+		t.Fatalf("radio commands = %v airplane=%v; want the latest airplane policy applied", be.setOpModeCalls, w.Config.AirplaneEnabled)
 	}
 }
 

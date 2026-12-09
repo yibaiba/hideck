@@ -220,6 +220,13 @@ type Pool struct {
 	policyTransitions         map[string]*policyTransition
 	cardPolicyCommitsMu       sync.Mutex
 	cardPolicyCommits         map[string]*sync.Mutex // by canonical ICCID; see cardPolicyCommitFor
+	cardPolicyClaims          map[string]map[*CardPolicyFieldClaim]struct{}
+	policyPendingMu           sync.Mutex
+	policyPending             map[string]*pendingPolicyApply
+	policyPendingRoundHook    func() // tests: runs before each continued round
+	policyPendingEndHook      func() // tests: runs before a continuation checks whether to end
+	dataStartRegisteredHook   func() // tests: runs after a policy data start's registration wait
+	airplanePreparedHook      func() // tests: runs after flight mode stopped registration, before the effect
 	ctx                       context.Context
 	cancel                    context.CancelFunc
 	dataConnectHandlersMu     sync.RWMutex
@@ -250,7 +257,10 @@ type Pool struct {
 	switchingDevices map[string]bool
 	switchContexts   map[string]esimSwitchContext
 	switchTokens     map[string]uint64
-	switchSeq        uint64
+	// switchPolicyFailures: per device, the last switch whose finalize ended
+	// with the card policy not applied, for its waiter. Under switchMu.
+	switchPolicyFailures map[string]esimSwitchPolicyFailure
+	switchSeq            uint64
 
 	lebaraRecoverMu sync.Mutex
 	lebaraRecover   map[string]*lebaraUKIdentityRecoverState
@@ -1765,7 +1775,7 @@ func (p *Pool) applyNetworkPreference(worker *Worker) error {
 	}
 	// Not an owned effect: nothing rechecked the decision since the wait, so
 	// the start checks registration and the radio suppression again, as before.
-	return p.networkPreferenceEffect(worker, cfg, true)
+	return p.networkPreferenceEffect(worker, cfg, false)
 }
 
 // ensureRegistrationForNetworkPreference waits for cellular registration when
@@ -1785,8 +1795,9 @@ func (p *Pool) ensureRegistrationForNetworkPreference(worker *Worker, cfg config
 
 // networkPreferenceEffect connects or disconnects data as cfg asks, once
 // registration is in place. An owned effect, whose decision was rechecked after
-// the wait, passes ensureRegistration false.
-func (p *Pool) networkPreferenceEffect(worker *Worker, cfg config.DeviceConfig, ensureRegistration bool) error {
+// the wait, passes owned: it waits for no registration, and a dial on a
+// controller that can prepare one is prepared outside the effect instead.
+func (p *Pool) networkPreferenceEffect(worker *Worker, cfg config.DeviceConfig, owned bool) error {
 	nc := worker.NetworkController()
 	if nc == nil {
 		if cfg.NetworkEnabled {
@@ -1808,7 +1819,10 @@ func (p *Pool) networkPreferenceEffect(worker *Worker, cfg config.DeviceConfig, 
 			p.refreshIPs(worker, true)
 			return nil
 		}
-		if err := worker.startNetwork(ensureRegistration); err != nil {
+		if _, staged := nc.(stagedConnector); owned && staged {
+			return errDataStartNeedsPrepare // connected when checked, down since
+		}
+		if err := worker.startNetwork(!owned); err != nil {
 			return err
 		}
 		p.refreshIPs(worker, true)
@@ -2579,22 +2593,8 @@ func (w *Worker) startNetwork(ensureRegistration bool) error {
 	if w == nil || nc == nil {
 		return fmt.Errorf("network_not_available")
 	}
-	class, err := ClassifyWorkerLebaraUKForControl(context.Background(), w)
-	if err != nil {
-		return fmt.Errorf("识别 Lebara UK 射频策略失败: %w", err)
-	}
-	if class.IsLebara {
-		return ErrLebaraUKRFLocked
-	}
-	// Under the config lock: a background start connects data here.
-	configChanged, err := nc.ApplyNetworkConfig(w.configSnapshot())
-	if err != nil {
-		return fmt.Errorf("应用数据网络配置失败: %w", err)
-	}
-	if configChanged && nc.IsConnected() {
-		if err := nc.Disconnect(); err != nil {
-			return fmt.Errorf("重配数据网络前断开旧承载失败: %w", err)
-		}
+	if err := w.beforeDataConnect(nc, w.configSnapshot()); err != nil {
+		return err
 	}
 	if ensureRegistration {
 		if w.QMICore != nil {
@@ -2610,6 +2610,35 @@ func (w *Worker) startNetwork(ensureRegistration bool) error {
 	if err := nc.Connect(); err != nil {
 		return err
 	}
+	return w.afterDataConnect(nc)
+}
+
+// beforeDataConnect does what a data start checks and sets before it connects:
+// the Lebara UK RF lock and cfg's data config.
+func (w *Worker) beforeDataConnect(nc NetworkController, cfg config.DeviceConfig) error {
+	class, err := ClassifyWorkerLebaraUKForControl(context.Background(), w)
+	if err != nil {
+		return fmt.Errorf("识别 Lebara UK 射频策略失败: %w", err)
+	}
+	if class.IsLebara {
+		return ErrLebaraUKRFLocked
+	}
+	// Under the config lock: a background start connects data here.
+	configChanged, err := nc.ApplyNetworkConfig(cfg)
+	if err != nil {
+		return fmt.Errorf("应用数据网络配置失败: %w", err)
+	}
+	if configChanged && nc.IsConnected() {
+		if err := nc.Disconnect(); err != nil {
+			return fmt.Errorf("重配数据网络前断开旧承载失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// afterDataConnect maps the connected data interface for OpenWrt; a failed
+// mapping takes the connection down again.
+func (w *Worker) afterDataConnect(nc NetworkController) error {
 	if w.Pool == nil {
 		return nil
 	}

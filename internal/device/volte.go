@@ -135,11 +135,17 @@ func isTransientVoLTEStartError(err error) bool {
 }
 
 func (p *Pool) scheduleNativeVoLTE(deviceID, reason string) {
+	p.scheduleNativeVoLTEFor(deviceID, reason, nil)
+}
+
+// scheduleNativeVoLTEFor starts native VoLTE in the background. A start made for
+// a policy decision is checked against it before, during and after the enable.
+func (p *Pool) scheduleNativeVoLTEFor(deviceID, reason string, decision *policyDecision) {
 	if p == nil || strings.TrimSpace(deviceID) == "" {
 		return
 	}
 	deviceID = strings.TrimSpace(deviceID)
-	start := p.beginNativeVoLTESchedule(deviceID)
+	start := p.beginNativeVoLTEScheduleFor(deviceID, decision)
 	if start == nil {
 		return
 	}

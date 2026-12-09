@@ -18,6 +18,10 @@ type fakeController struct {
 	dataInterface   string
 	connectHook     func()
 	disconnectHook  func()
+	abortHook       func()      // a prepared connect torn down
+	commitErrs      []error     // returned by the next commits, one each
+	connectedHook   func() bool // answers IsConnected when set
+	fullConnects    int         // Connect calls, not prepared ones
 	configChanged   bool
 	appliedConfig   config.DeviceConfig
 	publicIPStarted chan struct{}
@@ -30,11 +34,38 @@ func (f *fakeController) ApplyNetworkConfig(cfg config.DeviceConfig) (bool, erro
 }
 
 func (f *fakeController) Connect() error {
+	f.fullConnects++
 	if f.connectHook != nil {
 		f.connectHook()
 	}
 	f.connected = f.connErr == nil
 	return f.connErr
+}
+
+// PrepareConnect runs the connect hook as the slow part; commit connects.
+func (f *fakeController) PrepareConnect() (func() error, func() error, error) {
+	if f.connectHook != nil {
+		f.connectHook()
+	}
+	if f.connErr != nil {
+		return nil, nil, f.connErr
+	}
+	return func() error {
+			if len(f.commitErrs) > 0 {
+				err := f.commitErrs[0]
+				f.commitErrs = f.commitErrs[1:]
+				if err != nil {
+					return err
+				}
+			}
+			f.connected = true
+			return nil
+		}, func() error {
+			if f.abortHook != nil {
+				f.abortHook()
+			}
+			return nil
+		}, nil
 }
 
 func (f *fakeController) Disconnect() error {
@@ -44,7 +75,12 @@ func (f *fakeController) Disconnect() error {
 	f.connected = false
 	return nil
 }
-func (f *fakeController) IsConnected() bool { return f.connected }
+func (f *fakeController) IsConnected() bool {
+	if f.connectedHook != nil {
+		return f.connectedHook()
+	}
+	return f.connected
+}
 func (f *fakeController) DataInterface() string {
 	if f.dataInterface != "" {
 		return f.dataInterface

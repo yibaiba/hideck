@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // Each start owns its cancellation and the worker/SIM captured at submission.
@@ -13,6 +14,9 @@ type nativeVoLTEStart struct {
 	worker *Worker
 	sim    simOwnership
 	ready  <-chan struct{}
+	// decision: the card policy decision that asked for this start; nil for
+	// starts not made by a policy apply.
+	decision *policyDecision
 }
 
 type nativeVoLTETransition struct {
@@ -21,12 +25,21 @@ type nativeVoLTETransition struct {
 }
 
 func (p *Pool) beginNativeVoLTESchedule(deviceID string) *nativeVoLTEStart {
+	return p.beginNativeVoLTEScheduleFor(deviceID, nil)
+}
+
+// beginNativeVoLTEScheduleFor keeps a running start for the same worker and SIM
+// unless decision is a different one: a start for an older decision is
+// replaced, and a start without a decision joins any running one rather than
+// replacing a decided start with an unchecked one.
+func (p *Pool) beginNativeVoLTEScheduleFor(deviceID string, decision *policyDecision) *nativeVoLTEStart {
 	p.nativeVoLTEScheduleMu.Lock()
 	defer p.nativeVoLTEScheduleMu.Unlock()
 	w := p.GetWorker(deviceID)
 	sim := currentSIMOwnership(w)
 	if old := p.nativeVoLTEScheduled[deviceID]; old != nil {
-		if old.worker == w && old.sim == sim && old.ctx.Err() == nil {
+		sameDecision := decision == nil || old.decision == decision || (old.decision != nil && *old.decision == *decision)
+		if old.worker == w && old.sim == sim && sameDecision && old.ctx.Err() == nil {
 			return nil
 		}
 		p.cancelNativeVoLTEStartLocked(deviceID)
@@ -35,7 +48,7 @@ func (p *Pool) beginNativeVoLTESchedule(deviceID string) *nativeVoLTEStart {
 		p.nativeVoLTEScheduled = make(map[string]*nativeVoLTEStart)
 	}
 	ctx, cancel := context.WithCancel(p.Context())
-	start := &nativeVoLTEStart{ctx: ctx, cancel: cancel, worker: w, sim: sim}
+	start := &nativeVoLTEStart{ctx: ctx, cancel: cancel, worker: w, sim: sim, decision: decision}
 	if transition := p.nativeVoLTETransitions[deviceID]; transition != nil {
 		start.ready = transition.done
 	}
@@ -113,6 +126,16 @@ func (p *Pool) beginNativeVoLTETransition(deviceID string) func() {
 }
 
 func (p *Pool) validateNativeVoLTEStart(deviceID string, start *nativeVoLTEStart) error {
+	// A cancelled start was replaced by the apply that cancelled it.
+	if err := start.ctx.Err(); err != nil {
+		return err
+	}
+	if start.decision != nil {
+		if err := p.policyDecisionCurrent(*start.decision); err != nil {
+			p.reapplyIfStale(*start.decision, err)
+			return fmt.Errorf("VoLTE 启动已失效：%w", err)
+		}
+	}
 	p.nativeVoLTEScheduleMu.Lock()
 	defer p.nativeVoLTEScheduleMu.Unlock()
 	if err := start.ctx.Err(); err != nil {

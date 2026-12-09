@@ -40,6 +40,13 @@ type policyOwner struct {
 	switchEpoch        uint64
 }
 
+// newerThan reports whether o was captured after other on the same device: a
+// later switch or removal, or a later SIM identity under the same switch epoch.
+func (o policyOwner) newerThan(other policyOwner) bool {
+	return o.switchEpoch > other.switchEpoch ||
+		(o.switchEpoch == other.switchEpoch && o.identityGeneration > other.identityGeneration)
+}
+
 func capturePolicyOwner(worker *Worker, transition *policyTransition) policyOwner {
 	worker.cacheMu.RLock()
 	defer worker.cacheMu.RUnlock()

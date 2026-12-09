@@ -2,6 +2,7 @@ package device
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/yibaiba/hideck/internal/cardpolicy"
@@ -14,6 +15,30 @@ type policyApplyResult struct {
 	ICCID   string
 	Reason  string
 	Err     error
+	// pending comes with Reason policy_revision_pending: the device's policy
+	// coordination keeps applying the latest revision under the same owner.
+	pending *pendingPolicyApply
+}
+
+// policyLeftUnapplied reports whether res ended without the latest revision
+// applied and without anyone to apply it: anything but applied, an MBN change
+// handed to the MBN operation (which applies the policy again when it ends),
+// or no card policy at all (no resolver). A caller must not go on as if the
+// policy were applied.
+func policyLeftUnapplied(res policyApplyResult) bool {
+	switch {
+	case res.Applied, res.Reason == "mbn_policy" && res.Err == nil, res.Reason == "" && res.Err == nil:
+		return false
+	}
+	return true
+}
+
+// policyLeftUnappliedBeforeIdentity is policyLeftUnapplied for an apply that
+// may run before the SIM identity is refreshed: no ICCID yet, or an owner the
+// refresh has yet to confirm, leaves the apply to the one after the refresh.
+// The finalize checks its own token and owner after each step.
+func policyLeftUnappliedBeforeIdentity(res policyApplyResult) bool {
+	return res.Reason != "iccid_empty" && res.Reason != "owner_changed" && policyLeftUnapplied(res)
 }
 
 // resolveAndApplyPolicy 解析 worker 当前 ICCID 的策略，投影并复用现有 apply 路径。
@@ -51,11 +76,22 @@ type policyApplyRequest struct {
 // maxPolicyApplyRounds bounds re-applying a policy saved while it was applied.
 const maxPolicyApplyRounds = 3
 
-// applyPolicyOwned applies the current revision of the owner's card policy. A
+// applyPolicyOwned applies the current revision of the owner's card policy.
+// Still behind repeated saves, the result is pending, not applied, and the
+// device's policy coordination goes on applying the latest revision.
+func (p *Pool) applyPolicyOwned(req policyApplyRequest) policyApplyResult {
+	res := p.applyPolicyRounds(req)
+	if res.Reason == "policy_revision_pending" {
+		res.pending = p.continuePolicyApply(req)
+	}
+	return res
+}
+
+// applyPolicyRounds applies the current revision of the owner's card policy. A
 // save during the apply ends that round; the next round, under the same owner,
 // applies the newer revision. Still behind after the last round, the result is
-// pending, not applied.
-func (p *Pool) applyPolicyOwned(req policyApplyRequest) policyApplyResult {
+// pending.
+func (p *Pool) applyPolicyRounds(req policyApplyRequest) policyApplyResult {
 	for round := 1; ; round++ {
 		res := p.applyPolicyRound(req)
 		if !errors.Is(res.Err, errPolicyRevisionChanged) {
@@ -97,6 +133,7 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 		return policyApplyResult{ICCID: iccid, Reason: "apply_failed", Err: err}
 	}
 	pol = effectiveCardPhonePolicy(worker, pol, class)
+	decision := policyDecision{owner: owner, revision: pol.Revision} // carried by the background starts below
 	// The steps below cannot be undone. Before each, the owner and the revision
 	// are checked: a policy saved since it was read ends this round there.
 	check := func() (policyApplyResult, bool) {
@@ -171,6 +208,9 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	}
 	nativeEnabled := IsNativeVoLTEMode(effective.PhoneMode) && PhoneServiceEnabled(effective) && !effective.AirplaneEnabled
 	if !nativeEnabled && !modemVoiceHandoff {
+		if res, stopped := check(); stopped {
+			return res
+		}
 		p.stopNativeVoLTE(worker.ID, reason)
 	}
 	var mbnPending bool
@@ -193,27 +233,36 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 
 	// 三态分支：VoWiFi / 纯飞行 / 在线(含连网)。射频模式按策略真正切换，
 	// 补齐此前“airplane 字段被投影但从不执行”的缺口。
+	// dataRes: a data start that did not come up; the round goes on with the
+	// phone services and then reports it instead of applied.
+	var dataRes policyApplyResult
 	switch {
 	case effective.AirplaneEnabled:
 		// 飞行优先：蜂窝软件电话可以保持开启，只关射频和流量。
 	case PhoneServiceEnabled(effective) && PhoneModeCampsOnCell(effective.PhoneMode):
 		// 蜂窝软件电话 / 原生 VoLTE：射频保持在线以驻网。网络开着才连上网数据。
-		if res, stopped := p.policyRadioOnline(owner, transition, pol.Revision, reason); stopped {
+		res, stopped := p.policyRadioOnline(owner, transition, pol.Revision, reason)
+		if stopped {
 			return res
 		}
+		dataRes = res
 	case PhoneServiceEnabled(effective):
 		// WiFi calling：先关射频，再停数据。不要等 VoWiFi 启动后再补飞。
 		if res, stopped := policyEffectStopped(iccid, p.enterAirplaneModeOwned(owner, transition, pol.Revision, reason)); stopped {
 			return res
 		}
-		if res, stopped := p.policyNetworkPreference(owner, transition, pol.Revision); stopped {
+		res, stopped := p.policyNetworkPreference(owner, transition, pol.Revision)
+		if stopped {
 			return res
 		}
+		dataRes = res
 	default:
 		// 在线待机或连网：飞行关着就驻网；网络开关只决定是否拉起数据。
-		if res, stopped := p.policyRadioOnline(owner, transition, pol.Revision, reason); stopped {
+		res, stopped := p.policyRadioOnline(owner, transition, pol.Revision, reason)
+		if stopped {
 			return res
 		}
+		dataRes = res
 	}
 	if res, stopped := check(); stopped {
 		return res
@@ -225,10 +274,10 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 			finishNativeTransition = nil
 		}
 		p.clearDesiredVoWiFiRecoverState(worker.ID)
-		p.scheduleNativeVoLTE(worker.ID, reason)
+		p.scheduleNativeVoLTEFor(worker.ID, reason, &decision)
 	} else {
 		if PhoneServiceEnabled(effective) && !UsesModemPhoneControl(effective.PhoneMode) && !cellularSoftwarePhoneHeld(worker, pol) {
-			p.scheduleDesiredVoWiFiRecover(worker.ID, reason, time.Now())
+			p.scheduleDesiredVoWiFiRecoverFor(worker.ID, reason, time.Now(), &decision)
 		} else {
 			p.clearDesiredVoWiFiRecoverState(worker.ID)
 		}
@@ -236,7 +285,10 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if res, stopped := check(); stopped {
 		return res
 	}
-	if err := p.reconcileModemVoice(worker); err != nil {
+	if err := p.reconcileModemVoice(worker, decision); err != nil {
+		if res, stopped := policyEffectStopped(iccid, err); stopped {
+			return res
+		}
 		return policyApplyResult{ICCID: iccid, Reason: "modem_voice_failed", Err: err}
 	}
 	// A save during the steps above is applied by the next round, not reported
@@ -246,6 +298,9 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	}
 	if mbnPending || mbnErr != nil {
 		return policyApplyResult{ICCID: iccid, Reason: "mbn_policy", Err: mbnErr}
+	}
+	if dataRes.Reason != "" {
+		return dataRes
 	}
 	return policyApplyResult{Applied: true, ICCID: iccid, Reason: reason}
 }
@@ -260,9 +315,14 @@ func policyKeepsRadioOff(pol cardpolicy.Policy) bool {
 }
 
 // policyRadioOnline leaves flight mode and applies the network preference, each
-// as an effect of the decision made on revision.
+// as an effect of the decision made on revision. A non-stopped result with a
+// Reason reports a data start that did not come up.
 func (p *Pool) policyRadioOnline(owner policyOwner, transition *policyTransition, revision uint64, reason string) (policyApplyResult, bool) {
-	if res, stopped := policyEffectStopped(owner.iccid, p.withOwnedPolicyEffect(owner, transition, revision, func(config.DeviceConfig) error {
+	if res, stopped := policyEffectStopped(owner.iccid, p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
+		if shouldSuppressCellularRadio(cfg) { // the config changed since, without a save
+			logger.Info("当前配置要求关射频，不按策略退出飞行模式", "device", owner.worker.ID, "reason", reason)
+			return nil
+		}
 		p.exitAirplaneModeIfNeeded(owner.worker, reason)
 		return nil
 	})); stopped {
@@ -271,23 +331,169 @@ func (p *Pool) policyRadioOnline(owner policyOwner, transition *policyTransition
 	return p.policyNetworkPreference(owner, transition, revision)
 }
 
-// policyNetworkPreference waits for cellular registration outside the effect,
-// then connects or disconnects data as an effect of the decision made on revision.
+// maxDataStartAttempts bounds preparing a data start again after the effect
+// found the state or the config changed since it was prepared.
+const maxDataStartAttempts = 2
+
+// policyNetworkPreference waits for cellular registration and prepares a data
+// start outside the effect, then connects or disconnects data as an effect of
+// the decision made on revision. A prepared start the effect did not take is
+// torn down after the effect: its bearer never reaches the host. The effect
+// never dials itself; a dial it finds needed is prepared again outside it. A
+// prepared start that did not come up is reported, not only logged: no
+// controller redials it.
 func (p *Pool) policyNetworkPreference(owner policyOwner, transition *policyTransition, revision uint64) (policyApplyResult, bool) {
 	w := owner.worker
-	err := p.ensureRegistrationForNetworkPreference(w, p.workerConfig(w))
-	if err == nil {
-		err = p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
-			return p.networkPreferenceEffect(w, cfg, false)
-		})
+	var err error
+	for attempt := 1; ; attempt++ {
+		var staged *stagedDataStart
+		staged, err = p.prepareDataStartOwned(owner, transition, revision)
+		if err == nil {
+			err = p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
+				if staged != nil {
+					return p.commitDataStart(w, cfg, staged)
+				}
+				if p.dataStartNeedsDial(w, cfg) {
+					if w.shouldAbortCellularRegistration() {
+						return errDataStartRadioSuppressed
+					}
+					return errDataStartNeedsPrepare
+				}
+				return p.networkPreferenceEffect(w, cfg, true)
+			})
+		}
+		retry := errors.Is(err, errDataStartNeedsPrepare) ||
+			(staged != nil && !staged.used && err != nil && !errors.Is(err, errDataStartRadioSuppressed))
+		if staged != nil && !staged.used {
+			p.abortDataStart(w, staged, err)
+		}
+		if res, stopped := policyEffectStopped(owner.iccid, err); stopped {
+			return res, true
+		}
+		if !retry || attempt == maxDataStartAttempts {
+			break
+		}
+		logger.Info("数据连接预备后状态已变，重新预备", "device", w.ID, "attempt", attempt, "err", err)
 	}
-	if res, stopped := policyEffectStopped(owner.iccid, err); stopped {
-		return res, true
+	if errors.Is(err, errDataStartFailed) || errors.Is(err, errDataStartNeedsPrepare) {
+		logger.Warn("按策略启动数据连接失败", "device", w.ID, "revision", revision, "err", err)
+		return policyApplyResult{ICCID: owner.iccid, Reason: "data_start_failed", Err: err}, false
 	}
 	if err != nil {
 		logger.Warn("应用网络偏好失败", "device", w.ID, "err", err)
 	}
 	return policyApplyResult{}, false
+}
+
+var (
+	// errDataStartRadioSuppressed reports a data start the radio no longer allows.
+	errDataStartRadioSuppressed = errors.New("射频已被飞行、WiFi calling 或 MBN 操作抑制，数据连接不上线")
+	// errDataStartNeedsPrepare reports an effect that found a dial needed
+	// without a prepared start, or a start prepared for a config changed since.
+	errDataStartNeedsPrepare = errors.New("数据连接需要在锁外重新预备")
+	// errDataStartFailed marks a prepared data start the controller failed to
+	// prepare or to commit.
+	errDataStartFailed = errors.New("数据连接未上线")
+)
+
+// stagedDataStart is a data connection prepared outside the policy effect.
+type stagedDataStart struct {
+	commit, abort func() error
+	dial          dataStartConfig // the config the bearer was dialled for
+	used          bool            // the effect committed it
+}
+
+// dataStartConfig is the part of the config a bearer is dialled for.
+type dataStartConfig struct{ apn, ipVersion, iface string }
+
+func dataStartConfigOf(cfg config.DeviceConfig) dataStartConfig {
+	return dataStartConfig{apn: cfg.APN, ipVersion: cfg.IPVersion, iface: cfg.Interface}
+}
+
+// dataStartNeedsDial reports whether applying cfg's preference would dial on a
+// controller that can prepare the dial instead.
+func (p *Pool) dataStartNeedsDial(w *Worker, cfg config.DeviceConfig) bool {
+	nc := w.NetworkController()
+	_, ok := nc.(stagedConnector)
+	return ok && cfg.NetworkEnabled && !p.IsVoWiFiActive(w.ID) && !nc.IsConnected()
+}
+
+// prepareDataStartOwned waits for registration, then prepares the data start
+// the current config asks for, if the decision is still current after the
+// wait: a stale one activates no bearer.
+func (p *Pool) prepareDataStartOwned(owner policyOwner, transition *policyTransition, revision uint64) (*stagedDataStart, error) {
+	w := owner.worker
+	if err := p.ensureRegistrationForNetworkPreference(w, p.workerConfig(w)); err != nil {
+		return nil, err
+	}
+	if p.dataStartRegisteredHook != nil {
+		p.dataStartRegisteredHook()
+	}
+	if err := p.checkPolicyDecision(owner, transition, revision); err != nil {
+		return nil, err
+	}
+	return p.prepareDataStart(w, p.workerConfig(w))
+}
+
+// prepareDataStart does the slow part of the data start cfg asks for, bearer
+// activation, outside the policy effect so that a save is not held up by it.
+// It returns nil when there is nothing to start or the controller cannot
+// stage; the effect then applies the preference as before.
+func (p *Pool) prepareDataStart(w *Worker, cfg config.DeviceConfig) (*stagedDataStart, error) {
+	if !p.dataStartNeedsDial(w, cfg) {
+		return nil, nil
+	}
+	if w.shouldAbortCellularRegistration() {
+		return nil, errDataStartRadioSuppressed
+	}
+	nc := w.NetworkController()
+	if err := w.beforeDataConnect(nc, cfg); err != nil {
+		return nil, err
+	}
+	commit, abort, err := nc.(stagedConnector).PrepareConnect()
+	if err != nil {
+		if nc.IsConnected() { // the controller's own redial came up meanwhile
+			return nil, fmt.Errorf("%w: %w", errDataStartNeedsPrepare, err)
+		}
+		return nil, fmt.Errorf("%w: %w", errDataStartFailed, err)
+	}
+	return &stagedDataStart{commit: commit, abort: abort, dial: dataStartConfigOf(cfg)}, nil
+}
+
+// commitDataStart puts a prepared data connection online as an effect: the
+// owner and revision are checked, and the radio and the current config must
+// still allow data. A config changed since without a save is applied instead,
+// a changed APN or IP family by preparing again.
+func (p *Pool) commitDataStart(w *Worker, cfg config.DeviceConfig, staged *stagedDataStart) error {
+	nc := w.NetworkController()
+	if !cfg.NetworkEnabled || p.IsVoWiFiActive(w.ID) || nc.IsConnected() {
+		return p.networkPreferenceEffect(w, cfg, true)
+	}
+	if w.shouldAbortCellularRegistration() {
+		return errDataStartRadioSuppressed
+	}
+	if staged.dial != dataStartConfigOf(cfg) {
+		return errDataStartNeedsPrepare
+	}
+	if err := staged.commit(); err != nil {
+		return fmt.Errorf("%w: %w", errDataStartFailed, err)
+	}
+	staged.used = true
+	if err := w.afterDataConnect(nc); err != nil {
+		return err
+	}
+	p.refreshIPs(w, true)
+	return nil
+}
+
+// abortDataStart tears down a prepared start the effect did not take, after the
+// effect, and says why and whether the teardown worked.
+func (p *Pool) abortDataStart(w *Worker, staged *stagedDataStart, cause error) {
+	if err := staged.abort(); err != nil {
+		logger.Warn("撤销预备的数据连接失败", "device", w.ID, "cause", cause, "err", err)
+		return
+	}
+	logger.Info("预备的数据连接未上线，已撤销", "device", w.ID, "cause", cause)
 }
 
 // enterAirplaneModeOwned stops the registration run outside the effect, then
@@ -298,7 +504,15 @@ func (p *Pool) enterAirplaneModeOwned(owner policyOwner, transition *policyTrans
 		return err
 	}
 	p.prepareAirplaneMode(owner.worker, reason)
-	err := p.withOwnedPolicyEffect(owner, transition, revision, func(config.DeviceConfig) error {
+	if p.airplanePreparedHook != nil {
+		p.airplanePreparedHook()
+	}
+	err := p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
+		if !shouldSuppressCellularRadio(cfg) { // the config changed since, without a save
+			owner.worker.setCellularRadioSuppressed(false)
+			logger.Info("当前配置不再要求关射频，不按策略进入飞行模式", "device", owner.worker.ID, "reason", reason)
+			return nil
+		}
 		p.airplaneModeEffect(owner.worker, reason)
 		return nil
 	})

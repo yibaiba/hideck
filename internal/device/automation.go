@@ -46,9 +46,15 @@ func (p *Pool) ApplyCurrentCardPolicy(deviceID, reason string) error {
 		return fmt.Errorf("device %s is unavailable", deviceID)
 	}
 	result := p.resolveAndApplyPolicy(worker, strings.TrimSpace(reason))
+	if result.pending != nil { // left to the coordination: its outcome is this apply's
+		result = result.pending.wait()
+	}
 	if !result.Applied {
 		if result.Reason == "" {
 			result.Reason = "policy resolver is unavailable"
+		}
+		if result.Err != nil {
+			return fmt.Errorf("apply card policy for device %s: %s: %w", deviceID, result.Reason, result.Err)
 		}
 		return fmt.Errorf("apply card policy for device %s: %s", deviceID, result.Reason)
 	}
@@ -101,7 +107,11 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 		if current != nil && !owner.matches(current) {
 			return fmt.Errorf("wait for device %s profile %s: physical device was replaced", deviceID, target)
 		}
-		if current != nil && !p.IsESIMSwitching(deviceID) && normalizeAutomationICCID(current.CurrentICCID()) == target {
+		switching, err := p.esimSwitchResult(deviceID, epochBeforeSwitch, expectedEpoch)
+		if err != nil {
+			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
+		}
+		if current != nil && !switching && normalizeAutomationICCID(current.CurrentICCID()) == target {
 			return nil
 		}
 		select {

@@ -99,6 +99,11 @@ type postSwitchConvergenceResult struct {
 	Degraded bool
 	Reason   string
 	Slot     uint8
+	// PolicyErr: the error the unapplied policy ended with, if any.
+	PolicyErr error
+	// PolicyUnapplied: the SIM converged but the latest card policy is not
+	// applied (Reason says why); the switch must not finish as if it were.
+	PolicyUnapplied bool
 }
 
 const (
@@ -399,7 +404,9 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 				"switch_token", token,
 				"target_iccid", snapshot.TargetICCID,
 				"reinit_window", reinitWindow.String())
-			p.resolveAndApplyPolicy(worker, "esim_switched")
+			if res := p.applySwitchPolicy(deviceID, token, worker); policyLeftUnappliedBeforeIdentity(res) {
+				return postSwitchConvergenceResult{Reason: res.Reason, PolicyErr: res.Err, PolicyUnapplied: true}
+			}
 			return postSwitchConvergenceResult{Ready: true, Reason: "ready"}
 		case reinitTimeout:
 			if power, ok := reloader.(postSwitchSIMPowerController); ok {
@@ -438,7 +445,27 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 		"reason", result.Reason,
 		"slot", result.Slot)
 	if result.Ready {
-		p.resolveAndApplyPolicy(worker, "esim_switched")
+		if res := p.applySwitchPolicy(deviceID, token, worker); policyLeftUnappliedBeforeIdentity(res) {
+			return postSwitchConvergenceResult{Reason: res.Reason, PolicyErr: res.Err, Slot: result.Slot, PolicyUnapplied: true}
+		}
 	}
 	return result
+}
+
+// applySwitchPolicy applies the card policy for the switch. Left pending by
+// repeated saves, it waits in the current phase, marked policy pending, while
+// the device's policy coordination applies the latest revision.
+// The switch is marked policy pending for the whole apply, so the timeout guard
+// does not clear it meanwhile.
+func (p *Pool) applySwitchPolicy(deviceID string, token uint64, worker *Worker) policyApplyResult {
+	p.setESIMSwitchPolicyPendingIfToken(deviceID, token, true)
+	defer p.setESIMSwitchPolicyPendingIfToken(deviceID, token, false)
+	res := p.resolveAndApplyPolicy(worker, "esim_switched")
+	if res.pending == nil {
+		return res
+	}
+	logger.Info("切卡收尾等待最新卡策略应用", "device", deviceID, "switch_token", token, "iccid", res.ICCID)
+	res = res.pending.wait()
+	logger.Info("切卡收尾等到卡策略应用结果", "device", deviceID, "switch_token", token, "iccid", res.ICCID, "applied", res.Applied, "result", res.Reason, "err", res.Err)
+	return res
 }

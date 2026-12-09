@@ -34,7 +34,7 @@ func (p *Pool) IsModemVoice(id string) bool {
 }
 
 func (p *Pool) newModemVoiceController() *host.Controller {
-	return host.New(host.Options{Prepare: p.prepareModemVoice, Identity: func(id string) string {
+	return host.New(host.Options{Prepare: p.prepareModemVoiceChecked, Identity: func(id string) string {
 		w := p.GetWorker(id)
 		if w == nil {
 			return ""
@@ -59,7 +59,7 @@ func (p *Pool) stopModemVoice(id string) error {
 	return err
 }
 
-func (p *Pool) reconcileModemVoice(w *Worker) error {
+func (p *Pool) reconcileModemVoice(w *Worker, decision policyDecision) error {
 	if p.modemVoiceCtl == nil {
 		return nil
 	}
@@ -69,11 +69,43 @@ func (p *Pool) reconcileModemVoice(w *Worker) error {
 	if err := p.stopNativeVoLTEForModemVoice(w.ID); err != nil {
 		return err
 	}
+	// The handoff waits for calls to end: a decision stale since stops no more.
+	if err := p.checkPolicyDecision(decision.owner, p.policyTransitionFor(w.ID), decision.revision); err != nil {
+		return err
+	}
 	if err := p.StopSoftwareIMS(w.ID); err != nil {
 		return err
 	}
-	p.modemVoiceCtl.Enable(p.Context(), w.ID)
+	p.modemVoiceCtl.EnableFor(p.Context(), w.ID, decision)
 	return nil
+}
+
+// prepareModemVoiceChecked runs the slow modem voice preparation between two
+// checks of the policy decision its Enable was made for. A newer decision
+// replaces a preparation still running, so each outcome is published for the
+// decision that started it.
+func (p *Pool) prepareModemVoiceChecked(ctx context.Context, id string) (*host.Resources, error) {
+	check := func() error {
+		d, ok := host.EnableToken(ctx).(policyDecision)
+		if !ok {
+			return nil
+		}
+		// A cancelled preparation was replaced by the apply that cancelled it.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := p.policyDecisionCurrent(d); err != nil {
+			p.reapplyIfStale(d, err)
+			return fmt.Errorf("模组直拨启动已失效：%w", err)
+		}
+		return nil
+	}
+	if err := check(); err != nil {
+		return nil, err
+	}
+	res, err := p.prepareModemVoice(ctx, id)
+	// Checked after a failure too: a failure of a stale decision says so.
+	return res, errors.Join(err, check()) // the controller's cleanup closes res
 }
 
 func (p *Pool) stopNativeVoLTEForModemVoice(id string) error {

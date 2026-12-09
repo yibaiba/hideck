@@ -53,7 +53,30 @@ type esimSwitchContext struct {
 	CapturedAt            time.Time
 	Phase                 esim.SwitchPhase
 	PhaseUpdatedAt        time.Time
+	// Epoch: the device's switch epoch this switch began.
+	Epoch uint64
+	// PolicyPending: the finalize is applying the card policy, or waits, in its
+	// current phase, for the latest revision to be applied; the timeout guard
+	// leaves it alone, and gives it a full window again from PolicyEndedAt.
+	PolicyPending bool
+	PolicyEndedAt time.Time
 }
+
+// esimSwitchPolicyFailure is the outcome of a switch whose finalize ended with
+// the latest card policy not applied, kept for the switch's waiter.
+type esimSwitchPolicyFailure struct {
+	epoch  uint64
+	reason string
+	err    error
+}
+
+// esimSwitchTimeoutGuard clears a switch still marked in progress after this
+// long; a finalize waiting on pending card policy is looked at again every
+// esimSwitchPolicyPendingRecheck instead.
+var (
+	esimSwitchTimeoutGuard         = 2 * time.Minute
+	esimSwitchPolicyPendingRecheck = time.Minute
+)
 
 var (
 	postSwitchIdentityPollTimeout  = 10 * time.Second
@@ -155,6 +178,7 @@ func (p *Pool) beginESIMSwitchForWorkerLocked(
 	}
 	transition.switchEpoch++
 	snapshot := p.captureESIMSwitchContext(deviceID, targetICCID)
+	snapshot.Epoch = transition.switchEpoch
 	p.switchMu.Lock()
 	if p.switchingDevices == nil {
 		p.switchingDevices = make(map[string]bool)
@@ -174,19 +198,7 @@ func (p *Pool) beginESIMSwitchForWorkerLocked(
 	p.switchTokens[deviceID] = snapshot.SwitchToken
 	p.switchMu.Unlock()
 
-	go func(capturedAt time.Time) {
-		<-time.After(2 * time.Minute)
-		p.switchMu.Lock()
-		defer p.switchMu.Unlock()
-		current, ok := p.switchContexts[deviceID]
-		if !ok || !current.CapturedAt.Equal(capturedAt) {
-			return
-		}
-		delete(p.switchContexts, deviceID)
-		delete(p.switchingDevices, deviceID)
-		delete(p.switchTokens, deviceID)
-		logger.Warn("切卡超时保护触发，已自动清理切卡中标记", "device", deviceID)
-	}(snapshot.CapturedAt)
+	go p.guardESIMSwitchTimeout(deviceID, snapshot.CapturedAt, esimSwitchTimeoutGuard, esimSwitchPolicyPendingRecheck)
 
 	logger.Info("切卡前已记录运行态快照",
 		"device", deviceID,
@@ -199,6 +211,53 @@ func (p *Pool) beginESIMSwitchForWorkerLocked(
 		"target_classify_failed", snapshot.TargetClassifyFailed,
 		"switch_phase", snapshot.Phase)
 	return snapshot
+}
+
+// guardESIMSwitchTimeout clears a switch still marked in progress guard after
+// it began. While its finalize applies the card policy it looks again every
+// recheck, and after that it leaves the finalize a full guard from when the
+// apply ended: the finalize clears the switch itself.
+func (p *Pool) guardESIMSwitchTimeout(deviceID string, capturedAt time.Time, guard, recheck time.Duration) {
+	timer := time.NewTimer(guard)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+		case <-p.Context().Done():
+			return
+		}
+		p.switchMu.Lock()
+		current, ok := p.switchContexts[deviceID]
+		if !ok || !current.CapturedAt.Equal(capturedAt) {
+			p.switchMu.Unlock()
+			return
+		}
+		wait := esimSwitchGuardWait(current, time.Now(), guard, recheck)
+		if wait == 0 {
+			delete(p.switchContexts, deviceID)
+			delete(p.switchingDevices, deviceID)
+			delete(p.switchTokens, deviceID)
+			p.switchMu.Unlock()
+			logger.Warn("切卡超时保护触发，已自动清理切卡中标记", "device", deviceID)
+			return
+		}
+		p.switchMu.Unlock()
+		logger.Info("切卡超时保护：卡策略在应用或刚应用完，暂不清理切卡中标记",
+			"device", deviceID, "policy_pending", current.PolicyPending, "recheck_in", wait.String())
+		timer.Reset(wait)
+	}
+}
+
+// esimSwitchGuardWait is how much longer the timeout guard leaves switch
+// current alone at now; 0 clears it.
+func esimSwitchGuardWait(current esimSwitchContext, now time.Time, guard, recheck time.Duration) time.Duration {
+	if current.PolicyPending {
+		return recheck
+	}
+	if since := now.Sub(current.PolicyEndedAt); !current.PolicyEndedAt.IsZero() && since < guard {
+		return guard - since
+	}
+	return 0
 }
 
 func (p *Pool) markESIMSwitchPhase(deviceID string, phase esim.SwitchPhase) {
@@ -244,6 +303,60 @@ func (p *Pool) markESIMSwitchPhaseIfToken(deviceID string, token uint64, phase e
 		"phase_ms", phaseMS,
 		"phase_known", ok)
 	return ok
+}
+
+// setESIMSwitchPolicyPendingIfToken records whether the switch's finalize is
+// applying the card policy or waiting for its latest revision to be applied.
+func (p *Pool) setESIMSwitchPolicyPendingIfToken(deviceID string, token uint64, pending bool) {
+	p.switchMu.Lock()
+	defer p.switchMu.Unlock()
+	if token != 0 && p.switchTokens[deviceID] != token {
+		return
+	}
+	if snapshot, ok := p.switchContexts[deviceID]; ok {
+		snapshot.PolicyPending = pending
+		if !pending {
+			snapshot.PolicyEndedAt = time.Now()
+		}
+		p.switchContexts[deviceID] = snapshot
+	}
+}
+
+// failESIMSwitchPolicyUnapplied ends a finalize whose latest card policy is
+// not applied: the switch shows degraded, the pre-switch snapshot is not
+// restored over the card's policy, and the switch's waiter gets the failure.
+func (p *Pool) failESIMSwitchPolicyUnapplied(deviceID string, token uint64, reason string, err error) {
+	p.markESIMSwitchPhaseIfToken(deviceID, token, esim.SwitchPhaseDegraded)
+	p.switchMu.Lock()
+	if snapshot, ok := p.switchContexts[deviceID]; ok && (token == 0 || p.switchTokens[deviceID] == token) {
+		if p.switchPolicyFailures == nil {
+			p.switchPolicyFailures = make(map[string]esimSwitchPolicyFailure)
+		}
+		p.switchPolicyFailures[deviceID] = esimSwitchPolicyFailure{epoch: snapshot.Epoch, reason: reason, err: err}
+	}
+	p.switchMu.Unlock()
+	logger.Warn("切卡收尾：最新卡策略未应用，不按快照恢复", "device", deviceID, "switch_token", token, "result", reason, "err", err)
+}
+
+// esimSwitchResult reports, under one lock, whether a switch is in progress and
+// the failure of the switch that began epoch, if its finalize ended with the
+// card policy not applied. The finalize records the failure before the switch
+// ends, so a waiter that sees no switch in progress has seen any failure too.
+// before is the epoch the waiter read before asking for the switch: an epoch
+// not past it began no switch of the waiter's, and an earlier switch's failure
+// is not reported.
+func (p *Pool) esimSwitchResult(deviceID string, before, epoch uint64) (switching bool, err error) {
+	p.switchMu.Lock()
+	defer p.switchMu.Unlock()
+	switching = p.switchingDevices[deviceID]
+	failure, ok := p.switchPolicyFailures[deviceID]
+	if !ok || epoch <= before || failure.epoch != epoch {
+		return switching, nil
+	}
+	if failure.err != nil {
+		return switching, fmt.Errorf("切卡后最新卡策略未应用（%s）: %w", failure.reason, failure.err)
+	}
+	return switching, fmt.Errorf("切卡后最新卡策略未应用（%s）", failure.reason)
 }
 
 func (p *Pool) updateESIMSwitchIdentityGeneration(deviceID string, token uint64, generation uint64) {
@@ -1361,6 +1474,11 @@ func (p *Pool) handleESIMSwitchAfter(deviceID string, token uint64) {
 	if !p.switchTokenStillCurrent(deviceID, token, "sim_convergence") || !p.esimSwitchOwnerCurrent(deviceID, worker, snapshot) {
 		return
 	}
+	if convergence.PolicyUnapplied {
+		p.failESIMSwitchPolicyUnapplied(deviceID, token, convergence.Reason, convergence.PolicyErr)
+		p.schedulePostSwitchIdentityRefreshes(deviceID, snapshot)
+		return
+	}
 	if convergence.Degraded {
 		p.markESIMSwitchPhaseIfToken(deviceID, token, esim.SwitchPhaseDegraded)
 		p.schedulePostSwitchIdentityRefreshes(deviceID, snapshot)
@@ -1404,7 +1522,14 @@ func (p *Pool) handleESIMSwitchAfter(deviceID string, token uint64) {
 		p.restorePostSwitchConnectivity(deviceID, worker, snapshot, identityRefreshErr, false)
 		return
 	}
-	p.resolveAndApplyPolicy(worker, "esim_switched")
+	policyRes := p.applySwitchPolicy(deviceID, token, worker)
+	if policyLeftUnapplied(policyRes) {
+		if p.switchTokenStillCurrent(deviceID, token, "policy_apply") && p.esimSwitchOwnerCurrent(deviceID, worker, snapshot) {
+			p.failESIMSwitchPolicyUnapplied(deviceID, token, policyRes.Reason, policyRes.Err)
+			p.schedulePostSwitchIdentityRefreshes(deviceID, snapshot)
+		}
+		return
+	}
 	p.schedulePostSwitchIdentityRefreshes(deviceID, snapshot)
 	var restoreGateErr error
 	if worker.Config.VoWiFiEnabled && !p.lebaraUKRecoverBlocksVoWiFi(deviceID) {

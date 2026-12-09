@@ -253,7 +253,9 @@ const (
 	radioOffATTimeout      = 15 * time.Second
 	radioOffATQueryTimeout = 3 * time.Second
 	// Wait for the AT port at most this long; the command timeouts above start
-	// only once the port is held.
+	// only once the port is held. The fallback runs inside the policy effect
+	// with the effects and commit locks held: two port waits and both command
+	// timeouts, 28 s at most, after the QMI attempt.
 	radioOffATGateWait = 5 * time.Second
 )
 
