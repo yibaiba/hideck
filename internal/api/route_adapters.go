@@ -67,15 +67,15 @@ func (s *Server) useDeviceNetworkPatch(c businessContext) {
 		effectiveIPVersion := ""
 		effectiveAPN := ""
 		workerPhoneMode := s.pool.WorkerPhoneMode(deviceID)
-		_, _, err = s.patchCardPolicyForDeviceChecked(deviceID, func(p *db.CardPolicy) error {
+		_, _, err = s.patchCardPolicyFieldsForDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
 			// WiFi calling, running or starting, holds the radio off; data
 			// cannot take it over. Refused before saving, by the mode being
 			// saved or the worker's (they can differ): nothing changes, as for
 			// a plain data start.
 			if (!device.PhoneModeCampsOnCell(p.PhoneMode) || !device.PhoneModeCampsOnCell(workerPhoneMode)) && s.pool.VoWiFiInUse(deviceID) {
-				return errDataBlockedByWiFiCalling
+				return nil, errDataBlockedByWiFiCalling
 			}
-			applyNetworkEnableToCardPolicy(p)
+			fields := applyNetworkEnableToCardPolicy(p)
 			if ipVersion != "" {
 				p.IPVersion = ipVersion
 			}
@@ -84,7 +84,7 @@ func (s *Server) useDeviceNetworkPatch(c businessContext) {
 			}
 			effectiveIPVersion = p.IPVersion
 			effectiveAPN = p.APN
-			return nil
+			return fields, nil
 		})
 		if errors.Is(err, errDataBlockedByWiFiCalling) {
 			c.JSON(http.StatusConflict, gin.H{"status": "error", "message": err.Error()})
@@ -99,8 +99,9 @@ func (s *Server) useDeviceNetworkPatch(c businessContext) {
 		return
 	}
 
-	if _, _, err := s.patchCardPolicyForDevice(deviceID, func(p *db.CardPolicy) {
+	if _, _, err := s.patchCardPolicyFieldsForDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
 		p.NetworkEnabled = false
+		return []string{cardPolicyFieldNetwork}, nil
 	}); err != nil {
 		writeCardPolicyMutationError(c, err)
 		return
@@ -151,7 +152,7 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 	if *req.Enabled {
 		w := s.pool.GetWorker(deviceID)
 		var mode, strategy string
-		if _, _, err := s.patchCardPolicyForDeviceChecked(deviceID, func(p *db.CardPolicy) error {
+		if _, _, err := s.patchCardPolicyFieldsForDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
 			db.NormalizeCardPolicy(p)
 			mode = p.PhoneMode
 			if req.Mode != nil {
@@ -177,16 +178,16 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 				}
 			}
 			if err := s.checkModemVoiceModeChange(deviceID, mode); err != nil {
-				return err
+				return nil, err
 			}
 			if err := w.CheckPhoneModeSupported(mode); err != nil {
-				return err
+				return nil, err
 			}
 			if device.IsNativeVoLTEMode(mode) && !s.pool.HasQMIVoice(deviceID) {
-				return &device.PhoneModeUnsupportedError{Reason: "该设备没有 QMI 语音接口，无法启用 VoLTE，请改用模组直拨"}
+				return nil, &device.PhoneModeUnsupportedError{Reason: "该设备没有 QMI 语音接口，无法启用 VoLTE，请改用模组直拨"}
 			}
 			if rfPolicyErr != nil {
-				return rfPolicyErr
+				return nil, rfPolicyErr
 			}
 			strategy = p.DataStrategy
 			if req.DataStrategy != nil {
@@ -196,8 +197,7 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 				p.PhoneMode = mode
 			}
 			p.DataStrategy = strategy
-			applyVoWiFiEnableToCardPolicy(p, mode)
-			return nil
+			return applyVoWiFiEnableToCardPolicy(p, mode), nil
 		}); err != nil {
 			writeCardPolicyMutationError(c, err)
 			return nil
@@ -268,7 +268,10 @@ func (s *Server) patchDeviceVoWiFiLocked(c businessContext) *voWiFiStart {
 		return nil
 	}
 	// 关闭 VoWiFi 后 DisableVoWiFi 会按当前卡策略重投影：之前是飞行则回飞行，否则回在线。
-	if _, _, err := s.patchCardPolicyForDevice(deviceID, vowifiDisablePolicyMutation); err != nil {
+	if _, _, err := s.patchCardPolicyFieldsForDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
+		vowifiDisablePolicyMutation(p)
+		return []string{cardPolicyFieldVoWiFi}, nil
+	}); err != nil {
 		writeCardPolicyMutationError(c, err)
 		return nil
 	}
@@ -290,57 +293,67 @@ func vowifiEnablePolicyMutation(p *db.CardPolicy) { p.VoWiFiEnabled = true }
 // vowifiDisablePolicyMutation 关 VoWiFi 的落库副作用：只清 vowifi，保留用户飞行意图以便回退。
 func vowifiDisablePolicyMutation(p *db.CardPolicy) { p.VoWiFiEnabled = false }
 
+// The apply* helpers below return the task-held fields they assigned, even to
+// an unchanged value, for patchCardPolicyFieldsForDevice to report.
+
 // applyAirplaneToCardPolicy 把飞行/驻网写成一组互斥结果：开飞行必关流量；
 // WiFi calling 占用射频，开飞行就关掉它；蜂窝软件电话可以保持开启。
-func applyAirplaneToCardPolicy(p *db.CardPolicy, enabled bool) {
+func applyAirplaneToCardPolicy(p *db.CardPolicy, enabled bool) []string {
 	if p == nil {
-		return
+		return nil
 	}
 	p.AirplaneEnabled = enabled
 	if !enabled {
 		// 长时间开启 = 驻网时保持流量；退出飞行后把网络开关写回，避免恢复路径偷开 PDP。
 		if p.PhoneMode == "cellular" && p.DataStrategy == "always" {
 			p.NetworkEnabled = true
+			return []string{cardPolicyFieldAirplane, cardPolicyFieldNetwork}
 		}
-		return
+		return []string{cardPolicyFieldAirplane}
 	}
 	p.NetworkEnabled = false
 	if !device.PhoneModeCampsOnCell(p.PhoneMode) {
 		p.VoWiFiEnabled = false
+		return []string{cardPolicyFieldAirplane, cardPolicyFieldNetwork, cardPolicyFieldVoWiFi}
 	}
+	return []string{cardPolicyFieldAirplane, cardPolicyFieldNetwork}
 }
 
 // applyNetworkEnableToCardPolicy 开流量必须先驻网；WiFi calling 与数据互斥。
-func applyNetworkEnableToCardPolicy(p *db.CardPolicy) {
+func applyNetworkEnableToCardPolicy(p *db.CardPolicy) []string {
 	if p == nil {
-		return
+		return nil
 	}
 	p.NetworkEnabled = true
 	p.AirplaneEnabled = false
 	if !device.PhoneModeCampsOnCell(p.PhoneMode) {
 		p.VoWiFiEnabled = false
+		return []string{cardPolicyFieldNetwork, cardPolicyFieldAirplane, cardPolicyFieldVoWiFi}
 	}
+	return []string{cardPolicyFieldNetwork, cardPolicyFieldAirplane}
 }
 
 // applyVoWiFiEnableToCardPolicy 按通话方式联动射频和流量。
-func applyVoWiFiEnableToCardPolicy(p *db.CardPolicy, mode string) {
+func applyVoWiFiEnableToCardPolicy(p *db.CardPolicy, mode string) []string {
 	if p == nil {
-		return
+		return nil
 	}
 	p.VoWiFiEnabled = true
 	if mode == device.PhoneModeCellular {
 		p.AirplaneEnabled = false
 		if p.DataStrategy == "always" {
 			p.NetworkEnabled = true
+			return []string{cardPolicyFieldVoWiFi, cardPolicyFieldAirplane, cardPolicyFieldNetwork}
 		}
-		return
+		return []string{cardPolicyFieldVoWiFi, cardPolicyFieldAirplane}
 	}
 	if device.UsesModemPhoneControl(mode) {
 		p.AirplaneEnabled = false
-		return
+		return []string{cardPolicyFieldVoWiFi, cardPolicyFieldAirplane}
 	}
 	p.AirplaneEnabled = true
 	p.NetworkEnabled = false
+	return []string{cardPolicyFieldVoWiFi, cardPolicyFieldAirplane, cardPolicyFieldNetwork}
 }
 
 func normalizePhoneMode(v *string) string {

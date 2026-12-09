@@ -87,10 +87,11 @@ func (e *automaticTaskExecutor) Execute(
 	}
 	actionStarted := false
 	var before, written db.CardPolicy
+	var claim *device.CardPolicyFieldClaim
 	defer func() {
 		restoreErr := e.restoreEnvironment(automaticTaskRestore{
 			DeviceID: task.DeviceID, ICCID: task.ProfileICCID,
-			Snapshot: restoreSnapshot(snapshot, before, written), Written: written, Owner: owner,
+			Snapshot: restoreSnapshot(snapshot, before, written), Written: written, Claim: claim, Owner: owner,
 		})
 		if restoreErr != nil {
 			executeErr = errors.Join(executeErr, fmt.Errorf("restore card policy: %w", restoreErr))
@@ -99,7 +100,7 @@ func (e *automaticTaskExecutor) Execute(
 			}
 		}
 	}()
-	if before, written, err = e.prepareEnvironment(ctx, task, snapshot.ICCID, progress); err != nil {
+	if before, written, claim, err = e.prepareEnvironment(ctx, task, snapshot.ICCID, progress); err != nil {
 		return "", err
 	}
 
@@ -160,18 +161,18 @@ func (e *automaticTaskExecutor) prepareEnvironment(
 	task automation.Task,
 	iccid string,
 	progress func(string) error,
-) (before, written db.CardPolicy, err error) {
-	if before, written, err = saveAutomaticTaskCardPolicy(e.server.pool, iccid, task); err != nil {
-		return db.CardPolicy{}, db.CardPolicy{}, fmt.Errorf("persist automatic task card policy: %w", err)
+) (before, written db.CardPolicy, claim *device.CardPolicyFieldClaim, err error) {
+	if before, written, claim, err = saveAutomaticTaskCardPolicy(e.server.pool, iccid, task); err != nil {
+		return db.CardPolicy{}, db.CardPolicy{}, nil, fmt.Errorf("persist automatic task card policy: %w", err)
 	}
 	// Returned with any later error too: the restore puts this write back.
 	if err := reportAutomationProgress(progress, "正在准备 "+task.Environment+" 运行环境"); err != nil {
-		return before, written, err
+		return before, written, claim, err
 	}
 	if task.Environment == automation.EnvironmentVoWiFi {
-		return before, written, e.prepareVoWiFi(ctx, task)
+		return before, written, claim, e.prepareVoWiFi(ctx, task)
 	}
-	return before, written, e.prepareCellular(task)
+	return before, written, claim, e.prepareCellular(task)
 }
 
 func (e *automaticTaskExecutor) prepareVoWiFi(ctx context.Context, task automation.Task) error {
@@ -217,7 +218,7 @@ func (e *automaticTaskExecutor) restoreEnvironment(request automaticTaskRestore)
 	// A task that saved no policy has no policy to restore; the device still
 	// follows the snapshot below.
 	if request.Written.ICCID != "" {
-		stored, err := restoreAutomaticTaskCardPolicy(e.server.pool, request.Snapshot, request.Written)
+		stored, err := restoreAutomaticTaskCardPolicy(e.server.pool, request.Snapshot, request.Written, request.Claim)
 		if err != nil {
 			return err
 		}
@@ -260,10 +261,14 @@ func restoreSnapshot(started, before, written db.CardPolicy) db.CardPolicy {
 	return before
 }
 
+// automaticTaskPolicyFields are the fields a task holds for its run.
+var automaticTaskPolicyFields = []string{cardPolicyFieldAirplane, cardPolicyFieldVoWiFi, cardPolicyFieldNetwork}
+
 // saveAutomaticTaskCardPolicy writes the task's policy for its run. Read and
 // written under the card's commit lock: the write starts from the latest saved
-// policy, and before is what the restore puts back.
-func saveAutomaticTaskCardPolicy(pool *device.Pool, iccid string, task automation.Task) (before, written db.CardPolicy, err error) {
+// policy, and before is what the restore puts back. claim holds the fields the
+// task wrote until a later save sets them.
+func saveAutomaticTaskCardPolicy(pool *device.Pool, iccid string, task automation.Task) (before, written db.CardPolicy, claim *device.CardPolicyFieldClaim, err error) {
 	err = pool.WithCardPolicyCommit(iccid, func() error {
 		current, err := db.ResolveCardPolicy(iccid)
 		if err != nil {
@@ -277,45 +282,58 @@ func saveAutomaticTaskCardPolicy(pool *device.Pool, iccid string, task automatio
 		if policy.Revision, err = db.SaveCardPolicy(policy); err != nil {
 			return err
 		}
+		pool.NoteCardPolicySaved(iccid, automaticTaskPolicyFields...)
+		claim = pool.ClaimCardPolicyFields(iccid, policy.Revision, automaticTaskPolicyFields...)
 		before, written = current, policy
 		return nil
 	})
-	return before, written, err
+	return before, written, claim, err
 }
 
 // restoreAutomaticTaskCardPolicy puts back what the task changed for its run
 // and returns the policy stored afterwards.
-func restoreAutomaticTaskCardPolicy(pool *device.Pool, before, written db.CardPolicy) (db.CardPolicy, error) {
+func restoreAutomaticTaskCardPolicy(pool *device.Pool, before, written db.CardPolicy, claim *device.CardPolicyFieldClaim) (db.CardPolicy, error) {
 	var stored db.CardPolicy
 	err := pool.WithCardPolicyCommit(before.ICCID, func() error {
 		current, err := db.GetCardPolicy(before.ICCID)
 		if err != nil {
+			// The restore is the task's last step: end the claim either way.
+			pool.ReleaseCardPolicyFields(claim, 0)
 			return fmt.Errorf("read current card policy: %w", err)
 		}
-		// The task temporarily owns network state only, and only while it still
-		// holds what the task wrote. Anything saved during the task is a newer
-		// intent and stays: a number (hideck#97 for the voicemail setting as well),
-		// and network state the user changed (hideck#119).
+		// The task temporarily owns network state only, and only the fields it
+		// still holds. A field saved during the task, even to the task's own
+		// value, is a newer intent and stays (hideck#119); so does every field
+		// when a save did not report what it set. Other fields are not the
+		// task's: a number (hideck#97 for the voicemail setting as well) stays.
+		held := pool.ReleaseCardPolicyFields(claim, current.Revision)
 		merged := current
-		var kept []string
-		// A field still holding the task's value is taken as the task's: a user
-		// who saved that same value meanwhile is not told apart (no per-field owner).
+		var restored, kept []string
 		restore := func(field string, cur *bool, wrote, was bool) {
-			if *cur == wrote {
+			if held[field] && *cur == wrote {
 				*cur = was
+				restored = append(restored, field)
 			} else {
 				kept = append(kept, field)
 			}
 		}
-		restore("airplane_enabled", &merged.AirplaneEnabled, written.AirplaneEnabled, before.AirplaneEnabled)
-		restore("vowifi_enabled", &merged.VoWiFiEnabled, written.VoWiFiEnabled, before.VoWiFiEnabled)
-		restore("network_enabled", &merged.NetworkEnabled, written.NetworkEnabled, before.NetworkEnabled)
-		if current.Source == written.Source {
+		restore(cardPolicyFieldAirplane, &merged.AirplaneEnabled, written.AirplaneEnabled, before.AirplaneEnabled)
+		restore(cardPolicyFieldVoWiFi, &merged.VoWiFiEnabled, written.VoWiFiEnabled, before.VoWiFiEnabled)
+		restore(cardPolicyFieldNetwork, &merged.NetworkEnabled, written.NetworkEnabled, before.NetworkEnabled)
+		if len(restored) > 0 && current.Source == written.Source {
 			merged.Source = before.Source
+		}
+		if merged == current { // nothing left to put back
+			logger.Info("自动任务恢复卡策略：任务写入的字段都已被重新保存，保留当前值", "iccid", before.ICCID, "kept", kept)
+			stored = current
+			return nil
 		}
 		revision, saved, err := db.SaveCardPolicyIfRevision(merged, current.Revision)
 		if err != nil {
 			return err
+		}
+		if saved {
+			pool.NoteCardPolicySaved(before.ICCID, restored...)
 		}
 		if !saved { // a write outside the commit lock (a default or alias row) won
 			logger.Warn("自动任务恢复卡策略时策略已被改写，保留当前值", "iccid", before.ICCID, "read_revision", current.Revision, "stored_revision", revision)

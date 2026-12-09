@@ -23,7 +23,9 @@ type automaticTaskRestore struct {
 	// Written is the policy the task saved for its run; the zero value when it
 	// saved none.
 	Written db.CardPolicy
-	Owner   automaticTaskDeviceOwner
+	// Claim holds the fields Written set until a later save sets them.
+	Claim *device.CardPolicyFieldClaim
+	Owner automaticTaskDeviceOwner
 }
 
 func captureAutomaticTaskDeviceOwner(pool *device.Pool, worker *device.Worker) automaticTaskDeviceOwner {

@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/yibaiba/hideck/internal/automation"
+	"github.com/yibaiba/hideck/internal/config"
 	"github.com/yibaiba/hideck/internal/db"
+	"github.com/yibaiba/hideck/internal/device"
 )
 
 func TestResolveAutomaticTaskProfileUsesCurrentPhysicalSIM(t *testing.T) {
@@ -36,17 +38,14 @@ func TestAutomaticTaskRestoreKeepsManualPhoneEditedDuringTask(t *testing.T) {
 	if err := db.UpsertCardPolicy(snapshot); err != nil {
 		t.Fatal(err)
 	}
-	current := snapshot
-	current.NetworkEnabled = true
-	current.LocalPhoneOverride = "+447911123456"
-	current.Source = "user"
-	if err := db.UpsertCardPolicy(current); err != nil {
+	pool := device.NewPool(&config.Config{})
+	before, written, claim, err := saveAutomaticTaskCardPolicy(pool, iccid, automation.Task{TaskType: automation.TaskTypePublicIP})
+	if err != nil {
 		t.Fatal(err)
 	}
+	putCardPolicyForTest(t, &Server{pool: pool}, iccid, `{"local_phone_override":"+447911123456"}`) // the user's edit during the task
 
-	written := snapshot
-	written.NetworkEnabled, written.Source = true, "automatic_task" // what the task saved for its run
-	if _, err := restoreAutomaticTaskCardPolicy(nil, snapshot, written); err != nil {
+	if _, err := restoreAutomaticTaskCardPolicy(pool, before, written, claim); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.GetCardPolicy(iccid)
@@ -66,17 +65,14 @@ func TestAutomaticTaskRestoreKeepsMWIModeEditedDuringTask(t *testing.T) {
 	if err := db.UpsertCardPolicy(snapshot); err != nil {
 		t.Fatal(err)
 	}
-	current := snapshot
-	current.NetworkEnabled = true
-	current.MWIMode = db.MWIModeOff
-	current.Source = "user"
-	if err := db.UpsertCardPolicy(current); err != nil {
+	pool := device.NewPool(&config.Config{})
+	before, written, claim, err := saveAutomaticTaskCardPolicy(pool, iccid, automation.Task{TaskType: automation.TaskTypePublicIP})
+	if err != nil {
 		t.Fatal(err)
 	}
+	putCardPolicyForTest(t, &Server{pool: pool}, iccid, `{"mwi_mode":"off"}`) // the user's edit during the task
 
-	written := snapshot
-	written.NetworkEnabled, written.Source = true, "automatic_task" // what the task saved for its run
-	if _, err := restoreAutomaticTaskCardPolicy(nil, snapshot, written); err != nil {
+	if _, err := restoreAutomaticTaskCardPolicy(pool, before, written, claim); err != nil {
 		t.Fatal(err)
 	}
 	got, err := db.GetCardPolicy(iccid)

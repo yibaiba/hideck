@@ -64,7 +64,32 @@ func (s *Server) patchCardPolicyForDevice(deviceID string, mutate func(*db.CardP
 	})
 }
 
+// patchCardPolicyForDeviceChecked does not report the fields it set, so an
+// automatic task running on the card gives up restoring all of its fields.
+// Only tests call it and patchCardPolicyForDevice now; a caller that sets
+// task-held fields uses patchCardPolicyFieldsForDevice.
 func (s *Server) patchCardPolicyForDeviceChecked(deviceID string, mutate func(*db.CardPolicy) error) (iccid string, applied bool, err error) {
+	return s.patchCardPolicyOnDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
+		return nil, mutate(p)
+	}, false)
+}
+
+// Card policy fields an automatic task holds for its run; a save reports the
+// ones it set (see device.CardPolicyFieldClaim).
+const (
+	cardPolicyFieldAirplane = "airplane_enabled"
+	cardPolicyFieldVoWiFi   = "vowifi_enabled"
+	cardPolicyFieldNetwork  = "network_enabled"
+)
+
+// patchCardPolicyFieldsForDevice saves mutate's change and reports the
+// task-held fields mutate returns: every field it assigned, even to the value
+// already stored.
+func (s *Server) patchCardPolicyFieldsForDevice(deviceID string, mutate func(*db.CardPolicy) ([]string, error)) (iccid string, applied bool, err error) {
+	return s.patchCardPolicyOnDevice(deviceID, mutate, true)
+}
+
+func (s *Server) patchCardPolicyOnDevice(deviceID string, mutate func(*db.CardPolicy) ([]string, error), report bool) (iccid string, applied bool, err error) {
 	worker := s.pool.GetWorker(deviceID)
 	if worker == nil {
 		return "", false, fmt.Errorf("设备未找到")
@@ -83,13 +108,17 @@ func (s *Server) patchCardPolicyForDeviceChecked(deviceID string, mutate func(*d
 		} else if err != nil {
 			return fmt.Errorf("获取卡策略失败: %w", err)
 		}
-		if err := mutate(&p); err != nil {
+		fields, err := mutate(&p)
+		if err != nil {
 			return err
 		}
 		p.Source = "user"
 		db.NormalizeCardPolicy(&p)
 		if err := s.cardPolicyStore().Upsert(p); err != nil {
 			return fmt.Errorf("保存卡策略失败: %w", err)
+		}
+		if report {
+			s.pool.NoteCardPolicySaved(iccid, fields...)
 		}
 		return nil
 	})
@@ -267,10 +296,27 @@ func (s *Server) usePutCardPolicy(c businessContext) {
 			pol.MWIMode = mwiMode
 		}
 		pol.Source = "user"
-		return s.cardPolicyStore().Upsert(pol)
+		if err := s.cardPolicyStore().Upsert(pol); err != nil {
+			return err
+		}
+		var fields []string
+		if req.AirplaneEnabled != nil {
+			fields = append(fields, cardPolicyFieldAirplane)
+		}
+		if req.VoWiFiEnabled != nil {
+			fields = append(fields, cardPolicyFieldVoWiFi)
+		}
+		if req.NetworkEnabled != nil {
+			fields = append(fields, cardPolicyFieldNetwork)
+		}
+		s.pool.NoteCardPolicySaved(iccid, fields...)
+		return nil
 	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	if s.cardPolicySavedHook != nil {
+		s.cardPolicySavedHook()
 	}
 
 	proxyChanged := req.VowifiUpstreamProxyID != nil && previousProxyID != pol.VowifiUpstreamProxyID && pol.VoWiFiEnabled
