@@ -62,9 +62,14 @@ func (m *Manager) DesiredRecoverState(deviceID string) (DesiredRecoverSnapshot, 
 }
 
 func (s *DesiredRecoverStore) Begin(deviceID string, now time.Time) bool {
+	return s.begin(deviceID, now) != nil
+}
+
+// begin marks a recover in flight and returns the state end takes as its token.
+func (s *DesiredRecoverStore) begin(deviceID string, now time.Time) *desiredRecoverState {
 	deviceID = strings.TrimSpace(deviceID)
 	if s == nil || deviceID == "" {
-		return false
+		return nil
 	}
 	if now.IsZero() {
 		now = time.Now()
@@ -74,10 +79,24 @@ func (s *DesiredRecoverStore) Begin(deviceID string, now time.Time) bool {
 	defer s.mu.Unlock()
 	st := s.ensureLocked(deviceID)
 	if st.inFlight || now.Before(st.nextAt) {
-		return false
+		return nil
 	}
 	st.inFlight = true
-	return true
+	return st
+}
+
+// end takes the recover that began token out of flight without recording a
+// result. A state cleared and begun again since belongs to a newer recover and
+// is left alone.
+func (s *DesiredRecoverStore) end(deviceID string, token *desiredRecoverState) {
+	if s == nil || token == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.states[strings.TrimSpace(deviceID)] == token {
+		token.inFlight = false
+	}
 }
 
 func (s *DesiredRecoverStore) MarkFailed(deviceID string, now time.Time, err error) DesiredRecoverSnapshot {
