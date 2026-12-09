@@ -48,3 +48,14 @@ func (p *Pool) releaseManagedDeviceMutation(deviceID string, mutation *managedDe
 		delete(p.managedMutations, deviceID)
 	}
 }
+
+// ManagedDeviceMutationRefsForTest reports how many callers hold or wait for the
+// device's management lock.
+func (p *Pool) ManagedDeviceMutationRefsForTest(deviceID string) int {
+	p.managedMutationMu.Lock()
+	defer p.managedMutationMu.Unlock()
+	if mutation := p.managedMutations[strings.TrimSpace(deviceID)]; mutation != nil {
+		return mutation.refs
+	}
+	return 0
+}
