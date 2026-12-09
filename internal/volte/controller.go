@@ -151,6 +151,14 @@ func (c *Controller) EnableChecked(ctx context.Context, request EnableRequest) e
 		if err := c.waitLTE(ctx, deviceID); err != nil {
 			return c.fail(deviceID, err)
 		}
+		// The LTE wait is slow: the request may have gone stale meanwhile. A stale
+		// request fails nothing, as before the session was installed: whoever
+		// made it stale decides the session next.
+		if request.Validate != nil {
+			if err := request.Validate(); err != nil {
+				return err
+			}
+		}
 		if err := c.provisionConfig(ctx, deviceID); err != nil {
 			return err
 		}
