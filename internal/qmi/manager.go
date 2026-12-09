@@ -1660,6 +1660,12 @@ func (m *Manager) Connect() error {
 	return m.qmiMgr.Connect()
 }
 
+// PrepareConnect 建立数据呼叫但不配置主机；commit 才上线，abort 拆掉呼叫。
+func (m *Manager) PrepareConnect() (commit func() error, abort func() error, err error) {
+	logger.Info(fmt.Sprintf("[%s] 预备数据连接", m.cfg.ID))
+	return m.qmiMgr.PrepareConnect()
+}
+
 // ApplyNetworkConfig updates the data-call policy while preserving the QMI
 // control plane and its SMS/SIM services.
 func (m *Manager) ApplyNetworkConfig(cfg config.DeviceConfig) (bool, error) {
