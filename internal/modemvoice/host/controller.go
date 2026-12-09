@@ -73,6 +73,16 @@ func New(options Options) *Controller {
 
 // Enable prepares only an explicitly selected mode. Status reads have no effects.
 func (c *Controller) Enable(parent context.Context, id string) {
+	c.EnableFor(parent, id, nil)
+}
+
+type enableTokenKey struct{}
+
+// EnableFor is Enable on behalf of token, which Prepare reads with EnableToken.
+// A preparation started for another token is replaced, so its outcome is never
+// published for this one; a running session is kept, and a run that failed or
+// stopped is replaced. token must be comparable.
+func (c *Controller) EnableFor(parent context.Context, id string, token any) {
 	identity := id
 	if c.options.Identity != nil {
 		identity = c.options.Identity(id)
@@ -85,14 +95,14 @@ func (c *Controller) Enable(parent context.Context, id string) {
 		case <-existing.done:
 			previous = existing
 		default:
-			if existing.identity == identity && existing.ctx.Err() == nil {
+			if existing.identity == identity && existing.ctx.Err() == nil && existing.reusableFor(token) {
 				return
 			}
 			existing.cancel()
 			previous = existing
 		}
 	}
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancel(WithEnableToken(parent, token))
 	d := &device{id: id, identity: identity, previous: previous, ctx: ctx, cancel: cancel, done: make(chan struct{}), phase: "preparing"}
 	c.devices[id] = d
 	go c.run(d)
@@ -102,6 +112,22 @@ func (c *Controller) get(id string) *device {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.devices[id]
+}
+
+// WithEnableToken is the context EnableFor prepares token's session under.
+func WithEnableToken(parent context.Context, token any) context.Context {
+	return context.WithValue(parent, enableTokenKey{}, token)
+}
+
+// EnableToken returns the token of the EnableFor whose preparation ctx belongs to.
+func EnableToken(ctx context.Context) any { return ctx.Value(enableTokenKey{}) }
+
+// reusableFor reports whether an Enable for token keeps this run: a ready
+// session, or token's own preparation.
+func (d *device) reusableFor(token any) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.phase == "ready" || (d.phase == "preparing" && d.ctx.Value(enableTokenKey{}) == token)
 }
 
 func (d *device) setStatus(phase string, err error) {
