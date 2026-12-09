@@ -144,8 +144,10 @@ func UpsertCardPolicy(p CardPolicy) error {
 }
 
 // SaveCardPolicy writes the row and returns the revision the write produced:
-// the previous revision plus one, or for a new row one above every revision in
-// the table, so a row deleted and created again never reuses an old revision.
+// the previous revision plus one, or for a new row one above every revision
+// still in the table. Only the ICCID alias merge deletes rows, at startup and
+// at runtime when a live card is first seen under a historical alias; the
+// merged row gets a revision above every merged one.
 func SaveCardPolicy(p CardPolicy) (uint64, error) {
 	if err := prepareCardPolicySave(&p); err != nil {
 		return 0, err
@@ -261,7 +263,8 @@ func createDefaultCardPolicyIfAbsent(iccid string) error {
 	})
 }
 
-// nextCardPolicyRevision is one above every revision in the table.
+// nextCardPolicyRevision is one above every revision still in the table; a
+// deleted row that held the highest revision can see that revision again.
 func nextCardPolicyRevision(tx *gorm.DB) (uint64, error) {
 	var newest uint64
 	err := tx.Model(&CardPolicy{}).Select("COALESCE(MAX(revision), 0)").Scan(&newest).Error

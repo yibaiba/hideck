@@ -98,8 +98,8 @@ func TestMergedCardPolicyRevisionIsNewer(t *testing.T) {
 	}
 }
 
-// A row deleted (by an alias merge) and created again never reuses an old
-// revision, so a decision made on the old row is still seen as stale.
+// A row deleted and created again gets a revision above every row still in the
+// table, here above the old row's while another row holds a newer one.
 func TestRecreatedCardPolicyDoesNotReuseRevision(t *testing.T) {
 	openTestDB(t)
 	const iccid, other = "8986001111111111115", "8986001111111111116"
