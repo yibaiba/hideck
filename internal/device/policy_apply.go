@@ -507,13 +507,26 @@ func (p *Pool) enterAirplaneModeOwned(owner policyOwner, transition *policyTrans
 	if p.airplanePreparedHook != nil {
 		p.airplanePreparedHook()
 	}
+	var qmiErr error
+	if err := p.airplaneEffectOwned(owner, transition, revision, reason, func() {
+		qmiErr = p.airplaneModeOverQMI(owner.worker, reason)
+	}); err != nil || qmiErr == nil {
+		return err
+	}
+	// The AT fallback waits for the AT port outside the policy locks.
+	return p.radioOffOverATOwned(owner, transition, revision, reason, qmiErr)
+}
+
+// airplaneEffectOwned runs effect as an effect of the decision made on revision
+// while the current config still turns the radio off.
+func (p *Pool) airplaneEffectOwned(owner policyOwner, transition *policyTransition, revision uint64, reason string, effect func()) error {
 	err := p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
 		if !shouldSuppressCellularRadio(cfg) { // the config changed since, without a save
 			owner.worker.setCellularRadioSuppressed(false)
 			logger.Info("当前配置不再要求关射频，不按策略进入飞行模式", "device", owner.worker.ID, "reason", reason)
 			return nil
 		}
-		p.airplaneModeEffect(owner.worker, reason)
+		effect()
 		return nil
 	})
 	if err != nil {

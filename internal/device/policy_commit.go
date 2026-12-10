@@ -139,8 +139,8 @@ func (p *Pool) ReleaseCardPolicyFields(claim *CardPolicyFieldClaim, current uint
 // commit lock, and runs effect only while owner still holds the device and the
 // stored revision is still revision. The caller holds the transition lock and
 // waits for nothing slow inside effect beyond its commands' own timeouts: the
-// radio-off AT fallback, after a failed QMI attempt, holds both locks for up to
-// 28 s (see radioOffATGateWait). A physical SIM swapped between the owner
+// radio-off AT fallback holds both locks for AT+CFUN=4 alone, after a failed
+// QMI attempt (see radioOffATGateWait). A physical SIM swapped between the owner
 // check and the command is out of scope: owner is checked, not held.
 func (p *Pool) withOwnedPolicyEffect(owner policyOwner, transition *policyTransition, revision uint64, effect func(config.DeviceConfig) error) error {
 	transition.effects.Lock()
