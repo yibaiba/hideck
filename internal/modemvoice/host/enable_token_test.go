@@ -100,4 +100,6 @@ func TestEnableForReplacesFailedRunNotYetEnded(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the failed run was kept; the newer token never prepared")
 	}
+	// The cleanup's Disable waits for this preparation's failure cleanup.
+	waitFor(t, func() bool { return c.DeviceStatus("d")["phase"] != "preparing" })
 }

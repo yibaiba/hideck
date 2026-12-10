@@ -24,6 +24,17 @@ func TestNativeVoLTEStartChecksPolicyDecision(t *testing.T) {
 	if err := p.validateNativeVoLTEStart(port.worker.ID, old); err != nil {
 		t.Fatalf("start for the current decision refused: %v", err)
 	}
+	// The refusal hands the latest revision to the coordination, whose apply
+	// schedules a start of its own: hold it until the starts below are checked.
+	release := make(chan struct{})
+	p.policyPendingRoundHook = func() { <-release }
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
 
 	store.save(store.pol)
 
@@ -43,6 +54,13 @@ func TestNativeVoLTEStartChecksPolicyDecision(t *testing.T) {
 	// A start not made by a policy apply joins the decided one, not replaces it.
 	if joined := p.beginNativeVoLTESchedule(port.worker.ID); joined != nil || latest.ctx.Err() != nil {
 		t.Fatal("an undecided start replaced the decided one")
+	}
+	p.policyPendingMu.Lock()
+	reapply := p.policyPending[port.worker.ID]
+	p.policyPendingMu.Unlock()
+	close(release)
+	if reapply != nil {
+		reapply.wait()
 	}
 }
 
