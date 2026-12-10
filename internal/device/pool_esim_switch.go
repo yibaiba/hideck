@@ -237,6 +237,15 @@ func (p *Pool) guardESIMSwitchTimeout(deviceID string, capturedAt time.Time, gua
 			delete(p.switchContexts, deviceID)
 			delete(p.switchingDevices, deviceID)
 			delete(p.switchTokens, deviceID)
+			if current.PolicyEndedAt.IsZero() {
+				// The finalize, not yet at the policy, now ends at its next token
+				// check without a result: the switch's waiter gets this failure,
+				// not a success.
+				if p.switchPolicyFailures == nil {
+					p.switchPolicyFailures = make(map[string]esimSwitchPolicyFailure)
+				}
+				p.switchPolicyFailures[deviceID] = esimSwitchPolicyFailure{epoch: current.Epoch, reason: "switch_timeout_guard"}
+			}
 			p.switchMu.Unlock()
 			logger.Warn("切卡超时保护触发，已自动清理切卡中标记", "device", deviceID)
 			return

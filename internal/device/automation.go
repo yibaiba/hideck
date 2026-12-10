@@ -61,6 +61,13 @@ func (p *Pool) ApplyCurrentCardPolicy(deviceID, reason string) error {
 	return nil
 }
 
+// switchProfileForWait asks the eSIM manager for the switch; a test replaces it
+// to drive the switch callbacks without a card.
+var switchProfileForWait = func(ctx context.Context, w *Worker, iccid, aid string) error {
+	_, err := w.EsimMgr.SwitchProfileWithResult(ctx, iccid, aid)
+	return err
+}
+
 // SwitchESIMProfileAndWait waits for both the asynchronous recovery flow and
 // the runtime ICCID projection, not only the initial EnableProfile response.
 func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, aid string) error {
@@ -89,7 +96,7 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 	owner := captureAutomationDeviceOwner(worker)
 	transition := p.policyTransitionFor(deviceID)
 	epochBeforeSwitch := policySwitchEpoch(transition)
-	if _, err := worker.EsimMgr.SwitchProfileWithResult(ctx, target, strings.TrimSpace(aid)); err != nil {
+	if err := switchProfileForWait(ctx, worker, target, strings.TrimSpace(aid)); err != nil {
 		return fmt.Errorf("switch device %s to profile %s: %w", deviceID, target, err)
 	}
 	expectedEpoch := policySwitchEpoch(transition)
@@ -100,16 +107,17 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 	ticker := time.NewTicker(automationStatePollInterval)
 	defer ticker.Stop()
 	for {
+		// Its own switch's failure first: a later switch must not hide it.
+		switching, err := p.esimSwitchResult(deviceID, epochBeforeSwitch, expectedEpoch)
+		if err != nil {
+			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
+		}
 		if policySwitchEpoch(transition) != expectedEpoch {
 			return fmt.Errorf("wait for device %s profile %s: device operation was replaced", deviceID, target)
 		}
 		current := p.GetWorker(deviceID)
 		if current != nil && !owner.matches(current) {
 			return fmt.Errorf("wait for device %s profile %s: physical device was replaced", deviceID, target)
-		}
-		switching, err := p.esimSwitchResult(deviceID, epochBeforeSwitch, expectedEpoch)
-		if err != nil {
-			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
 		}
 		if current != nil && !switching && normalizeAutomationICCID(current.CurrentICCID()) == target {
 			return nil
