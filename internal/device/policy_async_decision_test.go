@@ -100,8 +100,8 @@ func TestModemVoicePrepareChecksPolicyDecision(t *testing.T) {
 	release := make(chan struct{})
 	p.policyPendingRoundHook = func() { <-release }
 
-	if _, err := p.prepareModemVoiceChecked(old, port.worker.ID); !errors.Is(err, errPolicyRevisionChanged) {
-		t.Fatalf("prepare for the old decision: err = %v; want it refused for the save", err)
+	if _, err := p.prepareModemVoiceChecked(old, port.worker.ID); !errors.Is(err, errPolicyRevisionChanged) || !errors.Is(err, host.ErrPrepareStale) {
+		t.Fatalf("prepare for the old decision: err = %v; want it refused as stale for the save", err)
 	}
 	if n := commands.Load(); n != 0 {
 		t.Fatalf("modem commands = %d; want none for the old decision", n)

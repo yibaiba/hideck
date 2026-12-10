@@ -95,8 +95,9 @@ func (p *Pool) prepareModemVoiceChecked(ctx context.Context, id string) (*host.R
 			return err
 		}
 		if err := p.policyDecisionCurrent(d); err != nil {
+			logger.Info("模组直拨准备已失效，不记失败", "device", id, "revision", d.revision, "err", err)
 			p.reapplyIfStale(d, err)
-			return fmt.Errorf("模组直拨启动已失效：%w", err)
+			return fmt.Errorf("%w：%w", host.ErrPrepareStale, err)
 		}
 		return nil
 	}

@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -47,6 +48,29 @@ func TestEnableForReplacesPreparationOfOlderToken(t *testing.T) {
 	}
 	if c.DeviceStatus("d")["ready"] != true {
 		t.Fatal("running session not kept for the newer token")
+	}
+}
+
+// A preparation refused as stale reports no failure, while other preparation
+// errors still do.
+func TestStalePreparationReportsNoFailure(t *testing.T) {
+	for _, tc := range []struct {
+		err   error
+		phase string
+	}{
+		{fmt.Errorf("%w：policy saved meanwhile", ErrPrepareStale), "stopped"},
+		{errors.New("not in test"), "failed"},
+	} {
+		c := New(Options{Listen: listenTest, Prepare: func(context.Context, string) (*Resources, error) {
+			return nil, tc.err
+		}})
+		c.EnableFor(context.Background(), "d", "old")
+		waitFor(t, func() bool { return c.DeviceStatus("d")["phase"] != "preparing" })
+		status := c.DeviceStatus("d")
+		if status["phase"] != tc.phase || (tc.phase == "stopped") != (status["last_error"] == "") {
+			t.Fatalf("prepare error %q: status = %v; want phase %s", tc.err, status, tc.phase)
+		}
+		_ = c.Disable(context.Background(), "d")
 	}
 }
 
