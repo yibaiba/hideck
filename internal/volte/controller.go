@@ -148,16 +148,17 @@ func (c *Controller) EnableChecked(ctx context.Context, request EnableRequest) e
 		if _, err := execAT(c.host, deviceID, COPSNumericFormatCommand()); err != nil {
 			logger.Debug("AT+COPS=3,2 失败，继续用当前 COPS 格式", "device", deviceID, "err", err)
 		}
-		if err := c.waitLTE(ctx, deviceID); err != nil {
-			return c.fail(deviceID, err)
-		}
-		// The LTE wait is slow: the request may have gone stale meanwhile. A stale
-		// request fails nothing, as before the session was installed: whoever
-		// made it stale decides the session next.
+		lteErr := c.waitLTE(ctx, deviceID)
+		// The LTE wait is slow: the request may have gone stale meanwhile, whether
+		// the wait succeeded or not. A stale request fails nothing, as before the
+		// session was installed: whoever made it stale decides the session next.
 		if request.Validate != nil {
 			if err := request.Validate(); err != nil {
 				return err
 			}
+		}
+		if lteErr != nil {
+			return c.fail(deviceID, lteErr)
 		}
 		if err := c.provisionConfig(ctx, deviceID); err != nil {
 			return err

@@ -33,3 +33,38 @@ func TestEnableRechecksRequestAfterLTEWait(t *testing.T) {
 		t.Fatalf("last command %q, IMS ensures %d; want nothing after the LTE query", last, m.EnsureCount)
 	}
 }
+
+// A failed LTE wait does not fail a request that went stale during it either;
+// a current one still records the failure.
+func TestEnableLTEWaitFailureRecordedOnlyForCurrentRequest(t *testing.T) {
+	stale := errors.New("policy saved meanwhile")
+	for _, tc := range []struct {
+		name  string
+		check error
+	}{{"stale", stale}, {"current", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newFakeModem()
+			m.CEREG = 0
+			c := NewControllerWithBackup(m, t.TempDir())
+			c.lteWait = 0
+			var checks int
+			err := c.EnableChecked(context.Background(), EnableRequest{DeviceID: "wwan1", Validate: func() error {
+				checks++
+				if checks > 1 {
+					return tc.check
+				}
+				return nil
+			}})
+			st := c.Status("wwan1")
+			if tc.check != nil {
+				if !errors.Is(err, stale) || st.Phase == PhaseFailed || st.LastError != "" {
+					t.Fatalf("err = %v, status = %+v; want the stale refusal and no failure recorded", err, st)
+				}
+				return
+			}
+			if err == nil || st.Phase != PhaseFailed || st.LastError == "" {
+				t.Fatalf("err = %v, status = %+v; want the LTE failure recorded", err, st)
+			}
+		})
+	}
+}
