@@ -3,6 +3,7 @@ package mbimcore
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -199,4 +200,110 @@ func TestDeactivationDuringIPQuerySupersedesPreparedConnect(t *testing.T) {
 		t.Fatalf("connected=%v netcfg=%+v; want nothing on the host", m.IsConnected(), fnc)
 	}
 	_ = abort()
+}
+
+// A prepare whose IP query fails after the bearer is activated deactivates
+// that bearer itself: the caller gets no abort to end it. The error says
+// whether the deactivation worked, and a failed one is returned with the
+// original failure. A later prepare is not touched by it.
+func TestFailedPrepareDeactivatesItsBearer(t *testing.T) {
+	noAddress := func(tx uint32, svc mbim.UUID, cid uint32) []byte {
+		// A valid fixed-size response with no assigned IP address.
+		return mbim.BuildCommandDoneForTest(tx, svc, cid, make([]byte, 60))
+	}
+	cases := []struct {
+		name           string
+		answer         func(tx uint32, svc mbim.UUID, cid uint32) []byte
+		failDeactivate bool
+		wantErr        []string
+	}{
+		{"no address", noAddress, false, []string{"no IP assigned", "prepared bearer deactivated"}},
+		// MBIM_STATUS_FAILURE (2).
+		{"query error", func(tx uint32, svc mbim.UUID, cid uint32) []byte {
+			return mbim.BuildCommandDoneStatusForTest(tx, svc, cid, 2, nil)
+		}, false, []string{"IP_CONFIGURATION", "prepared bearer deactivated"}},
+		{"deactivate fails", noAddress, true, []string{"no IP assigned", "deactivate failed prepare"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var failQuery atomic.Bool
+			var activates, deactivates atomic.Int32
+			tr := mbim.NewFakeTransport(func(written []byte) ([]byte, bool) {
+				if h, err := mbim.DecodeHeaderForTest(written); err == nil && h.Type == mbim.MessageTypeCommand && len(written) >= 56 {
+					var svc mbim.UUID
+					copy(svc[:], written[20:36])
+					cid := mbim.ReadU32ForTest(written[36:])
+					if svc.Equal(mbim.UUIDBasicConnect) && cid == mbim.CIDBasicConnectConnect &&
+						mbim.ReadU32ForTest(written[40:]) == uint32(mbim.CommandTypeSet) {
+						if mbim.ReadU32ForTest(written[52:]) == mbim.ActivationCommandDeactivate {
+							deactivates.Add(1)
+							if tc.failDeactivate && failQuery.Load() {
+								return mbim.BuildCommandDoneStatusForTest(h.TransactionID, svc, cid, 2, nil), true
+							}
+						} else {
+							activates.Add(1)
+						}
+					}
+					if svc.Equal(mbim.UUIDBasicConnect) && cid == mbim.CIDBasicConnectIPConfiguration && failQuery.Load() {
+						return tc.answer(h.TransactionID, svc, cid), true
+					}
+				}
+				return mbim.TestAnswerConnectAndIPv4Config(written)
+			})
+			m := New("/dev/cdc-wdm0", "auto")
+			fnc := &fakeNetcfg{}
+			m.netcfg = fnc
+			m.SetDataConfig(DataConfig{APN: "internet", Interface: "wwan0", IPVersion: "v4"})
+			if err := m.openWithTransport(context.Background(), tr); err != nil {
+				t.Fatalf("open: %v", err)
+			}
+			t.Cleanup(func() { _ = m.Close() })
+
+			failQuery.Store(true)
+			commit, abort, err := m.PrepareConnect()
+			for _, want := range tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("PrepareConnect err=%v; want it to report %q", err, want)
+				}
+			}
+			m.mu.Lock()
+			staged := m.staged
+			m.mu.Unlock()
+			if activates.Load() != 1 || deactivates.Load() != 1 || commit != nil || abort != nil || staged != nil {
+				t.Fatalf("activates=%d deactivates=%d commit_nil=%v abort_nil=%v staged=%v; want the one activated bearer deactivated",
+					activates.Load(), deactivates.Load(), commit == nil, abort == nil, staged)
+			}
+			if m.IsConnected() || desired(m) || fnc.up || fnc.v4addr != "" {
+				t.Fatalf("connected=%v desired=%v netcfg=%+v; want nothing on the host", m.IsConnected(), desired(m), fnc)
+			}
+
+			failQuery.Store(false)
+			commit, _, err = m.PrepareConnect()
+			if err != nil {
+				t.Fatalf("second PrepareConnect: %v", err)
+			}
+			if err := commit(); err != nil {
+				t.Fatalf("commit: %v", err)
+			}
+			if !m.IsConnected() || deactivates.Load() != 1 {
+				t.Fatalf("connected=%v deactivates=%d; want the later connect up and not deactivated", m.IsConnected(), deactivates.Load())
+			}
+		})
+	}
+}
+
+// A prepare finding the manager connected, by a Connect or a reconnect that
+// came up meanwhile, leaves that connection alone.
+func TestPrepareConnectRefusesWhileConnected(t *testing.T) {
+	m, _, deactivates := stagedTestManager(t)
+	if err := m.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	commit, abort, err := m.PrepareConnect()
+	if !errors.Is(err, ErrPrepareConnected) || commit != nil || abort != nil {
+		t.Fatalf("PrepareConnect err=%v commit_nil=%v abort_nil=%v; want ErrPrepareConnected", err, commit == nil, abort == nil)
+	}
+	if !m.IsConnected() || deactivates.Load() != 0 {
+		t.Fatalf("connected=%v deactivates=%d; want the connection left up", m.IsConnected(), deactivates.Load())
+	}
 }

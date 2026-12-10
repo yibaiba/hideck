@@ -170,29 +170,32 @@ func (m *Manager) activateLocked(markDesired bool) (*activatedSession, error) {
 	}
 
 	s := &activatedSession{d: d, cfg: cfg, nc: nc}
-	queried := false
 	if !markDesired {
 		// A prepared connect is staged once activated: a deactivation during
-		// the IP query marks it lost. A failed query unstages it.
+		// the IP query marks it lost.
 		m.mu.Lock()
 		m.staged = s
 		m.mu.Unlock()
-		defer func() {
-			m.mu.Lock()
-			if !queried && m.staged == s {
-				m.staged = nil
-			}
-			m.mu.Unlock()
-		}()
 	}
 	ipc, err := mbim.QueryIPConfiguration(ctx, d, dataSessionID)
 	if err != nil {
-		return nil, fmt.Errorf("mbimcore: IP_CONFIGURATION: %w", err)
+		err = fmt.Errorf("mbimcore: IP_CONFIGURATION: %w", err)
+	} else if ipc.IPv4Address == "" && ipc.IPv6Address == "" {
+		err = fmt.Errorf("mbimcore: no IP assigned")
 	}
-	if ipc.IPv4Address == "" && ipc.IPv6Address == "" {
-		return nil, fmt.Errorf("mbimcore: no IP assigned")
+	if err != nil {
+		if !markDesired {
+			// The caller gets no abort for a failed prepare: deactivate its
+			// bearer here, still under dataMu, so no later connect is touched.
+			if abortErr := m.abortStagedLocked(s); abortErr != nil {
+				err = fmt.Errorf("%w; deactivate failed prepare: %w", err, abortErr)
+			} else {
+				err = fmt.Errorf("%w (prepared bearer deactivated)", err)
+			}
+		}
+		return nil, err
 	}
-	s.ipc, queried = ipc, true
+	s.ipc = ipc
 	return s, nil
 }
 
@@ -219,6 +222,9 @@ func (m *Manager) putOnHostLocked(s *activatedSession) error {
 // close, reconnect or the network ended before it was committed.
 var ErrStagedConnectSuperseded = errors.New("mbimcore: prepared data connect was superseded")
 
+// ErrPrepareConnected reports a PrepareConnect while the manager is connected.
+var ErrPrepareConnected = errors.New("mbimcore: cannot prepare a data connect while connected")
+
 // PrepareConnect does the slow part of Connect — registration, bearer
 // activation, IP configuration query — and returns commit, which configures
 // the bearer on the host and marks the manager connected, and abort, which
@@ -230,6 +236,10 @@ func (m *Manager) PrepareConnect() (commit func() error, abort func() error, err
 	m.dataMu.Lock()
 	defer m.dataMu.Unlock()
 	m.mu.Lock()
+	if m.connected { // a Connect or reconnect came up meanwhile: its bearer is not touched
+		m.mu.Unlock()
+		return nil, nil, ErrPrepareConnected
+	}
 	m.staged = nil
 	m.mu.Unlock()
 	s, err := m.activateLocked(false) // staged by it
@@ -279,6 +289,12 @@ func (m *Manager) commitStaged(s *activatedSession) error {
 func (m *Manager) abortStaged(s *activatedSession) error {
 	m.dataMu.Lock()
 	defer m.dataMu.Unlock()
+	return m.abortStagedLocked(s)
+}
+
+// abortStagedLocked deactivates s if it is still the staged connect. Callers
+// must hold m.dataMu.
+func (m *Manager) abortStagedLocked(s *activatedSession) error {
 	m.mu.Lock()
 	current := m.staged == s
 	if current {
