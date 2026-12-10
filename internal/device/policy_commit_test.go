@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/cardpolicy"
@@ -244,24 +245,26 @@ func TestStaleAirplaneDecisionKeepsRegistrationRun(t *testing.T) {
 func TestPolicySavedAfterServicesScheduledIsApplied(t *testing.T) {
 	const iccid = "8986001111111111111"
 	store := &revisionResolver{pol: cardpolicy.Policy{ICCID: iccid, Revision: 1}}
-	onlineAt := 0
 	be := hookedModeBackend{workerStatusBackendStub: &workerStatusBackendStub{opMode: backend.ModeLowPower}}
+	var p *Pool
+	var w *Worker
+	// Scheduling the phone services of this policy clears the VoWiFi recover
+	// state, which is set again once the radio is online. The save lands at the
+	// first read after the clear, past the read: only a later check can see it.
+	online, saved := false, false
 	be.onSetMode = func(mode backend.OperatingMode) {
-		if mode == backend.ModeOnline && onlineAt == 0 {
-			store.mu.Lock()
-			onlineAt = store.reads
-			store.mu.Unlock()
+		if mode == backend.ModeOnline && !online {
+			online = true
+			p.voWiFiHost().MarkDesiredRecoverFailed(w.ID, time.Now(), errors.New("set after online"))
 		}
 	}
-	// Reads after the online command: the data preference, the check before
-	// scheduling the phone services, the check after them. The save lands at
-	// the last; only the check after the modem voice reconcile can see it.
-	store.onRead = func(reads int) {
-		if onlineAt > 0 && reads == onlineAt+3 {
+	store.onRead = func(int) {
+		if online && !saved && !p.voWiFiHost().HasDesiredRecoverState(w.ID) {
+			saved = true
 			store.save(cardpolicy.Policy{ICCID: iccid, AirplaneEnabled: true})
 		}
 	}
-	p, w := policyRevisionPool(t, store, be)
+	p, w = policyRevisionPool(t, store, be)
 
 	res := p.resolveAndApplyPolicy(w, "test")
 
