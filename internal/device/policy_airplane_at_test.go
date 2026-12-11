@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -204,44 +205,264 @@ func TestOwnedATFallbackRechecksDecisionAfterPortWait(t *testing.T) {
 	}
 }
 
-// The owned fallback holds the AT port and then waits for the effects lock;
-// enforceLebaraUKRadioOff's fallback holds the effects lock and then waits for
-// the AT port. That wait is bounded by radioOffATGateWait, so both finish and
-// the owned fallback sends AT+CFUN=4.
-func TestOwnedATFallbackAndEffectsLockFallbackDoNotDeadlock(t *testing.T) {
+// hideck#132 review: enforceLebaraUKRadioOff's AT fallback takes the AT port
+// before the effects lock, as the owned fallback does. The owned fallback holds
+// the port and waits for the effects lock while the Lebara protection tries QMI
+// under it, and the SIM identity moves on meanwhile: the owned decision ends as
+// stale without AT+CFUN=4, and the protection then sends it under the effects
+// lock without waiting out radioOffATGateWait; the modem ends at CFUN 4.
+func TestLebaraRadioOffAfterStaleOwnedATFallback(t *testing.T) {
+	p, w, _, qmiTried, _ := ownedATFallbackPool(t, nil)
+	var mu sync.Mutex
+	var sent []string
+	cfun, effectsHeldForSet, effectsHeldForQuery := 1, false, true
+	effectsHeld := func() bool {
+		effects := &p.policyTransitionFor(w.ID).effects
+		if !effects.TryLock() {
+			return true
+		}
+		effects.Unlock()
+		return false
+	}
+	p.openATSession = func(string) (atSerialSession, error) {
+		return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			sent = append(sent, cmd)
+			switch cmd {
+			case "AT+CFUN=4":
+				effectsHeldForSet = effectsHeld()
+				cfun = 4
+			case "AT+CFUN?":
+				effectsHeldForQuery = effectsHeld()
+				return fmt.Sprintf("+CFUN: %d\r\nOK", cfun), nil
+			}
+			return "OK", nil
+		}}, nil
+	}
+	be := w.Backend.(hookedModeBackend)
+	previousHook := be.onSetMode
+	insideLebara, resumeLebara := make(chan struct{}), make(chan struct{})
+	var resumeOnce sync.Once
+	resume := func() { resumeOnce.Do(func() { close(resumeLebara) }) }
+	defer resume()
+	var calls atomic.Int32
+	be.onSetMode = func(mode backend.OperatingMode) {
+		previousHook(mode)
+		if calls.Add(1) == 2 { // the Lebara protection's QMI attempt, under the effects lock
+			close(insideLebara)
+			<-resumeLebara
+		}
+	}
+	w.Backend = be
+	releaseAT, err := p.acquireDeviceAT(context.Background(), w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(releaseAT) }
+	defer release()
+	ownedDone := startOwnedAirplane(p, w)
+	<-qmiTried
+	waitPolicyLocksFree(t, p, w)
+	lebaraDone := make(chan struct{})
+	go func() {
+		p.enforceLebaraUKRadioOff(w, "test")
+		close(lebaraDone)
+	}()
+	select {
+	case <-insideLebara:
+	case <-time.After(time.Second):
+		t.Fatal("the Lebara protection did not reach its QMI attempt")
+	}
+	release()
+	for deadline := time.Now().Add(time.Second); !atGateHeld(p, w.ID); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the owned fallback did not take the AT port")
+		}
+	}
+	w.cacheMu.Lock()
+	w.state.Identity.Generation++
+	w.state.Identity.IMSI = "234870000000001"
+	w.cacheMu.Unlock()
+	resumed := time.Now()
+	resume()
+
+	select {
+	case <-lebaraDone:
+	case <-time.After(2 * radioOffATGateWait):
+		t.Fatal("the Lebara radio-off did not finish")
+	}
+	if waited := time.Since(resumed); waited >= radioOffATGateWait/2 {
+		t.Fatalf("the Lebara radio-off took %s; want it not to wait out the AT port wait of %s", waited, radioOffATGateWait)
+	}
+	if err := waitOwnedAirplane(t, ownedDone); !errors.Is(err, errPolicyOwnerChanged) {
+		t.Fatalf("owned err = %v; want the stale decision refused", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"AT+CFUN=4", "AT+CFUN?"}; !reflect.DeepEqual(sent, want) || cfun != 4 || !effectsHeldForSet || effectsHeldForQuery {
+		t.Fatalf("AT commands = %v cfun = %d effects held for AT+CFUN=4 = %v, for AT+CFUN? = %v; want %v from the Lebara protection, the set under the effects lock and the read-back after it, ending at CFUN 4",
+			sent, cfun, effectsHeldForSet, effectsHeldForQuery, want)
+	}
+}
+
+// After the AT port wait the Lebara protection checks again that the same
+// Worker, not stopping, holds the same SIM with a config that turns the radio
+// off; otherwise it sends no AT+CFUN=4, and the log says which.
+func TestLebaraRadioOffRechecksAfterPortWait(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(p *Pool, w *Worker)
+		wantLog string
+	}{
+		{"replaced", func(p *Pool, w *Worker) {
+			p.mu.Lock()
+			p.workers[w.ID] = &Worker{ID: w.ID, Config: w.Config, Backend: w.Backend}
+			p.mu.Unlock()
+		}, "设备已被替换"},
+		{"stopping", func(_ *Pool, w *Worker) {
+			close(w.stop)
+		}, "设备正在停止"},
+		{"sim changed", func(_ *Pool, w *Worker) {
+			w.cacheMu.Lock()
+			w.state.Identity.ICCID = "8986002222222222222"
+			w.cacheMu.Unlock()
+		}, "SIM 已更换"},
+		{"config", func(p *Pool, w *Worker) {
+			p.SetWorkerAirplanePolicy(w.ID, false)
+		}, "当前配置不再要求关射频"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger.Setup(logger.LogConfig{Debug: true, Filename: filepath.Join(t.TempDir(), "app.log")})
+			logs := logger.GlobalBroadcaster.Subscribe()
+			defer logger.GlobalBroadcaster.Unsubscribe(logs)
+			p, w, _, qmiTried, commands := ownedATFallbackPool(t, nil)
+			w.stop = make(chan struct{})
+			releaseAT, err := p.acquireDeviceAT(context.Background(), w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				p.enforceLebaraUKRadioOff(w, "test")
+				close(done)
+			}()
+			<-qmiTried
+			waitPolicyLocksFree(t, p, w)
+			tc.change(p, w)
+			releaseAT()
+
+			select {
+			case <-done:
+			case <-time.After(2 * radioOffATGateWait):
+				t.Fatal("the Lebara radio-off did not finish")
+			}
+			if sent := commands(); len(sent) != 0 {
+				t.Fatalf("AT commands = %v; want none", sent)
+			}
+			// The reason is the refusal's, not the AT port's error.
+			waitLogEntry(t, logs, func(entry logger.LogEntry) bool {
+				refusal, _ := readLogFields(t, entry)["refusal"].(string)
+				return strings.Contains(entry.Message, tc.wantLog) || strings.Contains(refusal, tc.wantLog)
+			})
+		})
+	}
+}
+
+// The AT port is not had within radioOffATGateWait and, meanwhile, the config
+// stopped turning the radio off: the Lebara protection logs that no AT+CFUN=4
+// is due, not that the AT port could not be had.
+func TestLebaraRadioOffPortTimeoutAfterConfigChange(t *testing.T) {
+	logger.Setup(logger.LogConfig{Debug: true, Filename: filepath.Join(t.TempDir(), "app.log")})
+	logs := logger.GlobalBroadcaster.Subscribe()
+	defer logger.GlobalBroadcaster.Unsubscribe(logs)
 	p, w, _, qmiTried, commands := ownedATFallbackPool(t, nil)
 	releaseAT, err := p.acquireDeviceAT(context.Background(), w.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := startOwnedAirplane(p, w)
+	defer releaseAT()
+	done := make(chan struct{})
+	go func() {
+		p.enforceLebaraUKRadioOff(w, "test")
+		close(done)
+	}()
 	<-qmiTried
 	waitPolicyLocksFree(t, p, w)
+	p.SetWorkerAirplanePolicy(w.ID, false)
 
-	// The effects lock is held, as enforceLebaraUKRadioOff holds it, before the
-	// owned fallback gets the AT port and waits for that lock.
-	effects := &p.policyTransitionFor(w.ID).effects
-	effects.Lock()
-	releaseAT()
-	for deadline := time.Now().Add(radioOffATGateWait / 2); !atGateHeld(p, w.ID); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			effects.Unlock()
-			t.Fatal("the owned fallback did not take the AT port")
+	select {
+	case <-done:
+	case <-time.After(2 * radioOffATGateWait):
+		t.Fatal("the Lebara radio-off did not finish")
+	}
+	if sent := commands(); len(sent) != 0 {
+		t.Fatalf("AT commands = %v; want none", sent)
+	}
+	waitLogEntry(t, logs, func(entry logger.LogEntry) bool {
+		return strings.Contains(entry.Message, "当前配置不再要求关射频")
+	})
+	for deadline := time.After(200 * time.Millisecond); ; {
+		select {
+		case entry := <-logs:
+			if strings.Contains(entry.Message, "拿不到 AT 口") {
+				t.Fatalf("logged %q; want only that no AT+CFUN=4 is due", entry.Message)
+			}
+			continue
+		case <-deadline:
 		}
+		break
 	}
-	started := time.Now()
-	p.radioOffOverAT(w, "lebara", errors.New("QMI 服务未就绪: DMS"))
-	waited := time.Since(started)
-	effects.Unlock()
+}
 
-	if waited > radioOffATGateWait+2*time.Second {
-		t.Fatalf("the effects-lock fallback returned after %s; want it within its AT port wait of %s", waited, radioOffATGateWait)
+// A backend panic inside the Lebara protection's QMI attempt does not leave
+// the effects lock held (a caller recovers it).
+func TestLebaraRadioOffReleasesEffectsLockOnPanic(t *testing.T) {
+	p, w, _, _, _ := ownedATFallbackPool(t, nil)
+	be := w.Backend.(hookedModeBackend)
+	be.onSetMode = func(backend.OperatingMode) { panic("backend panic") }
+	w.Backend = be
+	recovered := func() (r any) {
+		defer func() { r = recover() }()
+		p.enforceLebaraUKRadioOff(w, "test")
+		return nil
+	}()
+	if recovered == nil {
+		t.Fatal("the backend did not panic")
 	}
-	if err := waitOwnedAirplane(t, done); err != nil {
-		t.Fatalf("err = %v", err)
+	effects := &p.policyTransitionFor(w.ID).effects
+	if !effects.TryLock() {
+		t.Fatal("the effects lock is still held after the panic")
 	}
-	if got, want := commands(), []string{"AT+CFUN=4", "AT+CFUN?"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("AT commands = %v; want %v from the owned fallback", got, want)
+	effects.Unlock()
+}
+
+// A failed AT+CFUN=4 of the Lebara protection is logged with the modem's
+// answer and the error, and nothing is read back.
+func TestLebaraRadioOffLogsATSetFailure(t *testing.T) {
+	logger.Setup(logger.LogConfig{Debug: true, Filename: filepath.Join(t.TempDir(), "app.log")})
+	logs := logger.GlobalBroadcaster.Subscribe()
+	defer logger.GlobalBroadcaster.Unsubscribe(logs)
+	p, w, _, _, _ := ownedATFallbackPool(t, nil)
+	var sent []string // written by enforceLebaraUKRadioOff, on this goroutine
+	p.openATSession = func(string) (atSerialSession, error) {
+		return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
+			sent = append(sent, cmd)
+			return "+CME ERROR: 3\r\n", errors.New("timeout")
+		}}, nil
+	}
+
+	p.enforceLebaraUKRadioOff(w, "test")
+
+	if want := []string{"AT+CFUN=4"}; !reflect.DeepEqual(sent, want) {
+		t.Fatalf("AT commands = %v; want %v", sent, want)
+	}
+	entry := waitLogEntry(t, logs, func(entry logger.LogEntry) bool {
+		return strings.Contains(entry.Message, "AT+CFUN=4 也失败")
+	})
+	if fields := readLogFields(t, entry); fields["at_err"] == nil || fields["set_response"] != "+CME ERROR: 3" || fields["qmi_err"] == nil {
+		t.Fatalf("log fields = %v", fields)
 	}
 }
 

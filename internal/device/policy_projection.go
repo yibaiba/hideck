@@ -260,11 +260,11 @@ const (
 	radioOffATTimeout      = 15 * time.Second
 	radioOffATQueryTimeout = 3 * time.Second
 	// Wait for the AT port at most this long; the command timeouts above start
-	// only once the port is held. radioOffOverAT waits wherever its caller is,
-	// inside the effects lock for enforceLebaraUKRadioOff: two port waits and
-	// both command timeouts, 28 s at most, after the QMI attempt.
-	// radioOffOverATOwned waits outside the policy locks and holds them for
-	// AT+CFUN=4, 15 s at most, after the QMI attempt.
+	// only once the port is held. radioOffOverAT waits wherever its caller is.
+	// radioOffOverATThen, for the policy decisions and enforceLebaraUKRadioOff,
+	// waits holding neither the effects lock nor the card commit lock, and
+	// takes them (the commit lock for a policy decision only) to send
+	// AT+CFUN=4, whose response timeout is radioOffATTimeout.
 	radioOffATGateWait = 5 * time.Second
 )
 
@@ -289,15 +289,22 @@ func (p *Pool) radioOffOverAT(w *Worker, reason string, qmiErr error) bool {
 	return radioOffATReadBack(w, reason, qmiErr, setResponse, queryResponse, err)
 }
 
-// radioOffOverATOwned is radioOffOverAT for a decision made on revision, with
-// the slow waits outside the policy locks. It holds the AT port first, then
-// sends AT+CFUN=4 as an effect of the decision, so the owner, revision and
-// current config are checked again after the wait, and reads the mode back
-// after the effect. Lock order: the AT port, then the effects and commit locks;
-// enforceLebaraUKRadioOff takes them the other way round, bounded by
-// radioOffATGateWait. It returns the effect's refusal.
+// radioOffOverATOwned is radioOffOverAT for a decision made on revision: the
+// owner, revision and current config are checked again after the AT port wait.
+// It returns the effect's refusal.
 func (p *Pool) radioOffOverATOwned(owner policyOwner, transition *policyTransition, revision uint64, reason string, qmiErr error) error {
-	w := owner.worker
+	return p.radioOffOverATThen(owner.worker, reason, qmiErr, func(send func()) error {
+		return p.airplaneEffectOwned(owner, transition, revision, reason, send)
+	})
+}
+
+// radioOffOverATThen is radioOffOverAT with the slow waits outside the policy
+// locks. It holds the AT port first, then has commit take the effects lock,
+// check that the radio-off is still due and call send for AT+CFUN=4, and reads
+// the mode back after commit. Every radio-off AT fallback that holds the
+// effects lock goes through here, so all take the AT port before the effects
+// lock. It returns commit's refusal.
+func (p *Pool) radioOffOverATThen(w *Worker, reason string, qmiErr error, commit func(send func()) error) error {
 	if !p.radioOffATEligible(w, reason, qmiErr) {
 		return nil
 	}
@@ -306,10 +313,15 @@ func (p *Pool) radioOffOverATOwned(owner policyOwner, transition *policyTransiti
 	worker, release, err := p.acquireATFor(ctx, set, w, radioOffATGateWait)
 	if err != nil {
 		// A Worker replaced, a SIM changed or a save meanwhile is the decision's
-		// refusal; otherwise the AT port could not be had.
-		if refusal := p.airplaneEffectOwned(owner, transition, revision, reason, func() {}); refusal != nil {
+		// refusal, and a config that no longer turns the radio off needs no
+		// AT+CFUN=4 (commit logs it); otherwise the AT port could not be had.
+		due := false
+		if refusal := commit(func() { due = true }); refusal != nil {
 			logRadioOffATRefused(w, reason, qmiErr, refusal, err)
 			return refusal
+		}
+		if !due {
+			return nil
 		}
 		logger.Warn("QMI 关射频失败，拿不到 AT 口，未发 AT+CFUN=4", "device", w.ID, "reason", reason,
 			"qmi_err", qmiErr, "at_err", err)
@@ -319,7 +331,7 @@ func (p *Pool) radioOffOverATOwned(owner policyOwner, transition *policyTransiti
 	var setResponse string
 	var setErr error
 	sent := false
-	if err := p.airplaneEffectOwned(owner, transition, revision, reason, func() {
+	if err := commit(func() {
 		setResponse, setErr = p.executeWorkerAT(ctx, worker, set)
 		sent = true
 	}); !sent {

@@ -1331,17 +1331,50 @@ func (p *Pool) keepLebaraUKRadioOffAfterSwitch(worker *Worker, snapshot esimSwit
 }
 
 // enforceLebaraUKRadioOff writes the RF lock and turns data and the radio off
-// under the effects lock, so no policy effect runs between the two; waiting for
-// the registration run to stop happens before it.
+// over QMI under the effects lock, so no policy effect runs between the two;
+// waiting for the registration run to stop happens before it. The AT fallback
+// waits for the AT port after the effects lock is released, as the policy's
+// does, and sends AT+CFUN=4 under it again only while the same Worker still
+// holds the same SIM with a config that turns the radio off and is not
+// stopping.
 func (p *Pool) enforceLebaraUKRadioOff(worker *Worker, reason string) {
 	p.prepareAirplaneMode(worker, reason)
 	effects := &p.policyTransitionFor(worker.ID).effects
-	effects.Lock()
-	defer effects.Unlock()
-	p.mu.Lock() // the config lock: a background start reads these fields
-	applyLebaraUKRFLock(worker)
-	p.mu.Unlock()
-	p.airplaneModeEffect(worker, reason)
+	var iccid string
+	var qmiErr error
+	func() {
+		effects.Lock()
+		defer effects.Unlock()
+		p.mu.Lock() // the config lock: a background start reads these fields
+		applyLebaraUKRFLock(worker)
+		p.mu.Unlock()
+		iccid = worker.CurrentICCID()
+		qmiErr = p.airplaneModeOverQMI(worker, reason)
+	}()
+	if qmiErr == nil {
+		return
+	}
+	_ = p.radioOffOverATThen(worker, reason, qmiErr, func(send func()) error {
+		effects.Lock()
+		defer effects.Unlock()
+		if p.GetWorker(worker.ID) != worker {
+			return fmt.Errorf("%w: 设备已被替换", errPolicyOwnerChanged)
+		}
+		select {
+		case <-worker.stop:
+			return fmt.Errorf("%w: 设备正在停止", errPolicyOwnerChanged)
+		default:
+		}
+		if worker.CurrentICCID() != iccid {
+			return fmt.Errorf("%w: SIM 已更换", errPolicyOwnerChanged)
+		}
+		if !shouldSuppressCellularRadio(p.workerConfig(worker)) {
+			logger.Info("当前配置不再要求关射频，Lebara UK 保护不发 AT+CFUN=4", "device", worker.ID, "reason", reason)
+			return nil
+		}
+		send()
+		return nil
+	})
 }
 
 func (p *Pool) handleESIMSwitchFailed(deviceID string, token uint64) {
