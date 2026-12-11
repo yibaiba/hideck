@@ -138,7 +138,13 @@ func (p *Pool) startQMICoreRetryLoop(worker *Worker) {
 			p.markQMILifecycleStarting(worker, "qmi_start_core")
 			// 每轮都先确认模组已经开机完成：冷启动时这里会安静地等到 SIM
 			// 就绪，期间完全不碰 cdc-wdm（这是避免 CTL 失步的关键）。
-			if !p.waitQMIModuleBootReady(p.ctx, worker, qmiBootGateRetryBudget) {
+			// 本轮预算随稳定窗口自适应：使用者把窗口调长时也要给够等满它的
+			// 时间（默认 generic 10s 窗口远小于 qmiBootGateRetryBudget，行为不变）。
+			gateBudget := qmiBootGateRetryBudget
+			if window := p.qmiBootGateSettleWindowFor(worker); window+15*time.Second > gateBudget {
+				gateBudget = window + 15*time.Second
+			}
+			if !p.waitQMIModuleBootReady(p.ctx, worker, gateBudget) {
 				// 模组还没开机完成不算失败，也不计入 USB 复位 / 模组复位的
 				// 连续失败计数。
 				wedgeStreak = 0

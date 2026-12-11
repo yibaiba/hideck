@@ -23,8 +23,9 @@ package device
 //   * 进程正在退出。
 // 只有「AT 无应答」「SIM 尚未初始化」才等待。
 //
-// 「自报就绪之后还要观察多久」（稳定窗口）见 qmiBootGateSettleWindow：用来
-// 躲开部分模组在 CPIN READY 之后还会自我重启一次 QMI 栈的竞态。
+// 「自报就绪之后还要观察多久」（稳定窗口）用来躲开部分模组在 CPIN READY 之后
+// 还会自我重启一次 QMI 栈的竞态；窗口长度按模组画像选择，见
+// modem_boot_profile.go 的 qmiBootGateSettlePlan。
 
 import (
 	"context"
@@ -50,13 +51,6 @@ const (
 	qmiBootGatePollInterval = 2 * time.Second
 	// qmiBootGateATTimeout 是单条 AT 探测指令的超时。
 	qmiBootGateATTimeout = 3 * time.Second
-	// qmiBootGateSettleWindow 是「自报就绪」之后还要连续稳定的时间。
-	//
-	// 慢启动模组（实测：大疆 IG830 / 佰旺 EG25G-QDC507）在 SIM READY 之后约
-	// 40s 还会做一次模组级 QMI 重启，只看 CPIN READY 会正好撞上它。这里取的
-	// 是对所有模组都无害的通用余量：它只在「模组刚枚举出来」时生效（判据见
-	// qmiBootGateNeedsSettleWindow），常规模组几乎无感。
-	qmiBootGateSettleWindow = 10 * time.Second
 	// qmiBootGateCFUNQueryInterval 是稳定窗口内检查射频状态的间隔（每 N 次
 	// 轮询查一次 AT+CFUN?，避免窗口内 AT 流量过大）。
 	qmiBootGateCFUNQueryInterval = 4
@@ -104,7 +98,7 @@ func (p *Pool) waitQMIModuleBootReady(ctx context.Context, worker *Worker, budge
 	}
 
 	deadline := time.Now().Add(budget)
-	settleWindow := qmiBootGateSettleWindow
+	settleWindow, settleProfile := p.qmiBootGateSettlePlan(worker)
 	needsSettle := p.qmiBootGateNeedsSettleWindow(worker, settleWindow)
 	probe := p.probeQMIModuleBoot(ctx, worker)
 	cfunQueries := 0
@@ -129,6 +123,7 @@ func (p *Pool) waitQMIModuleBootReady(ctx context.Context, worker *Worker, budge
 					"cfun", probe.CFUN,
 					"settled", settled.Round(time.Second).String(),
 					"settle_window", settleWindow.String(),
+					"settle_profile", settleProfile,
 					"radio_expected_off", bootGateRadioExpectedOff(worker))
 				return true
 			}
@@ -156,6 +151,7 @@ func (p *Pool) waitQMIModuleBootReady(ctx context.Context, worker *Worker, budge
 				"cfun", probe.CFUN,
 				"waited", budget.String(),
 				"settle_window", settleWindow.String(),
+				"settle_profile", settleProfile,
 				"control_device", strings.TrimSpace(worker.Config.ControlDevice))
 			return false
 		}
@@ -193,6 +189,14 @@ func (p *Pool) qmiBootGateNeedsSettleWindow(worker *Worker, window time.Duration
 	}
 	age := time.Since(info.ModTime())
 	return age >= 0 && age < window
+}
+
+// qmiBootGateSettleWindowFor 返回本次要用的稳定窗口长度（画像与覆盖值的选择
+// 见 modem_boot_profile.go 的 qmiBootGateSettlePlan）。重试循环用它给每轮预算
+// 留够等满窗口的时间。
+func (p *Pool) qmiBootGateSettleWindowFor(worker *Worker) time.Duration {
+	window, _ := p.qmiBootGateSettlePlan(worker)
+	return window
 }
 
 // bootGateRadioExpectedOff 判断「本进程当前是否期望射频关闭」。
