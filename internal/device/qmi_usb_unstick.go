@@ -261,16 +261,16 @@ func (p *Pool) maybeUnstickWedgedQMI(worker *Worker, startErr error, wedgeStreak
 	return true
 }
 
+// workerATModemAlive 判断模组的 AT 层是否仍然在线。
+//
+// 用 liveATPort() 而不是配置里记死的那一个端口：主 AT 口可能在模组异常复位后
+// 失效、只剩同设备的备用口应答（见 at_port_live.go），死盯一个哑口会把还能用
+// AT 复位的模组误判成「AT 也没了」。
 func workerATModemAlive(worker *Worker) bool {
 	if worker == nil {
 		return false
 	}
-	atPort := worker.ResolvedATPort()
-	if atPort == "" {
-		return false
-	}
-	imei, err := probeIMEICachedFn(atPort, 1500*time.Millisecond)
-	return err == nil && strings.TrimSpace(imei) != ""
+	return worker.liveATPort() != ""
 }
 
 func (p *Pool) resetWorkerUSBModem(worker *Worker) error {
