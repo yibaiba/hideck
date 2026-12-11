@@ -171,10 +171,29 @@ func (p *Pool) enterAirplaneModeFromPolicy(w *Worker, reason string) {
 	if w == nil {
 		return
 	}
+	p.prepareAirplaneMode(w, reason)
+	p.airplaneModeEffect(w, reason)
+}
+
+// prepareAirplaneMode suppresses cellular registration and waits for its run to
+// stop: the slow part of entering flight mode.
+func (p *Pool) prepareAirplaneMode(w *Worker, reason string) {
 	w.setCellularRadioSuppressed(true)
 	if p.ctx != nil {
 		_ = w.cancelRadioRegistrationReconcile(p.ctx, reason)
 	}
+}
+
+// airplaneModeEffect turns data and the radio off.
+func (p *Pool) airplaneModeEffect(w *Worker, reason string) {
+	if qmiErr := p.airplaneModeOverQMI(w, reason); qmiErr != nil && p.radioOffOverAT(w, reason, qmiErr) {
+		logger.Info("已按策略进入飞行模式", "device", w.ID, "reason", reason)
+	}
+}
+
+// airplaneModeOverQMI turns data off, and the radio off over the backend. It
+// returns the error of setting the mode, for the caller's AT fallback.
+func (p *Pool) airplaneModeOverQMI(w *Worker, reason string) error {
 	if nc := w.NetworkController(); nc != nil && nc.IsConnected() {
 		_ = w.StopNetwork()
 	}
@@ -182,18 +201,17 @@ func (p *Pool) enterAirplaneModeFromPolicy(w *Worker, reason string) {
 	ctrl, ok := w.Backend.(backend.OperatingModeController)
 	if !ok {
 		logger.Warn("设备不支持射频控制，无法投影飞行模式", "device", w.ID, "reason", reason)
-		return
+		return nil
 	}
 	if cur, err := ctrl.GetOperatingMode(p.ctx); err == nil && isPersistFlightOperatingMode(cur) {
-		return
+		return nil
 	}
 	if err := ctrl.SetOperatingMode(p.ctx, backend.ModeRFOff); err != nil {
 		logger.Warn("投影飞行模式失败", "device", w.ID, "reason", reason, "err", err)
-		if !p.radioOffOverAT(w, reason, err) {
-			return
-		}
+		return err
 	}
 	logger.Info("已按策略进入飞行模式", "device", w.ID, "reason", reason)
+	return nil
 }
 
 // exitAirplaneModeIfNeeded 当设备当前处于飞行(RFOff/LowPower)且策略不要求飞行时，切回 Online。
@@ -242,7 +260,11 @@ const (
 	radioOffATTimeout      = 15 * time.Second
 	radioOffATQueryTimeout = 3 * time.Second
 	// Wait for the AT port at most this long; the command timeouts above start
-	// only once the port is held.
+	// only once the port is held. radioOffOverAT waits wherever its caller is.
+	// radioOffOverATThen, for the policy decisions and enforceLebaraUKRadioOff,
+	// waits holding neither the effects lock nor the card commit lock, and
+	// takes them (the commit lock for a policy decision only) to send
+	// AT+CFUN=4, whose response timeout is radioOffATTimeout.
 	radioOffATGateWait = 5 * time.Second
 )
 
@@ -255,51 +277,156 @@ const (
 // are refused when a new Worker with the same ID replaced it before or while
 // waiting for the AT port.
 func (p *Pool) radioOffOverAT(w *Worker, reason string, qmiErr error) bool {
+	if !p.radioOffATEligible(w, reason, qmiErr) {
+		return false
+	}
+	ctx := p.radioOffATContext()
+	setResponse, err := p.executeATContextFor(ctx, radioOffATSetRequest(w), w, radioOffATGateWait)
+	if radioOffATSet(w, reason, qmiErr, setResponse, err) != nil {
+		return false
+	}
+	queryResponse, err := p.executeATContextFor(ctx, radioOffATQueryRequest(w), w, radioOffATGateWait)
+	return radioOffATReadBack(w, reason, qmiErr, setResponse, queryResponse, err) == nil
+}
+
+// radioOffOverATOwned is radioOffOverAT for a decision made on revision: the
+// owner, revision and current config are checked again after the AT port wait.
+// It returns the effect's refusal or why the radio is not off.
+func (p *Pool) radioOffOverATOwned(owner policyOwner, transition *policyTransition, revision uint64, reason string, qmiErr error) error {
+	return p.radioOffOverATThen(owner.worker, reason, qmiErr, func(send func()) error {
+		return p.airplaneEffectOwned(owner, transition, revision, reason, send)
+	})
+}
+
+// radioOffOverATThen is radioOffOverAT with the slow waits outside the policy
+// locks. It holds the AT port first, then has commit take the effects lock,
+// check that the radio-off is still due and call send for AT+CFUN=4, and reads
+// the mode back after commit. Every radio-off AT fallback that holds the
+// effects lock goes through here, so all take the AT port before the effects
+// lock. It returns commit's refusal, nil when commit finds the radio-off no
+// longer due, and otherwise why the radio is not off, wrapping the underlying
+// errors: qmiErr when AT is not tried, or the AT port wait, AT+CFUN=4 or its
+// read-back failing.
+func (p *Pool) radioOffOverATThen(w *Worker, reason string, qmiErr error, commit func(send func()) error) error {
+	if !p.radioOffATEligible(w, reason, qmiErr) {
+		return qmiErr
+	}
+	ctx := p.radioOffATContext()
+	set := radioOffATSetRequest(w)
+	worker, release, err := p.acquireATFor(ctx, set, w, radioOffATGateWait)
+	if err != nil {
+		// A Worker replaced, a SIM changed or a save meanwhile is the decision's
+		// refusal, and a config that no longer turns the radio off needs no
+		// AT+CFUN=4 (commit logs it); otherwise the AT port could not be had.
+		due := false
+		if refusal := commit(func() { due = true }); refusal != nil {
+			logRadioOffATRefused(w, reason, qmiErr, refusal, err)
+			return refusal
+		}
+		if !due {
+			return nil
+		}
+		logger.Warn("QMI 关射频失败，拿不到 AT 口，未发 AT+CFUN=4", "device", w.ID, "reason", reason,
+			"qmi_err", qmiErr, "at_err", err)
+		return fmt.Errorf("QMI 关射频失败（%w），拿不到 AT 口，未发 AT+CFUN=4: %w", qmiErr, err)
+	}
+	defer release()
+	var setResponse string
+	var setErr error
+	sent := false
+	if err := commit(func() {
+		setResponse, setErr = p.executeWorkerAT(ctx, worker, set)
+		sent = true
+	}); !sent {
+		if err != nil {
+			logRadioOffATRefused(w, reason, qmiErr, err, nil)
+		}
+		return err
+	}
+	if err := radioOffATSet(w, reason, qmiErr, setResponse, setErr); err != nil {
+		return err
+	}
+	queryResponse, err := p.executeWorkerAT(ctx, worker, radioOffATQueryRequest(w))
+	if err := radioOffATReadBack(w, reason, qmiErr, setResponse, queryResponse, err); err != nil {
+		return err
+	}
+	logger.Info("已按策略进入飞行模式", "device", w.ID, "reason", reason)
+	return nil
+}
+
+func logRadioOffATRefused(w *Worker, reason string, qmiErr, refusal, atErr error) {
+	logger.Info("QMI 关射频失败，等 AT 口期间决定已过期，不发 AT+CFUN=4", "device", w.ID, "reason", reason,
+		"qmi_err", qmiErr, "refusal", refusal, "at_err", atErr)
+}
+
+// radioOffATEligible reports whether qmiErr calls for the AT fallback: QMI did
+// not reach the modem, rather than answering with a failure.
+func (p *Pool) radioOffATEligible(w *Worker, reason string, qmiErr error) bool {
 	if p == nil || w == nil || w.Backend == nil || w.Backend.Mode() != backend.BackendQMI {
 		return false
 	}
 	if p.ctx != nil && p.ctx.Err() != nil {
-		// The Pool is shutting down: treat the QMI failure as part of the
-		// shutdown, with no warning and no AT.
+		// The Pool is shutting down: no warning here and no AT; the radio is
+		// not off, so the caller still gets the QMI failure.
 		return false
 	}
 	if message := fmt.Sprint(qmiErr); !qmiErrorIndicatesCTLWedged(message) && !qmiErrorIndicatesTransportDown(message) {
 		logger.Warn("QMI 关射频收到明确失败，不改走 AT", "device", w.ID, "reason", reason, "qmi_err", qmiErr)
 		return false
 	}
-	ctx := p.ctx
-	if ctx == nil {
-		ctx = context.Background()
+	return true
+}
+
+func (p *Pool) radioOffATContext() context.Context {
+	if p.ctx == nil {
+		return context.Background()
 	}
-	setResponse, err := p.executeATContextFor(ctx, ATRequest{DeviceID: w.ID, Command: "AT+CFUN=4", Timeout: radioOffATTimeout}, w, radioOffATGateWait)
+	return p.ctx
+}
+
+func radioOffATSetRequest(w *Worker) ATRequest {
+	return ATRequest{DeviceID: w.ID, Command: "AT+CFUN=4", Timeout: radioOffATTimeout}
+}
+
+func radioOffATQueryRequest(w *Worker) ATRequest {
+	return ATRequest{DeviceID: w.ID, Command: "AT+CFUN?", Timeout: radioOffATQueryTimeout}
+}
+
+// radioOffATSet reports why AT+CFUN=4 was not answered with OK, and logs it.
+func radioOffATSet(w *Worker, reason string, qmiErr error, setResponse string, err error) error {
 	if err != nil {
 		logger.Warn("QMI 关射频失败，AT+CFUN=4 也失败", "device", w.ID, "reason", reason,
 			"qmi_err", qmiErr, "set_response", strings.TrimSpace(setResponse), "at_err", err)
-		return false
+		return fmt.Errorf("QMI 关射频失败（%w），AT+CFUN=4 也失败（响应 %q）: %w", qmiErr, strings.TrimSpace(setResponse), err)
 	}
 	// The serial session returns a bare ERROR as a plain response with no
 	// error, so check the final result code here.
 	if !atFinalOK(setResponse) {
 		logger.Warn("QMI 关射频失败，AT+CFUN=4 没有返回 OK", "device", w.ID, "reason", reason,
 			"qmi_err", qmiErr, "set_response", strings.TrimSpace(setResponse))
-		return false
+		return fmt.Errorf("QMI 关射频失败（%w），AT+CFUN=4 没有返回 OK: %q", qmiErr, strings.TrimSpace(setResponse))
 	}
-	queryResponse, err := p.executeATContextFor(ctx, ATRequest{DeviceID: w.ID, Command: "AT+CFUN?", Timeout: radioOffATQueryTimeout}, w, radioOffATGateWait)
+	return nil
+}
+
+// radioOffATReadBack reports why AT+CFUN? did not read back 4 after
+// AT+CFUN=4, and logs the outcome.
+func radioOffATReadBack(w *Worker, reason string, qmiErr error, setResponse, queryResponse string, err error) error {
 	if err != nil {
 		logger.Warn("QMI 关射频失败，AT+CFUN=4 后读回 AT+CFUN? 失败", "device", w.ID, "reason", reason,
 			"qmi_err", qmiErr, "set_response", strings.TrimSpace(setResponse),
 			"query_response", strings.TrimSpace(queryResponse), "at_err", err)
-		return false
+		return fmt.Errorf("QMI 关射频失败（%w），AT+CFUN=4 后读回 AT+CFUN? 失败（响应 %q）: %w", qmiErr, strings.TrimSpace(queryResponse), err)
 	}
 	if fun, ok := parseCFUN(queryResponse); !ok || fun != 4 {
 		logger.Warn("QMI 关射频失败，AT+CFUN=4 后读回不是 4", "device", w.ID, "reason", reason,
 			"qmi_err", qmiErr, "set_response", strings.TrimSpace(setResponse),
 			"query_response", strings.TrimSpace(queryResponse))
-		return false
+		return fmt.Errorf("QMI 关射频失败（%w），AT+CFUN=4 后读回不是 4: %q", qmiErr, strings.TrimSpace(queryResponse))
 	}
 	logger.Warn("QMI 关射频失败，已改用 AT 关射频（不保证模组重启后保持）", "device", w.ID, "reason", reason,
 		"qmi_err", qmiErr)
-	return true
+	return nil
 }
 
 // atFinalOK reports whether the first final result code in the response is

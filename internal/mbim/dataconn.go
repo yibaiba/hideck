@@ -89,21 +89,48 @@ func (m *Manager) Connect() error {
 // connectLocked performs the CONNECT/IP_CONFIGURATION exchange. Callers must
 // hold m.dataMu.
 func (m *Manager) connectLocked() error {
-	d, err := m.device()
+	m.mu.Lock()
+	m.staged = nil // superseded: this connect brings the bearer up itself
+	m.mu.Unlock()
+	s, err := m.activateLocked(true)
 	if err != nil {
 		return err
+	}
+	return m.putOnHostLocked(s)
+}
+
+// activatedSession is a data bearer brought up, with the IP configuration
+// the network assigned it, not yet configured on the host.
+type activatedSession struct {
+	d   *mbim.Device
+	cfg DataConfig
+	nc  netConfigurator
+	ipc mbim.IPConfiguration
+	// lost: the network deactivated the bearer before it was put on the host.
+	lost bool // under mu
+}
+
+// activateLocked brings the data bearer up and reads its IP configuration:
+// the slow part of a connect. markDesired sets desiredConnection once
+// registered, as Connect always has. Callers must hold m.dataMu.
+func (m *Manager) activateLocked(markDesired bool) (*activatedSession, error) {
+	d, err := m.device()
+	if err != nil {
+		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), m.connectTimeoutOrDefault())
 	defer cancel()
 	if err := m.ensureRegistered(ctx, d); err != nil {
-		return err
+		return nil, err
 	}
 
 	m.mu.Lock()
 	cfg := m.dataCfg
 	nc := m.netcfg
-	m.desiredConnection = true
+	if markDesired {
+		m.desiredConnection = true
+	}
 	m.mu.Unlock()
 	if nc == nil {
 		nc = realNetConfigurator{}
@@ -114,53 +141,173 @@ func (m *Manager) connectLocked() error {
 		recoveryCtx, recoveryCancel := context.WithTimeout(context.Background(), m.connectTimeoutOrDefault())
 		defer recoveryCancel()
 		if reopenErr := m.reopenControlPlaneForDataConnect(recoveryCtx); reopenErr != nil {
-			return fmt.Errorf("mbimcore: CONNECT activate timeout recovery: %w", reopenErr)
+			return nil, fmt.Errorf("mbimcore: CONNECT activate timeout recovery: %w", reopenErr)
 		}
 		ctx = recoveryCtx
 		d, err = m.device()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := m.ensureRegistered(ctx, d); err != nil {
-			return err
+			return nil, err
 		}
 		st, err = m.activateDataSessionWithRetry(ctx, d, cfg)
 	}
 	if err != nil {
 		recovered, recoverErr := recoverStaleDataSession(ctx, d, err)
 		if recoverErr != nil {
-			return recoverErr
+			return nil, recoverErr
 		}
 		if recovered {
 			st, err = m.activateDataSessionWithRetry(ctx, d, cfg)
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("mbimcore: CONNECT activate: %w", err)
+		return nil, fmt.Errorf("mbimcore: CONNECT activate: %w", err)
 	}
 	if st.ActivationState != mbim.ActivationStateActivated {
-		return fmt.Errorf("mbimcore: CONNECT not activated (state=%d nwerror=%d)", st.ActivationState, st.NwError)
+		return nil, fmt.Errorf("mbimcore: CONNECT not activated (state=%d nwerror=%d)", st.ActivationState, st.NwError)
 	}
 
+	s := &activatedSession{d: d, cfg: cfg, nc: nc}
+	if !markDesired {
+		// A prepared connect is staged once activated: a deactivation during
+		// the IP query marks it lost.
+		m.mu.Lock()
+		m.staged = s
+		m.mu.Unlock()
+	}
 	ipc, err := mbim.QueryIPConfiguration(ctx, d, dataSessionID)
 	if err != nil {
-		return fmt.Errorf("mbimcore: IP_CONFIGURATION: %w", err)
+		err = fmt.Errorf("mbimcore: IP_CONFIGURATION: %w", err)
+	} else if ipc.IPv4Address == "" && ipc.IPv6Address == "" {
+		err = fmt.Errorf("mbimcore: no IP assigned")
 	}
-	if ipc.IPv4Address == "" && ipc.IPv6Address == "" {
-		return fmt.Errorf("mbimcore: no IP assigned")
+	if err != nil {
+		if !markDesired {
+			// The caller gets no abort for a failed prepare: deactivate its
+			// bearer here, still under dataMu, so no later connect is touched.
+			if abortErr := m.abortStagedLocked(s); abortErr != nil {
+				err = fmt.Errorf("%w; deactivate failed prepare: %w", err, abortErr)
+			} else {
+				err = fmt.Errorf("%w (prepared bearer deactivated)", err)
+			}
+		}
+		return nil, err
 	}
-	if err := m.applyIPConfig(nc, cfg.Interface, ipc); err != nil {
-		_, _ = mbim.Connect(ctx, d, dataSessionID, mbim.ActivationCommandDeactivate, "", "", "", mbim.AuthProtocolNone, mbim.ContextIPTypeDefault)
-		_ = nc.Flush(cfg.Interface)
+	s.ipc = ipc
+	return s, nil
+}
+
+// putOnHostLocked configures an activated bearer on the host and marks the
+// manager connected. Callers must hold m.dataMu.
+func (m *Manager) putOnHostLocked(s *activatedSession) error {
+	if err := m.applyIPConfig(s.nc, s.cfg.Interface, s.ipc); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), m.connectTimeoutOrDefault())
+		defer cancel()
+		_, _ = mbim.Connect(ctx, s.d, dataSessionID, mbim.ActivationCommandDeactivate, "", "", "", mbim.AuthProtocolNone, mbim.ContextIPTypeDefault)
+		_ = s.nc.Flush(s.cfg.Interface)
 		return fmt.Errorf("mbimcore: apply IP config: %w", err)
 	}
 
 	m.mu.Lock()
-	m.privateIPv4 = ipc.IPv4Address
-	m.privateIPv6 = ipc.IPv6Address
+	m.privateIPv4 = s.ipc.IPv4Address
+	m.privateIPv6 = s.ipc.IPv6Address
 	m.connected = true
 	m.mu.Unlock()
 	return nil
+}
+
+// ErrStagedConnectSuperseded reports a prepared connect that a disconnect,
+// close, reconnect or the network ended before it was committed.
+var ErrStagedConnectSuperseded = errors.New("mbimcore: prepared data connect was superseded")
+
+// ErrPrepareConnected reports a PrepareConnect while the manager is connected.
+var ErrPrepareConnected = errors.New("mbimcore: cannot prepare a data connect while connected")
+
+// PrepareConnect does the slow part of Connect — registration, bearer
+// activation, IP configuration query — and returns commit, which configures
+// the bearer on the host and marks the manager connected, and abort, which
+// deactivates it. Until commit nothing is set on the host and the manager does
+// not reconnect by itself. A Disconnect, Close, Connect or another
+// PrepareConnect meanwhile supersedes it: commit then fails and abort does
+// nothing.
+func (m *Manager) PrepareConnect() (commit func() error, abort func() error, err error) {
+	m.dataMu.Lock()
+	defer m.dataMu.Unlock()
+	m.mu.Lock()
+	if m.connected { // a Connect or reconnect came up meanwhile: its bearer is not touched
+		m.mu.Unlock()
+		return nil, nil, ErrPrepareConnected
+	}
+	m.staged = nil
+	m.mu.Unlock()
+	s, err := m.activateLocked(false) // staged by it
+	if err != nil {
+		return nil, nil, err
+	}
+	return func() error { return m.commitStaged(s) }, func() error { return m.abortStaged(s) }, nil
+}
+
+// ErrStagedConnectBusy reports a commit that found another data operation
+// running; the prepared connect is superseded rather than waited for.
+var ErrStagedConnectBusy = fmt.Errorf("%w: another data operation is running", ErrStagedConnectSuperseded)
+
+// commitStaged runs inside the caller's policy locks, so it waits for nothing:
+// a data operation in progress makes it fail, and a failure leaves s staged
+// for abort, run outside those locks, to deactivate.
+func (m *Manager) commitStaged(s *activatedSession) error {
+	if !m.dataMu.TryLock() {
+		return ErrStagedConnectBusy
+	}
+	defer m.dataMu.Unlock()
+	m.mu.Lock()
+	current := m.staged == s && !s.lost && m.dev == s.d
+	m.mu.Unlock()
+	if !current {
+		return ErrStagedConnectSuperseded
+	}
+	if err := m.applyIPConfig(s.nc, s.cfg.Interface, s.ipc); err != nil {
+		_ = s.nc.Flush(s.cfg.Interface)
+		return fmt.Errorf("mbimcore: apply IP config: %w", err)
+	}
+	m.mu.Lock()
+	if s.lost { // deactivated by the network while the host was configured
+		m.mu.Unlock()
+		_ = s.nc.Flush(s.cfg.Interface)
+		return ErrStagedConnectSuperseded
+	}
+	m.staged = nil
+	m.privateIPv4 = s.ipc.IPv4Address
+	m.privateIPv6 = s.ipc.IPv6Address
+	m.connected = true
+	m.desiredConnection = true
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *Manager) abortStaged(s *activatedSession) error {
+	m.dataMu.Lock()
+	defer m.dataMu.Unlock()
+	return m.abortStagedLocked(s)
+}
+
+// abortStagedLocked deactivates s if it is still the staged connect. Callers
+// must hold m.dataMu.
+func (m *Manager) abortStagedLocked(s *activatedSession) error {
+	m.mu.Lock()
+	current := m.staged == s
+	if current {
+		m.staged = nil
+	}
+	m.mu.Unlock()
+	if !current {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, err := mbim.Connect(ctx, s.d, dataSessionID, mbim.ActivationCommandDeactivate, "", "", "", mbim.AuthProtocolNone, mbim.ContextIPTypeDefault)
+	return err
 }
 
 func (m *Manager) connectTimeoutOrDefault() time.Duration {
@@ -233,6 +380,7 @@ func (m *Manager) reopenControlPlaneForDataConnect(ctx context.Context) error {
 	healthDone := m.healthDone
 	m.dev, m.mon, m.ussdWaiter = nil, nil, nil
 	m.connected = false
+	m.staged = nil
 	m.privateIPv4, m.privateIPv6 = "", ""
 	m.mu.Unlock()
 	m.recoveryGate.Store(false)
@@ -263,10 +411,12 @@ func (m *Manager) disconnectLocked() error {
 	m.mu.Lock()
 	m.desiredConnection = false
 	connected := m.connected
+	staged := m.staged != nil // up, not on the host: deactivated as well
+	m.staged = nil
 	iface := m.dataCfg.Interface
 	nc := m.netcfg
 	m.mu.Unlock()
-	if !connected {
+	if !connected && !staged {
 		return nil
 	}
 
@@ -382,6 +532,9 @@ func (m *Manager) handleConnectIndication(st mbim.ConnectState) {
 	m.mu.Lock()
 	desired := m.desiredConnection
 	m.connected = false
+	if m.staged != nil {
+		m.staged.lost = true
+	}
 	m.mu.Unlock()
 	if !desired {
 		return

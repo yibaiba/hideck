@@ -14,20 +14,23 @@ import (
 
 // CardPolicy 是跟随卡(ICCID)走的可配置策略。SMS 恒开、SMSC 动态取，均不在此。
 type CardPolicy struct {
-	ICCID                 string    `gorm:"column:iccid;primaryKey" json:"iccid"`
-	NetworkEnabled        bool      `gorm:"column:network_enabled" json:"network_enabled"`
-	VoWiFiEnabled         bool      `gorm:"column:vowifi_enabled" json:"vowifi_enabled"`
-	AirplaneEnabled       bool      `gorm:"column:airplane_enabled" json:"airplane_enabled"`
-	IPVersion             string    `gorm:"column:ip_version" json:"ip_version"`
-	APN                   string    `gorm:"column:apn" json:"apn"`
-	PhoneMode             string    `gorm:"column:phone_mode;default:wifi" json:"phone_mode"`            // wifi | cellular | volte
-	DataStrategy          string    `gorm:"column:data_strategy;default:on_demand" json:"data_strategy"` // always | on_demand
-	VowifiUpstreamProxyID string    `gorm:"column:vowifi_upstream_proxy_id" json:"vowifi_upstream_proxy_id"`
-	LocalPhoneOverride    string    `gorm:"column:local_phone_override" json:"local_phone_override"`
-	MWIMode               string    `gorm:"column:mwi_mode;default:auto" json:"mwi_mode"` // auto | on | off, see hideck#97
-	Source                string    `gorm:"column:source" json:"source"`                  // auto | user
-	CreatedAt             time.Time `gorm:"column:created_at" json:"created_at"`
-	UpdatedAt             time.Time `gorm:"column:updated_at" json:"updated_at"`
+	ICCID                 string `gorm:"column:iccid;primaryKey" json:"iccid"`
+	NetworkEnabled        bool   `gorm:"column:network_enabled" json:"network_enabled"`
+	VoWiFiEnabled         bool   `gorm:"column:vowifi_enabled" json:"vowifi_enabled"`
+	AirplaneEnabled       bool   `gorm:"column:airplane_enabled" json:"airplane_enabled"`
+	IPVersion             string `gorm:"column:ip_version" json:"ip_version"`
+	APN                   string `gorm:"column:apn" json:"apn"`
+	PhoneMode             string `gorm:"column:phone_mode;default:wifi" json:"phone_mode"`            // wifi | cellular | volte
+	DataStrategy          string `gorm:"column:data_strategy;default:on_demand" json:"data_strategy"` // always | on_demand
+	VowifiUpstreamProxyID string `gorm:"column:vowifi_upstream_proxy_id" json:"vowifi_upstream_proxy_id"`
+	LocalPhoneOverride    string `gorm:"column:local_phone_override" json:"local_phone_override"`
+	MWIMode               string `gorm:"column:mwi_mode;default:auto" json:"mwi_mode"` // auto | on | off, see hideck#97
+	Source                string `gorm:"column:source" json:"source"`                  // auto | user
+	// Revision advances with every save of the row, in the same write. A decision
+	// made on one revision is stale once the stored revision differs.
+	Revision  uint64    `gorm:"column:revision;not null;default:0" json:"-"`
+	CreatedAt time.Time `gorm:"column:created_at" json:"created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at" json:"updated_at"`
 }
 
 func (CardPolicy) TableName() string { return "card_policies" }
@@ -136,10 +139,62 @@ func GetCardPolicy(iccid string) (CardPolicy, error) {
 
 // UpsertCardPolicy 写入/覆盖一行（归一化不变式后落库）。
 func UpsertCardPolicy(p CardPolicy) error {
+	_, err := SaveCardPolicy(p)
+	return err
+}
+
+// SaveCardPolicy writes the row and returns the revision the write produced:
+// the previous revision plus one, or for a new row one above every revision
+// still in the table. Only the ICCID alias merge deletes rows, at startup and
+// at runtime when a live card is first seen under a historical alias; the
+// merged row gets a revision above every merged one.
+func SaveCardPolicy(p CardPolicy) (uint64, error) {
+	if err := prepareCardPolicySave(&p); err != nil {
+		return 0, err
+	}
+	var revision uint64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if p.Revision, err = nextCardPolicyRevision(tx); err != nil {
+			return err
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "iccid"}},
+			DoUpdates: clause.Assignments(cardPolicySaveAssignments(p, gorm.Expr("card_policies.revision + 1"))),
+		}).Create(&p).Error; err != nil {
+			return err
+		}
+		return tx.Model(&CardPolicy{}).Where("iccid = ?", p.ICCID).Select("revision").Scan(&revision).Error
+	})
+	return revision, err
+}
+
+// SaveCardPolicyIfRevision writes the row only while its stored revision is
+// expected, and returns the stored revision with whether the write happened.
+// A newer save is never overwritten; a missing row is not created.
+func SaveCardPolicyIfRevision(p CardPolicy, expected uint64) (uint64, bool, error) {
+	if err := prepareCardPolicySave(&p); err != nil {
+		return 0, false, err
+	}
+	var revision uint64
+	saved := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&CardPolicy{}).Where("iccid = ? AND revision = ?", p.ICCID, expected).
+			Updates(cardPolicySaveAssignments(p, gorm.Expr("revision + 1")))
+		if res.Error != nil {
+			return res.Error
+		}
+		saved = res.RowsAffected == 1
+		return tx.Model(&CardPolicy{}).Where("iccid = ?", p.ICCID).Select("revision").Scan(&revision).Error
+	})
+	return revision, saved, err
+}
+
+func prepareCardPolicySave(p *CardPolicy) error {
 	if DB == nil {
 		return errors.New("db 未初始化")
 	}
-	NormalizeCardPolicy(&p)
+	NormalizeCardPolicy(p)
 	phone, err := NormalizeManualPhoneNumber(p.LocalPhoneOverride)
 	if err != nil {
 		return fmt.Errorf("invalid local phone override: %w", err)
@@ -153,23 +208,25 @@ func UpsertCardPolicy(p CardPolicy) error {
 		p.CreatedAt = now
 	}
 	p.UpdatedAt = now
-	return DB.Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "iccid"}},
-		DoUpdates: clause.Assignments(map[string]any{
-			"network_enabled":          p.NetworkEnabled,
-			"vowifi_enabled":           p.VoWiFiEnabled,
-			"airplane_enabled":         p.AirplaneEnabled,
-			"ip_version":               p.IPVersion,
-			"apn":                      p.APN,
-			"phone_mode":               p.PhoneMode,
-			"data_strategy":            p.DataStrategy,
-			"vowifi_upstream_proxy_id": p.VowifiUpstreamProxyID,
-			"local_phone_override":     p.LocalPhoneOverride,
-			"mwi_mode":                 p.MWIMode,
-			"source":                   p.Source,
-			"updated_at":               p.UpdatedAt,
-		}),
-	}).Create(&p).Error
+	return nil
+}
+
+func cardPolicySaveAssignments(p CardPolicy, revision any) map[string]any {
+	return map[string]any{
+		"network_enabled":          p.NetworkEnabled,
+		"vowifi_enabled":           p.VoWiFiEnabled,
+		"airplane_enabled":         p.AirplaneEnabled,
+		"ip_version":               p.IPVersion,
+		"apn":                      p.APN,
+		"phone_mode":               p.PhoneMode,
+		"data_strategy":            p.DataStrategy,
+		"vowifi_upstream_proxy_id": p.VowifiUpstreamProxyID,
+		"local_phone_override":     p.LocalPhoneOverride,
+		"mwi_mode":                 p.MWIMode,
+		"source":                   p.Source,
+		"updated_at":               p.UpdatedAt,
+		"revision":                 revision,
+	}
 }
 
 // ResolveCardPolicy 解析 ICCID→策略；缺失则按默认模板自动建档并返回。
@@ -181,12 +238,35 @@ func ResolveCardPolicy(iccid string) (CardPolicy, error) {
 	if !errors.Is(err, ErrCardPolicyNotFound) {
 		return CardPolicy{}, err
 	}
-	def := DefaultCardPolicy(iccid)
-	if def.ICCID == "" {
-		return CardPolicy{}, ErrCardPolicyNotFound
-	}
-	if err := UpsertCardPolicy(def); err != nil {
+	if err := createDefaultCardPolicyIfAbsent(iccid); err != nil {
 		return CardPolicy{}, err
 	}
 	return GetCardPolicy(iccid)
+}
+
+// createDefaultCardPolicyIfAbsent inserts the default row, leaving a row saved
+// meanwhile untouched.
+func createDefaultCardPolicyIfAbsent(iccid string) error {
+	def := DefaultCardPolicy(iccid)
+	if def.ICCID == "" {
+		return ErrCardPolicyNotFound
+	}
+	if err := prepareCardPolicySave(&def); err != nil {
+		return err
+	}
+	return DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if def.Revision, err = nextCardPolicyRevision(tx); err != nil {
+			return err
+		}
+		return tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "iccid"}}, DoNothing: true}).Create(&def).Error
+	})
+}
+
+// nextCardPolicyRevision is one above every revision still in the table; a
+// deleted row that held the highest revision can see that revision again.
+func nextCardPolicyRevision(tx *gorm.DB) (uint64, error) {
+	var newest uint64
+	err := tx.Model(&CardPolicy{}).Select("COALESCE(MAX(revision), 0)").Scan(&newest).Error
+	return newest + 1, err
 }

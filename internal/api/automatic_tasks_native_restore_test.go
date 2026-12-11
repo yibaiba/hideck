@@ -24,7 +24,8 @@ func TestAutomaticTaskRestoresNativeAirplaneWithoutSoftwareIMS(t *testing.T) {
 	}
 	pool := device.NewPool(&config.Config{})
 	w := &device.Worker{ID: "modem", Pool: pool,
-		Config:  config.DeviceConfig{ID: "modem", PhoneMode: "volte", VoWiFiEnabled: true, AirplaneEnabled: true},
+		// Online, as the task left it: only the restore puts flight mode back.
+		Config:  config.DeviceConfig{ID: "modem", PhoneMode: "volte", VoWiFiEnabled: true, AirplaneEnabled: false},
 		Backend: &ussdDeviceBackendStub{mode: "qmi"},
 	}
 	setNestedPrivateField(t, w, []string{"state", "Identity", "ICCID"}, policy.ICCID)

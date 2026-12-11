@@ -3016,8 +3016,8 @@ func (s *Server) useDeviceMgmtSetFlightMode(c businessContext) {
 
 	// 卡策略持久化是硬件动作的前置条件，避免数据库与真实射频状态悄悄分叉。
 	// 蜂窝软件电话与飞行可以并存：只关射频和流量，电话策略保持。
-	if _, _, err := s.patchCardPolicyForDevice(id, func(p *db.CardPolicy) {
-		applyAirplaneToCardPolicy(p, flightModeEnabled)
+	if _, _, err := s.patchCardPolicyFieldsForDevice(id, func(p *db.CardPolicy) ([]string, error) {
+		return applyAirplaneToCardPolicy(p, flightModeEnabled), nil
 	}); err != nil {
 		writeCardPolicyMutationError(c, err)
 		return

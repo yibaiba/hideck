@@ -131,6 +131,9 @@ type Server struct {
 	websheets               *vwebsheet.Broker
 	cardPolicies            cardPolicyStore
 	cardPolicyRestarter     cardPolicyVoWiFiRestarter
+	// cardPolicySavedHook (tests) runs after a card policy PUT saved, before
+	// its reconnect registers under the device management lock.
+	cardPolicySavedHook     func()
 	cardPolicyMWIRedetector cardPolicyMWIRedetector
 	disclaimerAcceptances   disclaimerAcceptanceStore
 	systemTime              systemTimeProvider

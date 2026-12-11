@@ -186,6 +186,10 @@ type Manager struct {
 	coreReadyLastErr  string
 	coreReadySince    time.Time
 	desiredConnection bool
+	// staged: PrepareConnect brought data calls up (state Connecting) that
+	// nobody has committed yet; stagedGen tells one prepare from the next.
+	staged    bool
+	stagedGen uint64
 
 	// Event handling
 	// Event handling / 事件处理
@@ -311,6 +315,7 @@ type Manager struct {
 	getIMSIStrictHook                 func(ctx context.Context) (string, error)
 	getRuntimeSettingsHook            func(ctx context.Context, wds *qmi.WDSService, family uint8) (*qmi.RuntimeSettings, error)
 	stopNetworkInterfaceHook          func(ctx context.Context, wds *qmi.WDSService, handle uint32) error
+	startNetworkInterfaceHook         func(ctx context.Context, wds *qmi.WDSService, family uint8) (uint32, error)
 	getDataFormatHook                 func(ctx context.Context) (*qmi.DataFormat, error)
 	setDataFormatHook                 func(ctx context.Context, format qmi.DataFormat) error
 
@@ -665,6 +670,12 @@ func (m *Manager) Connect() error {
 		m.desiredConnection = true
 		m.mu.Unlock()
 		return nil
+	}
+	if m.staged {
+		// Its commit or abort decides: wanting the connection here would redial
+		// one the caller of PrepareConnect gave up.
+		m.mu.Unlock()
+		return fmt.Errorf("a prepared data connect is pending")
 	}
 	if m.state == StateConnecting && (m.handleV4 != 0 || m.handleV6 != 0) {
 		m.desiredConnection = true
@@ -3404,26 +3415,36 @@ func (m *Manager) doConnect() error {
 		m.mu.Unlock()
 		return nil
 	}
-	if m.state == StateConnecting && m.handleV4 != 0 {
+	if m.state == StateConnecting && (m.handleV4 != 0 || m.staged) {
 		m.mu.Unlock()
 		return fmt.Errorf("connection already in progress")
 	}
 	m.state = StateConnecting
+	m.staged = false // a staging whose state left Connecting is over
 	m.mu.Unlock()
+	if err := m.dialLocked(); err != nil {
+		m.handleDialFailure(err)
+		return err
+	}
+	return m.finishConnectLocked()
+}
+
+// dialLocked brings the data calls up: the slow part of a connect. A failure
+// leaves the partial calls for the caller's handleDialFailure. Callers hold
+// dataOpMu with the state set to Connecting.
+func (m *Manager) dialLocked() error {
 	dataCfg := m.dataConfig()
 
 	dialCtx, cancelDial := m.opContext(m.cfg.Timeouts.Dial)
 	defer cancelDial()
 
 	if err := m.ensureDataPlaneServices(dialCtx); err != nil {
-		m.handleDialFailure(err)
 		return err
 	}
 
 	if m.wds == nil && m.wdsV6 == nil {
 		err := fmt.Errorf("wds service not available")
 		m.log.Error("WDS service not available")
-		m.handleDialFailure(err)
 		return err
 	}
 
@@ -3436,17 +3457,13 @@ func (m *Manager) doConnect() error {
 
 		// 1. 确保 Raw IP 模式已开启
 		if err := network.EnableRawIP(masterIface); err != nil {
-			err = fmt.Errorf("enable raw IP on QMAP master %s: %w", masterIface, err)
-			m.handleDialFailure(err)
-			return err
+			return fmt.Errorf("enable raw IP on QMAP master %s: %w", masterIface, err)
 		}
 
 		// 2. 创建 QMAP 虚拟网卡 (如果不存在)
 		muxIfname, err := network.AddQMAPMux(masterIface, m.cfg.MuxID)
 		if err != nil {
-			err = fmt.Errorf("create QMAP MUX ID=%d on %s: %w", m.cfg.MuxID, masterIface, err)
-			m.handleDialFailure(err)
-			return err
+			return fmt.Errorf("create QMAP MUX ID=%d on %s: %w", m.cfg.MuxID, masterIface, err)
 		}
 		m.log.Infof("QMAP 虚拟网卡: %s (MuxID=%d)", muxIfname, m.cfg.MuxID)
 		m.mu.Lock()
@@ -3464,9 +3481,7 @@ func (m *Manager) doConnect() error {
 			ctx, cancel := m.opContext(m.cfg.Timeouts.Dial)
 			if err := m.wds.BindMuxDataPort(ctx, binding); err != nil {
 				cancel()
-				err = fmt.Errorf("bind IPv4 WDS to QMAP MuxID=%d: %w", m.cfg.MuxID, err)
-				m.handleDialFailure(err)
-				return err
+				return fmt.Errorf("bind IPv4 WDS to QMAP MuxID=%d: %w", m.cfg.MuxID, err)
 			} else {
 				m.log.Infof("WDS IPv4 已绑定 MuxID=%d", m.cfg.MuxID)
 			}
@@ -3478,9 +3493,7 @@ func (m *Manager) doConnect() error {
 			ctx, cancel := m.opContext(m.cfg.Timeouts.Dial)
 			if err := m.wdsV6.BindMuxDataPort(ctx, binding); err != nil {
 				cancel()
-				err = fmt.Errorf("bind IPv6 WDS to QMAP MuxID=%d: %w", m.cfg.MuxID, err)
-				m.handleDialFailure(err)
-				return err
+				return fmt.Errorf("bind IPv6 WDS to QMAP MuxID=%d: %w", m.cfg.MuxID, err)
 			} else {
 				m.log.Infof("WDS IPv6 已绑定 MuxID=%d", m.cfg.MuxID)
 			}
@@ -3527,11 +3540,9 @@ func (m *Manager) doConnect() error {
 	// Start IPv4 data call / 启动IPv4数据呼叫
 	if dataCfg.EnableIPv4 {
 		m.log.Info("Starting IPv4 data call...")
-		handle, err := m.wds.StartNetworkInterface(dialCtx,
-			dataCfg.APN, m.cfg.Username, m.cfg.Password, m.cfg.AuthType, qmi.IpFamilyV4)
+		handle, err := m.startNetworkInterface(dialCtx, m.wds, dataCfg.APN, qmi.IpFamilyV4)
 		if err != nil {
 			m.log.WithError(err).Error("IPv4 dial failed")
-			m.handleDialFailure(err)
 			return err
 		}
 		m.handleV4 = handle
@@ -3541,18 +3552,28 @@ func (m *Manager) doConnect() error {
 	// Start IPv6 data call / 启动IPv6数据呼叫
 	if dataCfg.EnableIPv6 && m.wdsV6 != nil {
 		m.log.Info("Starting IPv6 data call...")
-		handle, err := m.wdsV6.StartNetworkInterface(dialCtx,
-			dataCfg.APN, m.cfg.Username, m.cfg.Password, m.cfg.AuthType, qmi.IpFamilyV6)
+		handle, err := m.startNetworkInterface(dialCtx, m.wdsV6, dataCfg.APN, qmi.IpFamilyV6)
 		if err != nil {
 			err = fmt.Errorf("IPv6 dial failed: %w", err)
 			m.log.WithError(err).Error("IPv6 data call required by configuration")
-			m.handleDialFailure(err)
 			return err
 		}
 		m.handleV6 = handle
 		m.log.Infof("IPv6 connected, handle=0x%08x", handle)
 	}
+	return nil
+}
 
+func (m *Manager) startNetworkInterface(ctx context.Context, wds *qmi.WDSService, apn string, family uint8) (uint32, error) {
+	if m.startNetworkInterfaceHook != nil {
+		return m.startNetworkInterfaceHook(ctx, wds, family)
+	}
+	return wds.StartNetworkInterface(ctx, apn, m.cfg.Username, m.cfg.Password, m.cfg.AuthType, family)
+}
+
+// finishConnectLocked configures the host for the data calls up and reports
+// the manager connected. Callers hold dataOpMu.
+func (m *Manager) finishConnectLocked() error {
 	// Get IP settings and configure interface / 获取IP设置并配置接口
 	if err := m.configureNetwork(); err != nil {
 		m.log.WithError(err).Error("Network configuration failed")
@@ -3573,6 +3594,140 @@ func (m *Manager) doConnect() error {
 	return nil
 }
 
+// ErrStagedConnectSuperseded reports a prepared connect that a disconnect,
+// stop, modem reset or other connect ended before it was committed.
+var ErrStagedConnectSuperseded = errors.New("prepared data connect was superseded")
+
+// ErrStagedConnectBusy reports a commit that found another data operation
+// running; the prepared connect is superseded rather than waited for.
+var ErrStagedConnectBusy = fmt.Errorf("%w: another data operation is running", ErrStagedConnectSuperseded)
+
+// PrepareConnect does the slow part of Connect — data plane services, QMAP
+// binding, the data calls, reading their runtime settings — and returns
+// commit, which sets the host addresses and routes and reports the manager
+// connected, and abort, which stops the calls and cleans the data plane up
+// (flushing the interface's addresses and routes and setting it down). QMAP
+// binding already sets raw IP on the master interface and creates the mux
+// interface. Until commit or abort ends it the manager sets no addresses or
+// routes and does not redial by itself, and status checks leave
+// the calls alone; a failed dial is returned, not redialled. Disconnect, Stop
+// or a modem reset meanwhile supersede it: commit then fails and abort does
+// nothing. Commit waits for nothing: another data operation running makes it
+// fail, and a failed commit leaves the calls for abort to stop.
+func (m *Manager) PrepareConnect() (commit func() error, abort func() error, err error) {
+	m.dataOpMu.Lock()
+	defer m.dataOpMu.Unlock()
+	m.mu.Lock()
+	if !m.coreReady {
+		m.mu.Unlock()
+		return nil, nil, fmt.Errorf("manager core not started")
+	}
+	if m.state == StateStopping || m.state == StateConnected ||
+		(m.state == StateConnecting && (m.handleV4 != 0 || m.handleV6 != 0 || m.staged)) {
+		state := m.state
+		m.mu.Unlock()
+		return nil, nil, fmt.Errorf("cannot prepare a data connect in state %s", state)
+	}
+	m.state = StateConnecting
+	m.staged = true
+	m.stagedGen++
+	gen := m.stagedGen
+	m.mu.Unlock()
+	err = m.dialLocked()
+	var pair *runtimeSettingsPair
+	if err == nil {
+		pair, err = m.loadRuntimeSettings()
+	}
+	if err != nil {
+		// Still staged while the calls stop, so no status check puts them on the
+		// host meanwhile. desiredConnection unchanged: a redial only if already wanted.
+		m.handleDialFailure(err)
+		m.takeStaged(gen)
+		return nil, nil, err
+	}
+	return func() error { return m.commitStaged(gen, pair) }, func() error { return m.abortStaged(gen) }, nil
+}
+
+// stagedLiveLocked reports whether staging gen still holds its data calls.
+// Callers hold mu.
+func (m *Manager) stagedLiveLocked(gen uint64) bool {
+	return m.staged && m.stagedGen == gen && m.state == StateConnecting && (m.handleV4 != 0 || m.handleV6 != 0)
+}
+
+// takeStaged ends the staging gen if it is still live and reports whether it was.
+func (m *Manager) takeStaged(gen uint64) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	live := m.stagedLiveLocked(gen)
+	if m.stagedGen == gen {
+		m.staged = false
+	}
+	return live
+}
+
+// endStagedLocked ends staging gen in state s: the flag and the state change
+// together, so no status check runs between them. Callers hold mu.
+func (m *Manager) endStagedLocked(gen uint64, s State) {
+	if m.stagedGen == gen {
+		m.staged = false
+	}
+	if m.state != s {
+		m.log.Infof("State: %s -> %s", m.state, s)
+		m.state = s
+	}
+}
+
+func (m *Manager) commitStaged(gen uint64, pair *runtimeSettingsPair) error {
+	if !m.dataOpMu.TryLock() {
+		return ErrStagedConnectBusy
+	}
+	defer m.dataOpMu.Unlock()
+	m.mu.RLock()
+	live := m.stagedLiveLocked(gen)
+	m.mu.RUnlock()
+	if !live {
+		return ErrStagedConnectSuperseded
+	}
+	// Still staged while the host is configured: status checks keep out.
+	if err := m.applyRuntimeSettings(pair); err != nil {
+		m.log.WithError(err).Error("Network configuration of the prepared connect failed")
+		return err
+	}
+	m.mu.Lock()
+	if !m.stagedLiveLocked(gen) {
+		m.mu.Unlock()
+		return ErrStagedConnectSuperseded
+	}
+	m.endStagedLocked(gen, StateConnected)
+	m.desiredConnection = true
+	m.retryCount = 0
+	settings := m.settings
+	m.mu.Unlock()
+	m.log.Info("Connection established successfully!")
+	m.emitEvent(Event{Type: EventConnected, State: StateConnected, Settings: settings})
+	return nil
+}
+
+// abortStaged stops the calls of staging gen; it stays staged until they are
+// stopped, so no status check puts them on the host meanwhile.
+func (m *Manager) abortStaged(gen uint64) error {
+	m.dataOpMu.Lock()
+	defer m.dataOpMu.Unlock()
+	m.mu.RLock()
+	live := m.stagedLiveLocked(gen)
+	m.mu.RUnlock()
+	if !live {
+		m.takeStaged(gen)
+		return nil
+	}
+	err := m.cleanupDataPlane(true)
+	m.mu.Lock()
+	m.endStagedLocked(gen, StateDisconnected)
+	m.mu.Unlock()
+	m.emitEvent(Event{Type: EventDisconnected, State: StateDisconnected, Error: err})
+	return err
+}
+
 func (m *Manager) doDisconnect() error {
 	m.dataOpMu.Lock()
 	defer m.dataOpMu.Unlock()
@@ -3585,9 +3740,9 @@ func (m *Manager) doDisconnect() error {
 
 func (m *Manager) doStatusCheck(full bool) {
 	m.mu.RLock()
-	if m.isRotating {
+	if m.isRotating || (m.staged && m.state == StateConnecting) {
 		m.mu.RUnlock()
-		return // Skip check during rotation / 轮换期间跳过检查
+		return // Skip check during rotation or a prepared connect / 轮换或预备连接期间跳过检查
 	}
 	currentState := m.state
 	desiredConnection := m.desiredConnection
