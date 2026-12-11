@@ -1087,10 +1087,34 @@ func (c *Client) AllocateClientIDWithContext(ctx context.Context, service uint8)
 		if ctx.Err() != nil {
 			break
 		}
+		if !allocationRetryOnSameChannel(err) {
+			break
+		}
 		time.Sleep(500 * time.Millisecond)
 	}
 
 	return 0, fmt.Errorf("allocate client ID request failed after retries: %w", lastErr)
+}
+
+// allocationRetryOnSameChannel 判断 allocate client ID 失败后还能不能在同一条
+// 通道上再试一次。
+//
+// 超时不行：超时说明模组还没就绪，请求可能仍在模组侧排队，迟到的应答会被配给
+// 下一笔事务（qmicli 的 "Unexpected response of type 0x00XX ... request of
+// type 0x00YY" 就是这个形态），CTL 通道从此错位——重开设备、重绑 qmi_wwan 都
+// 不恢复，只有复位模组才行。慢启动模组冷启动时正是这样从「再等等」被推成
+// 「必须复位」。把错误直接交回上层，由 manager 关闭设备、重新打开再试。
+//
+// 其余错误（写失败、连接被拒等）没有迟到应答的风险，保留原有的同通道重试。
+func allocationRetryOnSameChannel(err error) bool {
+	if err == nil {
+		return false
+	}
+	var timeoutErr *TimeoutError
+	if errors.As(err, &timeoutErr) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	return true
 }
 
 // ReleaseClientID releases a client ID for the given service / ReleaseClientID释放给定服务的客户端ID
