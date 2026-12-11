@@ -257,10 +257,14 @@ type Pool struct {
 	switchingDevices map[string]bool
 	switchContexts   map[string]esimSwitchContext
 	switchTokens     map[string]uint64
-	// switchPolicyFailures: per device, the last switch whose finalize ended
-	// with the card policy not applied, for its waiter. Under switchMu.
-	switchPolicyFailures map[string]esimSwitchPolicyFailure
-	switchSeq            uint64
+	// switchWatches: per device, one watch for each SwitchESIMProfileAndWait
+	// waiting there, with the outcome of each switch begun meanwhile, by token.
+	// Under switchMu.
+	switchWatches map[string][]*esimSwitchWatch
+	switchSeq     uint64
+	// switchWaitPollHook, for tests, runs in SwitchESIMProfileAndWait between
+	// reading the switch epoch and reading its switch's outcome.
+	switchWaitPollHook func()
 
 	lebaraRecoverMu sync.Mutex
 	lebaraRecover   map[string]*lebaraUKIdentityRecoverState

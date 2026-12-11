@@ -61,10 +61,12 @@ func (p *Pool) ApplyCurrentCardPolicy(deviceID, reason string) error {
 	return nil
 }
 
-// switchProfileForWait asks the eSIM manager for the switch; a test replaces it
-// to drive the switch callbacks without a card.
+// switchProfileForWait asks the eSIM manager for the switch and reports the
+// switch's token for ctx; a test replaces it to drive the switch callbacks
+// without a card.
 var switchProfileForWait = func(ctx context.Context, w *Worker, iccid, aid string) error {
-	_, err := w.EsimMgr.SwitchProfileWithResult(ctx, iccid, aid)
+	result, err := w.EsimMgr.SwitchProfileWithResult(ctx, iccid, aid)
+	reportESIMSwitchStarted(ctx, result.SwitchToken)
 	return err
 }
 
@@ -74,6 +76,7 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 	if p == nil {
 		return errors.New("device pool is unavailable")
 	}
+	deviceID = strings.TrimSpace(deviceID) // the switch callbacks key by the Worker's ID
 	releaseOperation, err := p.AcquireDeviceOperation(deviceID)
 	if err != nil {
 		return err
@@ -95,24 +98,32 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 	}
 	owner := captureAutomationDeviceOwner(worker)
 	transition := p.policyTransitionFor(deviceID)
-	epochBeforeSwitch := policySwitchEpoch(transition)
-	if err := switchProfileForWait(ctx, worker, target, strings.TrimSpace(aid)); err != nil {
+	// Watch before asking: the initiator hands back its switch's token, and the
+	// switch's epoch and outcome stay on that token whatever begins after it.
+	watch, stopWatching := p.watchESIMSwitches(deviceID)
+	defer stopWatching()
+	started := &esimSwitchStarted{}
+	if err := switchProfileForWait(withESIMSwitchStarted(ctx, started), worker, target, strings.TrimSpace(aid)); err != nil {
 		return fmt.Errorf("switch device %s to profile %s: %w", deviceID, target, err)
-	}
-	expectedEpoch := policySwitchEpoch(transition)
-	if expectedEpoch > epochBeforeSwitch+1 {
-		return fmt.Errorf("wait for device %s profile %s: device operation was replaced", deviceID, target)
 	}
 
 	ticker := time.NewTicker(automationStatePollInterval)
 	defer ticker.Stop()
 	for {
-		// Its own switch's failure first: a later switch must not hide it.
-		switching, err := p.esimSwitchResult(deviceID, epochBeforeSwitch, expectedEpoch)
+		// The epoch before the outcome. A later switch moves the epoch and the
+		// token in one transition critical section, and the finalize records a
+		// failure only while its token is current, so once the epoch read here
+		// has moved, the outcome read next is final. Its own failure is then
+		// reported first: a later switch must not hide it.
+		currentEpoch := policySwitchEpoch(transition)
+		if p.switchWaitPollHook != nil {
+			p.switchWaitPollHook()
+		}
+		switching, epoch, err := p.esimSwitchResult(deviceID, watch, started.token)
 		if err != nil {
 			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
 		}
-		if policySwitchEpoch(transition) != expectedEpoch {
+		if currentEpoch != epoch {
 			return fmt.Errorf("wait for device %s profile %s: device operation was replaced", deviceID, target)
 		}
 		current := p.GetWorker(deviceID)

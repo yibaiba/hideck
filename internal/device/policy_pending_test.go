@@ -346,9 +346,14 @@ func TestSwitchFinalizeReportsFailedPolicyToWaiter(t *testing.T) {
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline, liveICCID: iccid, liveIMSI: iccid}
 	w := &Worker{ID: "dev-1", Config: config.DeviceConfig{ID: "dev-1", NetworkEnabled: true}, Backend: be}
 	p.workers["dev-1"] = w
-	withSwitchSnapshot(p, "dev-1", esimSwitchContext{FlightModeBefore: true, Epoch: 7})
+	watch, stop := p.watchESIMSwitches("dev-1")
+	defer stop()
+	withSwitchSnapshot(p, "dev-1", esimSwitchContext{FlightModeBefore: true, Epoch: 7, SwitchToken: 3})
 	p.switchMu.Lock()
 	p.switchTokens["dev-1"] = 3 // a finalize without a token is checked as the other token-less steps are
+	// The switch and a later one, as beginESIMSwitch records them.
+	watch.outcomes[3] = &esimSwitchOutcome{epoch: 7}
+	watch.outcomes[4] = &esimSwitchOutcome{epoch: 8}
 	p.switchMu.Unlock()
 
 	p.handleESIMSwitchAfter("dev-1", 0)
@@ -356,15 +361,15 @@ func TestSwitchFinalizeReportsFailedPolicyToWaiter(t *testing.T) {
 	if len(be.setCalls) != 0 {
 		t.Fatalf("radio commands = %v; want the finalize ended at the failed policy, without a snapshot restore", be.setCalls)
 	}
-	if _, err := p.esimSwitchResult("dev-1", 6, 7); err == nil {
+	if _, _, err := p.esimSwitchResult("dev-1", watch, 3); err == nil {
 		t.Fatal("the switch's waiter got no failure")
 	}
-	if _, err := p.esimSwitchResult("dev-1", 7, 8); err != nil {
+	if _, _, err := p.esimSwitchResult("dev-1", watch, 4); err != nil {
 		t.Fatalf("a later switch's waiter got %v", err)
 	}
 	// round 3: a waiter whose request began no switch is not given an earlier one's failure.
-	if _, err := p.esimSwitchResult("dev-1", 7, 7); err != nil {
-		t.Fatalf("a waiter whose request began no switch got %v", err)
+	if _, _, err := p.esimSwitchResult("dev-1", watch, 0); err == nil || strings.Contains(err.Error(), "切卡后最新卡策略未应用") {
+		t.Fatalf("a waiter whose request began no switch got %v; want the switch reported unregistered", err)
 	}
 }
 

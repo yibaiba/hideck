@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/damonto/euicc-go/lpa"
 	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/cardpolicy"
 	"github.com/yibaiba/hideck/internal/config"
@@ -47,8 +49,9 @@ func switchWaitPool(t *testing.T, afterSwitch func(p *Pool, token uint64)) (*Poo
 
 	onBefore, _, _, _, _ := p.buildESIMSwitchCallbacks(w.ID, w, false)
 	original := switchProfileForWait
-	switchProfileForWait = func(_ context.Context, _ *Worker, iccid, _ string) error {
+	switchProfileForWait = func(ctx context.Context, _ *Worker, iccid, _ string) error {
 		token, err := onBefore(esim.SwitchOperationEnableProfile, iccid)
+		reportESIMSwitchStarted(ctx, token)
 		if err != nil {
 			return err
 		}
@@ -119,6 +122,131 @@ func TestSwitchAndWaitKeepsItsFailureWhenAnotherSwitchBegins(t *testing.T) {
 	}
 }
 
+// hideck#132 review: each switch keeps its own outcome while its waiter waits.
+// The next switch begins and fails too before the initiator of the first one
+// returns: the waiter gets its own switch's failure, not the later one's.
+func TestSwitchAndWaitKeepsItsFailureWhenALaterSwitchFails(t *testing.T) {
+	finalized := make(chan struct{})
+	p, w, resolver := switchWaitPool(t, func(p *Pool, token uint64) {
+		defer close(finalized)
+		_, onAfter, _, _, _ := p.buildESIMSwitchCallbacks("dev-1", p.GetWorker("dev-1"), false)
+		onAfter(token)
+		next := p.beginESIMSwitch("dev-1", "8944000000000000095")
+		p.failESIMSwitchPolicyUnapplied("dev-1", next.SwitchToken, "next_switch", errors.New("next switch failure"))
+	})
+	resolver.fail.Store(true)
+	start := switchProfileForWait
+	switchProfileForWait = func(ctx context.Context, worker *Worker, iccid, aid string) error {
+		err := start(ctx, worker, iccid, aid)
+		<-finalized
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	err := p.SwitchESIMProfileAndWait(ctx, w.ID, "8944000000000000087", "")
+	if err == nil || !strings.Contains(err.Error(), "database is locked") || strings.Contains(err.Error(), "next switch failure") {
+		t.Fatalf("err = %v; want the waiter's own switch's failure", err)
+	}
+}
+
+// hideck#132 review round 5: the waiter's own failure, recorded with the next
+// switch begun between its reads of the epoch and of its outcome, is reported,
+// not "device operation was replaced".
+func TestSwitchAndWaitReportsFailureRecordedWhilePolling(t *testing.T) {
+	tokens := make(chan uint64, 1)
+	p, w, resolver := switchWaitPool(t, func(_ *Pool, token uint64) { tokens <- token })
+	resolver.fail.Store(true)
+	var once sync.Once
+	p.switchWaitPollHook = func() {
+		once.Do(func() {
+			_, onAfter, _, _, _ := p.buildESIMSwitchCallbacks("dev-1", p.GetWorker("dev-1"), false)
+			onAfter(<-tokens)
+			p.beginESIMSwitch("dev-1", "8944000000000000095")
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	err := p.SwitchESIMProfileAndWait(ctx, w.ID, "8944000000000000087", "")
+	if err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("err = %v; want the waiter's own switch's failure", err)
+	}
+}
+
+// The production initiator hands the eSIM manager's switch token back to the
+// waiter, also when the switch is refused before the SIM is accessed.
+func TestSwitchProfileForWaitReportsTheManagersToken(t *testing.T) {
+	prepareErr := errors.New("old VoWiFi task still running")
+	mgr := esim.NewManagerWithChannelFactoryCallbacks("dev-1",
+		func([]byte) (*lpa.Client, error) { return nil, errors.New("the SIM was accessed") },
+		func() {},
+		esim.ChannelFactorySwitchCallbacks{OnBeforeSwitch: func(esim.SwitchOperation, string) (uint64, error) { return 7, prepareErr }})
+	started := &esimSwitchStarted{}
+	err := switchProfileForWait(withESIMSwitchStarted(context.Background(), started), &Worker{ID: "dev-1", EsimMgr: mgr}, "8986001234567890123", "")
+	if !errors.Is(err, prepareErr) || started.token != 7 {
+		t.Fatalf("err=%v token=%d; want the prepare failure and token 7", err, started.token)
+	}
+}
+
+// The device ID is trimmed once, so the waiter watches the key the switch
+// callbacks use.
+func TestSwitchAndWaitTrimsDeviceID(t *testing.T) {
+	p, w, _ := switchWaitPool(t, func(p *Pool, token uint64) {
+		_, onAfter, _, _, _ := p.buildESIMSwitchCallbacks("dev-1", p.GetWorker("dev-1"), false)
+		onAfter(token)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := p.SwitchESIMProfileAndWait(ctx, " "+w.ID+" ", "8944000000000000087", ""); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// Waiters on one device may overlap: each watch gets each switch's outcome,
+// one waiter leaving does not drop the other's, and the first failure is kept.
+func TestSwitchWatchesOverlap(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	watchA, stopA := p.watchESIMSwitches("dev-1")
+	_, stopB := p.watchESIMSwitches("dev-1")
+	snapshot := p.beginESIMSwitch("dev-1", "8944000000000000087")
+	stopB()
+	p.failESIMSwitchPolicyUnapplied("dev-1", snapshot.SwitchToken, "first", errors.New("database is locked"))
+	p.failESIMSwitchPolicyUnapplied("dev-1", snapshot.SwitchToken, "second", nil)
+
+	if _, _, err := p.esimSwitchResult("dev-1", watchA, snapshot.SwitchToken); err == nil || !strings.Contains(err.Error(), "database is locked") {
+		t.Fatalf("err = %v; want the first failure, kept after the other waiter left", err)
+	}
+	stopA()
+	p.switchMu.Lock()
+	defer p.switchMu.Unlock()
+	if len(p.switchWatches) != 0 {
+		t.Fatalf("watches = %v; want none after both waiters", p.switchWatches)
+	}
+}
+
+// Outcomes are kept only while a waiter watches the device: a switch that
+// failed before is not in the watch, and the watch is gone once the waiter is.
+func TestSwitchOutcomesKeptOnlyWhileWatched(t *testing.T) {
+	p := NewPool(&config.Config{})
+	defer p.cancel()
+	earlier := p.beginESIMSwitch("dev-1", "8944000000000000087")
+	p.failESIMSwitchPolicyUnapplied("dev-1", earlier.SwitchToken, "unwatched", nil)
+
+	watch, stop := p.watchESIMSwitches("dev-1")
+	if _, _, err := p.esimSwitchResult("dev-1", watch, earlier.SwitchToken); err == nil || strings.Contains(err.Error(), "unwatched") {
+		t.Fatalf("err = %v; want the unwatched switch unregistered, without its failure", err)
+	}
+	stop()
+	p.switchMu.Lock()
+	defer p.switchMu.Unlock()
+	if len(p.switchWatches) != 0 {
+		t.Fatalf("watches = %v; want none after the waiter", p.switchWatches)
+	}
+}
+
 // A finalize the timeout guard ends before it reached the card policy gives
 // the switch's waiter a failure, not a success on the target SIM; a guard after
 // the policy was applied records none.
@@ -134,7 +262,8 @@ func TestSwitchTimeoutGuardReportsUnappliedPolicyToWaiter(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewPool(&config.Config{})
 			defer p.cancel()
-			before := policySwitchEpoch(p.policyTransitionFor("dev-1"))
+			watch, stop := p.watchESIMSwitches("dev-1")
+			defer stop()
 			snapshot := p.beginESIMSwitch("dev-1", "8944000000000000087")
 			p.switchMu.Lock()
 			current := p.switchContexts["dev-1"]
@@ -144,7 +273,7 @@ func TestSwitchTimeoutGuardReportsUnappliedPolicyToWaiter(t *testing.T) {
 
 			p.guardESIMSwitchTimeout("dev-1", snapshot.CapturedAt, time.Millisecond, time.Millisecond)
 
-			switching, err := p.esimSwitchResult("dev-1", before, snapshot.Epoch)
+			switching, _, err := p.esimSwitchResult("dev-1", watch, snapshot.SwitchToken)
 			if switching || (err != nil) != tc.wantErr || (err != nil && !strings.Contains(err.Error(), "switch_timeout_guard")) {
 				t.Fatalf("switching=%v err=%v; want the guard's failure=%v", switching, err, tc.wantErr)
 			}
