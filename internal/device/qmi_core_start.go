@@ -61,6 +61,15 @@ func (p *Pool) startQMICoreWithStartupBudget(worker *Worker, reason string) erro
 	worker.markQMICoreStarting()
 	p.markQMILifecycleStarting(worker, reason)
 
+	// 模组可能还没开机完成：USB 枚举之后，模组内部的 QMI 服务还要一段时间才
+	// 就绪，这时申请 client ID 会让迟到的应答与下一笔事务错配，CTL 从此失步
+	// 且只有复位模组能恢复。先等模组开机完成再打开控制口；等不到就交给下面的
+	// 重试循环，不在启动路径上耗着。
+	if !p.waitQMIModuleBootReady(p.ctx, worker, qmiBootGateQuickBudget) {
+		p.startQMICoreRetryLoop(worker)
+		return nil
+	}
+
 	result := runQMIStartCoreAttempt(p.ctx, worker.QMICore.StartCoreContext, qmiCoreStartupInlineBudget)
 	if result.err == nil {
 		cleanupWorkerStartupSIMAuthLogicalChannels(worker)
@@ -120,6 +129,13 @@ func (p *Pool) startQMICoreRetryLoop(worker *Worker) {
 			}
 
 			p.markQMILifecycleStarting(worker, "qmi_start_core")
+			// 每轮都先确认模组已经开机完成：冷启动时这里会安静地等到 SIM
+			// 就绪，期间完全不碰 cdc-wdm（这是避免 CTL 失步的关键）。
+			if !p.waitQMIModuleBootReady(p.ctx, worker, qmiBootGateRetryBudget) {
+				// 模组还没开机完成不算失败，也不计入 USB 复位的连续失败计数。
+				wedgeStreak = 0
+				continue
+			}
 			if err := runQMIStartCoreRetryAttempt(p.ctx, worker.QMICore.StartCoreContext, qmiCoreRetryAttemptBudget); err == nil {
 				logger.Info(fmt.Sprintf("[%s] QMI Core 已恢复启动", worker.ID))
 				cleanupWorkerStartupSIMAuthLogicalChannels(worker)

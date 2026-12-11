@@ -151,6 +151,11 @@ type Worker struct {
 	qmiUSBNeedsReauthorize  atomic.Bool
 	cellularRadioSuppressed atomic.Bool
 
+	// qmiBootGateReady 记录「模组自报开机完成」的起始时间：CPIN READY 之后
+	// 还要连续稳定一段窗口才允许打开控制口（见 qmi_boot_gate.go）。
+	qmiBootGateMu    sync.Mutex
+	qmiBootGateReady time.Time
+
 	// AT 口活性缓存：配置/快照里的主 AT 口可能在模组异常复位后失效，需要在
 	// 本设备的候选串口里重新探测（见 at_port_live.go）。
 	atPortLiveMu sync.Mutex
