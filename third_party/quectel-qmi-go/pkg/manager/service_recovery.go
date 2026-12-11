@@ -198,6 +198,16 @@ func (m *Manager) noteServiceOperationSuccess(service string, op string) {
 	m.serviceTimeoutMu.Unlock()
 }
 
+// serviceRecoveryLogInterval 是同一个 service 的恢复升级日志最小间隔（见
+// allowServiceRecoveryLog）。
+const serviceRecoveryLogInterval = 30 * time.Second
+
+// recoveryLogState 记录某个 service 的恢复升级日志上次放行时刻与被抑制条数。
+type recoveryLogState struct {
+	at         time.Time
+	suppressed int
+}
+
 func (m *Manager) logServiceRecovery(service string, op string, phase string, err error, message string) {
 	log := Logger(NewNopLogger())
 	if m != nil && m.log != nil {
@@ -248,6 +258,64 @@ func (m *Manager) triggerCoreRecoveryFromService(service string, op string, phas
 	m.logServiceRecovery(service, op, "recover-core", cause, "Scheduling core recovery due to service failure")
 	m.enqueueModemResetEvent(strings.ToLower(service) + "_recovery")
 	return true
+}
+
+// escalateServiceRecovery 在「服务级恢复已无路可走」时统一升级到核心恢复。
+//
+// DMS/WMS/VOICE 的 ensure / rebind / retry 失败分支此前只打一句
+// "core recovery skipped" 就返回：模组侧 QMI 一旦卡死，调用方就永远停在
+// 「控制面不健康、但没人推动恢复」的状态，现场表现为
+// DMS ensure failed (core recovery skipped) 无限重复、数据再也起不来。
+// NAS 的同类分支一直是升级到核心恢复的，这里把四个服务对齐到同一语义。
+//
+// triggerCoreRecoveryFromService 自带冷却、「core 未就绪不触发」与事件去重，
+// 因此升级不会带来额外的复位风暴；被拒时保留一条带原因的日志，便于现场判断
+// 是冷却还是核心没起来。
+func (m *Manager) escalateServiceRecovery(service, op, phase string, cause error, note string) {
+	if m == nil {
+		return
+	}
+	if m.triggerCoreRecoveryFromService(service, op, phase, cause) {
+		return
+	}
+	// 被冷却/核心未就绪挡住时，服务级失败会在窗口期内被几十个调用点反复触发
+	// （现场实测一秒十几行），把真正有用的日志淹掉。限流键收敛到 service：
+	// 同一个服务的多个 op（DMS 的 GetSIMStatus/GetICCID/GetIMSI…）在
+	// serviceRecoveryLogInterval 内只记一条，并累计被抑制的条数，下次放行时
+	// 带上 suppressed 计数——按 op 细分的话限流形同虚设。
+	key := strings.ToUpper(strings.TrimSpace(service))
+	allow, suppressed := m.allowServiceRecoveryLog(key)
+	if !allow {
+		return
+	}
+	message := note + " (core recovery deferred: cooldown or core not ready)"
+	if suppressed > 0 {
+		message = fmt.Sprintf("%s (suppressed %d similar since last report)", message, suppressed)
+	}
+	m.logServiceRecovery(service, op, phase, cause, message)
+}
+
+// allowServiceRecoveryLog 返回是否放行本条恢复升级日志，以及自上次放行以来被
+// 抑制的条数（放行时清零）。键按 service 收敛，理由见 escalateServiceRecovery。
+func (m *Manager) allowServiceRecoveryLog(key string) (bool, int) {
+	if m == nil || key == "" {
+		return true, 0
+	}
+	now := time.Now()
+	m.recoveryLogMu.Lock()
+	defer m.recoveryLogMu.Unlock()
+	if m.recoveryLogAt == nil {
+		m.recoveryLogAt = make(map[string]recoveryLogState)
+	}
+	state := m.recoveryLogAt[key]
+	if !state.at.IsZero() && now.Sub(state.at) < serviceRecoveryLogInterval {
+		state.suppressed++
+		m.recoveryLogAt[key] = state
+		return false, 0
+	}
+	suppressed := state.suppressed
+	m.recoveryLogAt[key] = recoveryLogState{at: now}
+	return true, suppressed
 }
 
 // RequestCoreRecovery asks the manager to run the same core recovery path used
@@ -313,7 +381,7 @@ func withDMSRecoveryValue[T any](m *Manager, op string, fn func(dms *qmi.DMSServ
 	dms, err := m.ensureDMSService()
 	if err != nil {
 		if m.shouldRecoverDMSError(op, err) {
-			m.logServiceRecovery("DMS", op, "initial", err, "DMS ensure failed (core recovery skipped)")
+			m.escalateServiceRecovery("DMS", op, "initial", err, "DMS ensure failed; escalating to core recovery")
 		}
 		return zero, err
 	}
@@ -333,7 +401,7 @@ func withDMSRecoveryValue[T any](m *Manager, op string, fn func(dms *qmi.DMSServ
 	dms, rebindErr := m.rebindDMSService("recover:" + op)
 	m.dmsRecoveryMu.Unlock()
 	if rebindErr != nil {
-		m.logServiceRecovery("DMS", op, "rebind", rebindErr, "DMS service rebind failed (core recovery skipped)")
+		m.escalateServiceRecovery("DMS", op, "rebind", rebindErr, "DMS service rebind failed; escalating to core recovery")
 		return zero, fmt.Errorf("%s: DMS rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 
@@ -598,7 +666,7 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 	wms, err := m.ensureWMSService()
 	if err != nil {
 		if m.shouldRecoverWMSError(op, err) {
-			m.logServiceRecovery("WMS", op, "initial", err, "WMS ensure failed (core recovery skipped)")
+			m.escalateServiceRecovery("WMS", op, "initial", err, "WMS ensure failed; escalating to core recovery")
 		}
 		return zero, err
 	}
@@ -618,7 +686,7 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 	wms, rebindErr := m.rebindWMSService("recover:" + op)
 	m.wmsRecoveryMu.Unlock()
 	if rebindErr != nil {
-		m.logServiceRecovery("WMS", op, "rebind", rebindErr, "WMS service rebind failed (core recovery skipped)")
+		m.escalateServiceRecovery("WMS", op, "rebind", rebindErr, "WMS service rebind failed; escalating to core recovery")
 		return zero, fmt.Errorf("%s: WMS rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 
@@ -629,7 +697,7 @@ func withWMSRecoveryValue[T any](m *Manager, op string, fn func(wms *qmi.WMSServ
 		return retryResult, nil
 	}
 	if m.shouldRecoverWMSError(op, retryErr) {
-		m.logServiceRecovery("WMS", op, "retry", retryErr, "WMS operation still failing after rebind (core recovery skipped)")
+		m.escalateServiceRecovery("WMS", op, "retry", retryErr, "WMS operation still failing after rebind; escalating to core recovery")
 	}
 	return retryResult, retryErr
 }
@@ -746,7 +814,7 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 	voice, err := m.ensureVOICEService()
 	if err != nil {
 		if m.shouldRecoverVOICEError(op, err) {
-			m.logServiceRecovery("VOICE", op, "initial", err, "VOICE ensure failed (core recovery skipped)")
+			m.escalateServiceRecovery("VOICE", op, "initial", err, "VOICE ensure failed; escalating to core recovery")
 		}
 		return zero, err
 	}
@@ -766,7 +834,7 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 	voice, rebindErr := m.rebindVOICEService("recover:" + op)
 	m.voiceRecoveryMu.Unlock()
 	if rebindErr != nil {
-		m.logServiceRecovery("VOICE", op, "rebind", rebindErr, "VOICE service rebind failed (core recovery skipped)")
+		m.escalateServiceRecovery("VOICE", op, "rebind", rebindErr, "VOICE service rebind failed; escalating to core recovery")
 		return zero, fmt.Errorf("%s: VOICE rebind failed: %w (initial=%v)", op, rebindErr, err)
 	}
 
@@ -777,7 +845,7 @@ func withVOICERecoveryValue[T any](m *Manager, op string, fn func(voice *qmi.VOI
 		return retryResult, nil
 	}
 	if m.shouldRecoverVOICEError(op, retryErr) {
-		m.logServiceRecovery("VOICE", op, "retry", retryErr, "VOICE operation still failing after rebind (core recovery skipped)")
+		m.escalateServiceRecovery("VOICE", op, "retry", retryErr, "VOICE operation still failing after rebind; escalating to core recovery")
 	}
 	return retryResult, retryErr
 }

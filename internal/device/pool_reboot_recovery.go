@@ -88,6 +88,9 @@ type modemRebootRecoveryOptions struct {
 	hadVoWiFi              bool // VoWiFi was stopped before the reset; used when restoreVoWiFi is false.
 	transportEvent         *TransportRecoveryEvent
 	transportEventObserved bool
+	// resetModem 要求在移除 Worker / 重扫之前先用 AT+CFUN=1,1 让模组复位。
+	// 只用于「模组侧 QMI 已失步，重建 Worker 解决不了」的场景。
+	resetModem bool
 }
 
 func defaultModemRebootRecoveryOptions(deviceID string, reason string) modemRebootRecoveryOptions {
@@ -509,7 +512,7 @@ func (p *Pool) ScheduleModemRebootRecoveryAfterVoWiFiStop(worker *Worker, reason
 	return true
 }
 
-func (p *Pool) scheduleWorkerRecoveryWithTransportEvent(deviceID string, reason string, event *TransportRecoveryEvent) bool {
+func (p *Pool) scheduleWorkerRecoveryWithTransportEvent(deviceID string, reason string, event *TransportRecoveryEvent, mutators ...func(*modemRebootRecoveryOptions)) bool {
 	deviceID = strings.TrimSpace(deviceID)
 	reason = strings.TrimSpace(reason)
 	if p == nil || deviceID == "" {
@@ -521,6 +524,11 @@ func (p *Pool) scheduleWorkerRecoveryWithTransportEvent(deviceID string, reason 
 	opts := defaultModemRebootRecoveryOptions(deviceID, reason)
 	opts.delays = recoveryDelaysForReason(reason)
 	opts.transportEvent = event
+	for _, mutate := range mutators {
+		if mutate != nil {
+			mutate(&opts)
+		}
+	}
 	if event != nil && p.transportRecovery != nil {
 		if event.DeviceID == "" {
 			event.DeviceID = deviceID
@@ -650,6 +658,10 @@ func (p *Pool) runModemRebootRecovery(opts modemRebootRecoveryOptions) {
 	}
 	if p.lifecycle != nil {
 		p.lifecycle.BeginRecovery(opts.deviceID, LifecyclePhaseUSBWait, opts.reason, qmiLifecycleRecoveryTTL)
+	}
+	if opts.resetModem {
+		// 必须在移除 Worker 之前做：复位要用这个 Worker 的 AT 口与射频策略。
+		p.resetModemBeforeRecoveryScan(opts)
 	}
 	if opts.removeBeforeScan {
 		if err := p.removeInitialRecoveryWorker(opts); err != nil {

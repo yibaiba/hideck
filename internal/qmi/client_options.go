@@ -1,11 +1,24 @@
 package qmicore
 
 import (
+	"os"
 	"strings"
 
 	qmiq "github.com/iniwex5/quectel-qmi-go/pkg/qmi"
 	"github.com/yibaiba/hideck/internal/config"
 )
+
+// qmiProxyReachableFn 报告本进程能不能用 qmi-proxy。
+//
+// qmi-proxy 以 root 运行，并按 SO_PEERCRED 校验客户端 uid：非 root 进程既启动
+// 不了它，也连不上它。这种部署（容器里以普通用户运行、systemd 的
+// DynamicUser、OpenWrt 的 procd + ujail 等）每次打开控制口都要白等一次代理
+// 超时，QMI 初始化预算被吃光，现场表现为 CTL GET_VERSION_INFO
+// context deadline exceeded，而 AT 侧一切正常。
+//
+// 抽成变量是为了让「能用代理」和「不能用代理」两条路径都能在单元测试里覆盖：
+// CI 通常以普通用户运行，只按真实 euid 断言的话，代理路径永远不会被测到。
+var qmiProxyReachableFn = func() bool { return os.Geteuid() == 0 }
 
 func ClientOptionsFromDeviceConfig(cfg config.DeviceConfig) qmiq.ClientOptions {
 	opts, _ := clientOptionsFromDeviceConfig(cfg)
@@ -150,8 +163,16 @@ func applyQMITransportDecision(opts *qmiq.ClientOptions, decision qmiTransportDe
 	opts.ProxyFallbackToRaw = false
 }
 
+// forceProxy 按决策走 qmi-proxy；进程用不了代理时退回直连控制口。
 func forceProxy(opts *qmiq.ClientOptions) {
 	if opts == nil {
+		return
+	}
+	if !qmiProxyReachableFn() {
+		// 直连是这类部署唯一可行的路径，代价是失去 qmi-proxy 的多客户端
+		// 串行化（请求重叠的兼容模式见 docs/qmi-serial-requests.md）。
+		opts.UseProxy = false
+		opts.ProxyFallbackToRaw = false
 		return
 	}
 	opts.UseProxy = true
