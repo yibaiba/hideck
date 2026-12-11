@@ -262,9 +262,12 @@ type Pool struct {
 	// Under switchMu.
 	switchWatches map[string][]*esimSwitchWatch
 	switchSeq     uint64
-	// switchWaitPollHook, for tests, runs in SwitchESIMProfileAndWait between
-	// reading the switch epoch and reading its switch's outcome.
+	// switchWaitPollHook, for tests, runs in SwitchESIMProfileAndWait before
+	// each observation of its switch, outside the transition lock.
 	switchWaitPollHook func()
+	// switchWaitObserveHook, for tests, runs inside an observation, holding the
+	// transition lock, between reading the epoch and reading the outcome.
+	switchWaitObserveHook func()
 
 	lebaraRecoverMu sync.Mutex
 	lebaraRecover   map[string]*lebaraUKIdentityRecoverState

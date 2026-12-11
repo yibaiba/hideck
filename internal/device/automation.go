@@ -110,27 +110,14 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 	ticker := time.NewTicker(automationStatePollInterval)
 	defer ticker.Stop()
 	for {
-		// The epoch before the outcome. A later switch moves the epoch and the
-		// token in one transition critical section, and the finalize records a
-		// failure only while its token is current, so once the epoch read here
-		// has moved, the outcome read next is final. Its own failure is then
-		// reported first: a later switch must not hide it.
-		currentEpoch := policySwitchEpoch(transition)
 		if p.switchWaitPollHook != nil {
 			p.switchWaitPollHook()
 		}
-		switching, epoch, err := p.esimSwitchResult(deviceID, watch, started.token)
+		done, err := p.switchWaitObserve(transition, deviceID, watch, started.token, owner, target)
 		if err != nil {
 			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
 		}
-		if currentEpoch != epoch {
-			return fmt.Errorf("wait for device %s profile %s: device operation was replaced", deviceID, target)
-		}
-		current := p.GetWorker(deviceID)
-		if current != nil && !owner.matches(current) {
-			return fmt.Errorf("wait for device %s profile %s: physical device was replaced", deviceID, target)
-		}
-		if current != nil && !switching && normalizeAutomationICCID(current.CurrentICCID()) == target {
+		if done {
 			return nil
 		}
 		select {
@@ -139,6 +126,34 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 		case <-ticker.C:
 		}
 	}
+}
+
+// switchWaitObserve reports whether the waiter's own switch has completed on
+// target, judged in one transition critical section. A switch begins only under
+// that lock and moves the epoch there, so no switch begins between the reads of
+// the waiter's outcome, the epoch and the device's identity here: a completion
+// seen while the epoch is still the switch's own is that switch's, never a
+// later one's on the same target. The switch's own recorded failure is
+// reported first, before any later switch.
+func (p *Pool) switchWaitObserve(transition *policyTransition, deviceID string, watch *esimSwitchWatch, token uint64, owner automationDeviceOwner, target string) (bool, error) {
+	transition.Lock()
+	defer transition.Unlock()
+	currentEpoch := transition.switchEpoch
+	if p.switchWaitObserveHook != nil {
+		p.switchWaitObserveHook()
+	}
+	switching, epoch, err := p.esimSwitchResult(deviceID, watch, token)
+	if err != nil {
+		return false, err
+	}
+	if currentEpoch != epoch {
+		return false, errors.New("device operation was replaced")
+	}
+	current := p.GetWorker(deviceID)
+	if current != nil && !owner.matches(current) {
+		return false, errors.New("physical device was replaced")
+	}
+	return current != nil && !switching && normalizeAutomationICCID(current.CurrentICCID()) == target, nil
 }
 
 func captureAutomationDeviceOwner(worker *Worker) automationDeviceOwner {

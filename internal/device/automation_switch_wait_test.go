@@ -151,8 +151,8 @@ func TestSwitchAndWaitKeepsItsFailureWhenALaterSwitchFails(t *testing.T) {
 }
 
 // hideck#132 review round 5: the waiter's own failure, recorded with the next
-// switch begun between its reads of the epoch and of its outcome, is reported,
-// not "device operation was replaced".
+// switch begun before its observation, is reported, not "device operation was
+// replaced".
 func TestSwitchAndWaitReportsFailureRecordedWhilePolling(t *testing.T) {
 	tokens := make(chan uint64, 1)
 	p, w, resolver := switchWaitPool(t, func(_ *Pool, token uint64) { tokens <- token })
@@ -321,5 +321,48 @@ func TestSwitchAndWaitReportsRadioOffFailure(t *testing.T) {
 	<-finalized
 	if err == nil || !strings.Contains(err.Error(), "radio_off_failed") || !errors.Is(err, rejected) {
 		t.Fatalf("err = %v; want radio_off_failed with the modem's error", err)
+	}
+}
+
+// hideck#132 review round 4: the waiter reads the epoch, its outcome and the
+// identity in one transition critical section, so a later switch to the same
+// target cannot begin and complete between those reads. The observation holds
+// that lock at its hook; a switch begun from there completes only after it, and
+// the waiter then reports the replacement instead of taking the later
+// completion for its own.
+func TestSwitchWaitObservationExcludesALaterSwitch(t *testing.T) {
+	const target = "8944000000000000087"
+	p, w, _ := switchWaitPool(t, func(*Pool, uint64) {})
+	completed := make(chan struct{})
+	var once sync.Once
+	p.switchWaitObserveHook = func() {
+		once.Do(func() {
+			if transition := p.policyTransitionFor(w.ID); transition.TryLock() {
+				transition.Unlock()
+				t.Error("the waiter's observation does not hold the transition lock")
+			}
+			go func() {
+				next := p.beginESIMSwitch(w.ID, target)
+				_, onAfter, _, _, _ := p.buildESIMSwitchCallbacks(w.ID, w, false)
+				onAfter(next.SwitchToken)
+				close(completed)
+			}()
+			// Correct code blocks the later switch on the transition lock held
+			// here; the wait also gives a split observation the chance to let
+			// it complete.
+			select {
+			case <-completed:
+				t.Error("a later switch completed inside the waiter's observation")
+			case <-time.After(300 * time.Millisecond):
+			}
+		})
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	err := p.SwitchESIMProfileAndWait(ctx, w.ID, target, "")
+	<-completed
+	if err == nil || !strings.Contains(err.Error(), "replaced") {
+		t.Fatalf("err = %v; want the later switch reported as a replacement", err)
 	}
 }
