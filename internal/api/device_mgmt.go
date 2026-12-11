@@ -1420,6 +1420,15 @@ func flightModeSuccessMessage(enabled bool) string {
 	return "飞行模式已关闭"
 }
 
+const (
+	// flightModeReadbackTries 是切换飞行模式后读回 operating mode 的最大次数。
+	flightModeReadbackTries = 3
+)
+
+// flightModeReadbackInterval 是两次读回之间的间隔：模组把 CFUN 真正落下去需要
+// 几百毫秒，SetOperatingMode 返回成功不代表立刻能读到新值。做成变量便于测试。
+var flightModeReadbackInterval = 300 * time.Millisecond
+
 func setWorkerFlightMode(ctx context.Context, worker *device.Worker, flightModeEnabled bool) (operatingMode int, flightMode bool, err error) {
 	targetMode := backend.ModeOnline
 	expectedMode := int(backend.ModeOnline)
@@ -1432,12 +1441,33 @@ func setWorkerFlightMode(ctx context.Context, worker *device.Worker, flightModeE
 		if err := worker.Backend.SetOperatingMode(ctx, targetMode); err != nil {
 			return 0, false, err
 		}
-		opMode, err := worker.Backend.GetOperatingMode(ctx)
-		if err != nil {
-			return expectedMode, isFlightModeEnabled(expectedMode), nil
+		// 读回可能滞后：立刻读会拿到切换前的值，于是响应里出现
+		// {"flight_mode":false,"operating_mode":1} 却写着「飞行模式已开启」这种
+		// 自相矛盾的结果，前端也跟着显示错状态。这里短重试几次，读到与目标一致
+		// 的射频状态就返回实测值；始终读不到一致值（或读回失败）时按目标值回复
+		// ——SetOperatingMode 已经成功，返回旧值只会把矛盾暴露给调用方。
+		for attempt := 1; attempt <= flightModeReadbackTries; attempt++ {
+			opMode, readErr := worker.Backend.GetOperatingMode(ctx)
+			if readErr == nil {
+				operatingMode = int(opMode)
+				if isFlightModeEnabled(operatingMode) == isFlightModeEnabled(expectedMode) {
+					return operatingMode, isFlightModeEnabled(operatingMode), nil
+				}
+			}
+			if attempt == flightModeReadbackTries {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return expectedMode, isFlightModeEnabled(expectedMode), nil
+			case <-time.After(flightModeReadbackInterval):
+			}
 		}
-		operatingMode = int(opMode)
-		return operatingMode, isFlightModeEnabled(operatingMode), nil
+		logger.Debug("飞行模式读回与目标不一致，按目标值回复",
+			"device", worker.ID,
+			"expected_mode", expectedMode,
+			"readback_mode", operatingMode)
+		return expectedMode, isFlightModeEnabled(expectedMode), nil
 	}
 
 	return 0, false, fmt.Errorf("设备后端未初始化，无法切换飞行模式")
