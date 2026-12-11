@@ -199,6 +199,16 @@ type Pool struct {
 	qmiUSBUnsticksMu sync.Mutex
 	qmiUSBUnsticks   map[string]*qmiUSBUnstickRecord
 
+	// qmiWedgeReboots 记录每个 USB 路径最近一次「CTL 失步 → AT+CFUN=1,1 模组
+	// 复位」。与 qmiUSBUnsticks 同理：复位后 Worker 会被重建，冷却必须挂在
+	// Pool 上，否则新 Worker 会立刻再来一次。
+	qmiWedgeRebootsMu sync.Mutex
+	qmiWedgeReboots   map[string]*qmiWedgeRebootRecord
+
+	// modemPostResetAt 记录每个 USB 路径最近一次「我们自己主动复位模组」的时刻。
+	modemPostResetMu sync.Mutex
+	modemPostResetAt map[string]time.Time
+
 	mbnService      *mbn.Service
 	outboundLimiter OutboundLimiter
 	workers         map[string]*Worker

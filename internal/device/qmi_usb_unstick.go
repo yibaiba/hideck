@@ -28,7 +28,31 @@ var (
 	qmiUSBUnstickNowFn       = time.Now
 	errUSBResetPathUnsafe    = errors.New("usb reset path is not a single modem device")
 	errUSBResetAffectsOthers = errors.New("usb reset would affect another modem")
+	// errUSBResetNeedsRoot 表示 USB 控制面复位在当前部署下结构性不可用：
+	// /sys/bus/usb/devices/<path>/authorized 是 0644 root:root，写它需要
+	// CAP_DAC_OVERRIDE。重试多少次都是 EACCES，直接说明「这条路走不通」，
+	// 让调用方立刻改走 AT+CFUN=1,1（见 qmi_wedge_reboot.go）。
+	errUSBResetNeedsRoot = errors.New("usb reset requires root (authorized is root-only)")
+	// usbResetPrivilegedFn 判断当前进程是否有权写 sysfs 的 authorized。
+	// 容器 DynamicUser、systemd 沙箱、OpenWrt 的 procd + ujail 等部署都以普通
+	// 用户运行，恒为 false；单元测试替换成 true 来验证复位逻辑本身。
+	usbResetPrivilegedFn = func() bool { return os.Geteuid() == 0 }
 )
+
+// usbResetIsPermissionError 判断写 authorized 的失败是否属于「权限不足」。
+// os.WriteFile 返回的 *PathError 能被 errors.Is(err, os.ErrPermission) 命中
+// （EACCES / EPERM 都映射到它），字符串兜底是给包装过的错误准备的。
+func usbResetIsPermissionError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrPermission) {
+		return true
+	}
+	message := strings.ToLower(err.Error())
+	return strings.Contains(message, "permission denied") ||
+		strings.Contains(message, "operation not permitted")
+}
 
 func qmiErrorIndicatesCTLWedged(message string) bool {
 	if qmiErrorIndicatesTransportDown(message) {
@@ -253,6 +277,17 @@ func (p *Pool) maybeUnstickWedgedQMI(worker *Worker, startErr error, wedgeStreak
 		return false
 	}
 	if err := p.resetWorkerUSBModem(worker); err != nil {
+		if errors.Is(err, errUSBResetNeedsRoot) {
+			// 这个部署拿不到 root：USB 控制面复位不存在，别在冷却窗里反复重试
+			// （每次都要白等一轮）。把连续失败计数直接推到 AT 复位的阈值，让
+			// 重试循环下一轮就升级到 AT+CFUN=1,1。
+			logger.Debug("USB 控制面复位需要 root，本部署不可用；直接交给 AT 复位",
+				"device", worker.ID, "err", err)
+			if *wedgeStreak < qmiWedgeRebootAfter {
+				*wedgeStreak = qmiWedgeRebootAfter
+			}
+			return false
+		}
 		logger.Warn("QMI CTL 卡死，USB 复位失败",
 			"device", worker.ID, "err", err)
 		return false
@@ -277,6 +312,10 @@ func (p *Pool) resetWorkerUSBModem(worker *Worker) error {
 	if worker == nil {
 		return errors.New("worker_nil")
 	}
+	// 结构性判断：没有写 authorized 的权限就不必去试，直接让调用方改走 AT 复位。
+	if !usbResetPrivilegedFn() {
+		return errUSBResetNeedsRoot
+	}
 	auth, err := usbModemAuthorizedPathFn(worker.Config.USBPath)
 	if err != nil {
 		return err
@@ -287,6 +326,11 @@ func (p *Pool) resetWorkerUSBModem(worker *Worker) error {
 		"usb_path", worker.Config.USBPath,
 		"control_device", control)
 	if err := usbDeviceAuthorizeFn(auth, "0"); err != nil {
+		// 运行时权限被收紧（例如 capability 被丢掉）也要能被识别成「走不通」，
+		// 而不是当成一次可重试的失败。
+		if usbResetIsPermissionError(err) {
+			return fmt.Errorf("%w: %v", errUSBResetNeedsRoot, err)
+		}
 		return err
 	}
 	worker.qmiUSBNeedsReauthorize.Store(true)
