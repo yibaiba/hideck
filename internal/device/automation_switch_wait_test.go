@@ -280,3 +280,46 @@ func TestSwitchTimeoutGuardReportsUnappliedPolicyToWaiter(t *testing.T) {
 		})
 	}
 }
+
+// airplaneSwitchResolver gives every card an airplane policy.
+type airplaneSwitchResolver struct{}
+
+func (airplaneSwitchResolver) Resolve(iccid string) (cardpolicy.Policy, error) {
+	return cardpolicy.Policy{ICCID: iccid, AirplaneEnabled: true, Revision: 1}, nil
+}
+
+// radioOffFailingBackend refuses to turn the radio off.
+type radioOffFailingBackend struct {
+	*esimSwitchRestoreBackendStub
+	err error
+}
+
+func (b radioOffFailingBackend) SetOperatingMode(ctx context.Context, mode backend.OperatingMode) error {
+	if mode == backend.ModeRFOff {
+		return b.err
+	}
+	return b.esimSwitchRestoreBackendStub.SetOperatingMode(ctx, mode)
+}
+
+// hideck#132 review round 4: a switch whose finalize cannot turn the radio off
+// for the card's airplane policy gives its waiter radio_off_failed with the
+// modem's original error, not a success.
+func TestSwitchAndWaitReportsRadioOffFailure(t *testing.T) {
+	finalized := make(chan struct{}, 1)
+	p, w, _ := switchWaitPool(t, func(p *Pool, token uint64) {
+		_, onAfter, _, _, _ := p.buildESIMSwitchCallbacks("dev-1", p.GetWorker("dev-1"), false)
+		onAfter(token)
+		finalized <- struct{}{}
+	})
+	p.SetPolicyResolver(airplaneSwitchResolver{})
+	rejected := errors.New("DMS SetOperatingMode: QMI_ERR_INVALID_TRANSITION") // QMI's answer: AT is not tried
+	w.Backend = radioOffFailingBackend{esimSwitchRestoreBackendStub: w.Backend.(*esimSwitchRestoreBackendStub), err: rejected}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	err := p.SwitchESIMProfileAndWait(ctx, w.ID, "8944000000000000087", "")
+	<-finalized
+	if err == nil || !strings.Contains(err.Error(), "radio_off_failed") || !errors.Is(err, rejected) {
+		t.Fatalf("err = %v; want radio_off_failed with the modem's error", err)
+	}
+}

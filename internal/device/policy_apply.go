@@ -201,10 +201,15 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	// Keep the shared operation lease while temporarily releasing the transition
 	// lock: inspection needs that lock, and a queued writer must wait for us.
 	radioSuppressed := shouldSuppressCellularRadio(effective)
+	// radioRes: a radio-off that failed while the policy still required it; the
+	// round goes on and then reports it instead of applied.
+	var radioRes policyApplyResult
 	if radioSuppressed {
-		if res, stopped := policyEffectStopped(iccid, p.enterAirplaneModeOwned(owner, transition, pol.Revision, reason)); stopped {
+		res, stopped := p.policyRadioOff(owner, transition, pol.Revision, reason)
+		if stopped {
 			return res
 		}
+		radioRes = res
 	}
 	nativeEnabled := IsNativeVoLTEMode(effective.PhoneMode) && PhoneServiceEnabled(effective) && !effective.AirplaneEnabled
 	if !nativeEnabled && !modemVoiceHandoff {
@@ -248,9 +253,11 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 		dataRes = res
 	case PhoneServiceEnabled(effective):
 		// WiFi calling：先关射频，再停数据。不要等 VoWiFi 启动后再补飞。
-		if res, stopped := policyEffectStopped(iccid, p.enterAirplaneModeOwned(owner, transition, pol.Revision, reason)); stopped {
-			return res
+		offRes, stopped := p.policyRadioOff(owner, transition, pol.Revision, reason)
+		if stopped {
+			return offRes
 		}
+		radioRes = offRes
 		res, stopped := p.policyNetworkPreference(owner, transition, pol.Revision)
 		if stopped {
 			return res
@@ -296,6 +303,9 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if res, stopped := check(); stopped {
 		return res
 	}
+	if radioRes.Reason != "" {
+		return radioRes
+	}
 	if mbnPending || mbnErr != nil {
 		return policyApplyResult{ICCID: iccid, Reason: "mbn_policy", Err: mbnErr}
 	}
@@ -312,6 +322,22 @@ func policyKeepsRadioOff(pol cardpolicy.Policy) bool {
 		VoWiFiEnabled:   pol.VoWiFiEnabled,
 		PhoneMode:       pol.PhoneMode,
 	})
+}
+
+// policyRadioOff turns the radio off as an effect of the decision made on
+// revision. A non-stopped result with a Reason reports a radio-off that failed
+// while the current config still required it; a refusal for ownership or
+// revision stops the round, and a config that no longer turns the radio off is
+// not a failure.
+func (p *Pool) policyRadioOff(owner policyOwner, transition *policyTransition, revision uint64, reason string) (policyApplyResult, bool) {
+	err := p.enterAirplaneModeOwned(owner, transition, revision, reason)
+	if res, stopped := policyEffectStopped(owner.iccid, err); stopped {
+		return res, true
+	}
+	if err != nil {
+		return policyApplyResult{ICCID: owner.iccid, Reason: "radio_off_failed", Err: err}, false
+	}
+	return policyApplyResult{}, false
 }
 
 // policyRadioOnline leaves flight mode and applies the network preference, each
@@ -498,7 +524,9 @@ func (p *Pool) abortDataStart(w *Worker, staged *stagedDataStart, cause error) {
 
 // enterAirplaneModeOwned stops the registration run outside the effect, then
 // turns data and the radio off as an effect of the decision made on revision.
-// A decision already stale does not stop the registration run either.
+// A decision already stale does not stop the registration run either. It
+// returns the decision's refusal, or why the radio is not off while the current
+// config still turns it off.
 func (p *Pool) enterAirplaneModeOwned(owner policyOwner, transition *policyTransition, revision uint64, reason string) error {
 	if err := p.checkPolicyDecision(owner, transition, revision); err != nil {
 		return err

@@ -1745,7 +1745,14 @@ func (p *Pool) refreshIdentityAndApplyCardPolicy(worker *Worker, reason string) 
 		if identityErr == nil {
 			if worker.CurrentICCID() != "" {
 				policyResult := p.resolveAndApplyPolicy(worker, reason)
-				if policyResult.Err != nil {
+				switch {
+				case policyResult.Reason == "radio_off_failed":
+					// A failed radio-off is the policy's failure, not the identity's:
+					// the loops that retry identity failures, and may rebuild the
+					// Worker, must not retry it (hideck#132 review round 4: no new
+					// automatic retries).
+					logger.Warn("身份刷新后应用卡策略：关射频失败", "device", worker.ID, "reason", reason, "err", policyResult.Err)
+				case policyResult.Err != nil:
 					refreshErr = fmt.Errorf("应用卡策略: %w", policyResult.Err)
 				}
 			}

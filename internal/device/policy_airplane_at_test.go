@@ -466,23 +466,24 @@ func TestLebaraRadioOffLogsATSetFailure(t *testing.T) {
 	}
 }
 
-// A failed AT+CFUN=4 in the owned fallback is logged with its error, and
-// nothing is read back.
+// A failed AT+CFUN=4 in the owned fallback is logged with its error and
+// returned with it (hideck#132 review round 4), and nothing is read back.
 func TestOwnedATFallbackLogsSetFailure(t *testing.T) {
 	logger.Setup(logger.LogConfig{Debug: true, Filename: filepath.Join(t.TempDir(), "app.log")})
 	logs := logger.GlobalBroadcaster.Subscribe()
 	defer logger.GlobalBroadcaster.Unsubscribe(logs)
 	p, w, _, _, _ := ownedATFallbackPool(t, nil)
 	var sent []string // written by the decision's goroutine, read after it ends
+	atErr := errors.New("timeout")
 	p.openATSession = func(string) (atSerialSession, error) {
 		return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
 			sent = append(sent, cmd)
-			return "+CME ERROR: 3\r\n", errors.New("timeout")
+			return "+CME ERROR: 3\r\n", atErr
 		}}, nil
 	}
 
-	if err := waitOwnedAirplane(t, startOwnedAirplane(p, w)); err != nil {
-		t.Fatalf("err = %v", err)
+	if err := waitOwnedAirplane(t, startOwnedAirplane(p, w)); !errors.Is(err, atErr) {
+		t.Fatalf("err = %v; want the AT+CFUN=4 failure", err)
 	}
 	if want := []string{"AT+CFUN=4"}; !reflect.DeepEqual(sent, want) {
 		t.Fatalf("AT commands = %v; want %v", sent, want)
@@ -492,5 +493,221 @@ func TestOwnedATFallbackLogsSetFailure(t *testing.T) {
 	})
 	if fields := readLogFields(t, entry); fields["at_err"] == nil || fields["set_response"] != "+CME ERROR: 3" || fields["qmi_err"] == nil {
 		t.Fatalf("log fields = %v", fields)
+	}
+}
+
+// hideck#132 review round 4: while the current config still turns the radio
+// off, the owned fallback returns why the radio is not off with the underlying
+// errors, and the round does not take it for a refusal: the backend's own
+// failure when AT is not tried (an explicit QMI failure, or a backend other
+// than QMI), AT+CFUN=4 failing or not answered with OK, and its read-back
+// failing or not reading 4. The modem's response is kept in the error.
+func TestOwnedATFallbackReturnsRadioOffFailure(t *testing.T) {
+	atErr := errors.New("serial timeout")
+	readCFUN := func(query string, queryErr error) func(string) (string, error) {
+		return func(cmd string) (string, error) {
+			if cmd == "AT+CFUN?" {
+				return query, queryErr
+			}
+			return "OK", nil
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		mode     string // "": QMI
+		qmiErr   error  // nil: the pool's QMI transport failure
+		answer   func(cmd string) (string, error)
+		wantSent []string
+		wantErr  error // besides the backend failure
+		wantText string
+	}{
+		{"qmi rejected", "", errors.New("DMS SetOperatingMode: QMI_ERR_INVALID_TRANSITION"), readCFUN("+CFUN: 4\r\nOK", nil), nil, nil, "QMI_ERR_INVALID_TRANSITION"},
+		{"mbim failed", backend.BackendMBIM, errors.New("MBIM radio state: failure"), readCFUN("+CFUN: 4\r\nOK", nil), nil, nil, "MBIM radio state"},
+		{"set error", "", nil, func(string) (string, error) { return "+CME ERROR: 3\r\n", atErr }, []string{"AT+CFUN=4"}, atErr, `AT+CFUN=4 也失败（响应 "+CME ERROR: 3"）`},
+		{"set not ok", "", nil, func(string) (string, error) { return "ERROR\r\n", nil }, []string{"AT+CFUN=4"}, nil, `没有返回 OK: "ERROR"`},
+		{"read-back error", "", nil, readCFUN("+CF", atErr), []string{"AT+CFUN=4", "AT+CFUN?"}, atErr, `读回 AT+CFUN? 失败（响应 "+CF"）`},
+		{"read-back not 4", "", nil, readCFUN("+CFUN: 1\r\nOK", nil), []string{"AT+CFUN=4", "AT+CFUN?"}, nil, `读回不是 4: "+CFUN: 1\r\nOK"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, w, _, _, _ := ownedATFallbackPool(t, nil)
+			stub := w.Backend.(hookedModeBackend).workerStatusBackendStub
+			if tc.mode != "" {
+				stub.mode = tc.mode
+			}
+			if tc.qmiErr != nil {
+				stub.setOpModeErr = tc.qmiErr
+			}
+			qmiErr := stub.setOpModeErr
+			var sent []string // written by the decision's goroutine, read after it ends
+			p.openATSession = func(string) (atSerialSession, error) {
+				return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
+					sent = append(sent, cmd)
+					return tc.answer(cmd)
+				}}, nil
+			}
+
+			err := waitOwnedAirplane(t, startOwnedAirplane(p, w))
+			if !errors.Is(err, qmiErr) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) || !strings.Contains(fmt.Sprint(err), tc.wantText) {
+				t.Fatalf("err = %v; want the QMI failure, %v and %q", err, tc.wantErr, tc.wantText)
+			}
+			if _, stopped := policyEffectStopped(ownedATICCID, err); stopped {
+				t.Fatalf("err = %v taken for a refusal", err)
+			}
+			if !reflect.DeepEqual(sent, tc.wantSent) {
+				t.Fatalf("AT commands = %v; want %v", sent, tc.wantSent)
+			}
+		})
+	}
+}
+
+// hideck#132 review round 4: a Pool shutting down sends no AT+CFUN=4, and the
+// owned fallback still returns the QMI failure, as the radio is not off.
+func TestOwnedATFallbackReturnsQMIFailureWhilePoolCloses(t *testing.T) {
+	p, w, _, _, commands := ownedATFallbackPool(t, nil)
+	qmiErr := w.Backend.(hookedModeBackend).setOpModeErr
+	p.cancel()
+
+	err := waitOwnedAirplane(t, startOwnedAirplane(p, w))
+	if !errors.Is(err, qmiErr) {
+		t.Fatalf("err = %v; want the QMI failure", err)
+	}
+	if _, stopped := policyEffectStopped(ownedATICCID, err); stopped {
+		t.Fatalf("err = %v taken for a refusal", err)
+	}
+	if sent := commands(); len(sent) != 0 {
+		t.Fatalf("AT commands = %v; want none", sent)
+	}
+}
+
+// hideck#132 review round 4: when the AT port cannot be had, the owned fallback
+// returns the port failure with the QMI one while the radio-off is still due,
+// nil once the current config no longer turns the radio off, and the refusal
+// of a decision no longer current. No AT+CFUN=4 is sent.
+func TestOwnedATFallbackPortFailureResult(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(p *Pool, w *Worker, store *revisionResolver)
+		failed  bool  // the port failure is returned
+		wantErr error // the refusal returned instead
+	}{
+		{"due", func(*Pool, *Worker, *revisionResolver) {}, true, nil},
+		{"config", func(p *Pool, w *Worker, _ *revisionResolver) { p.SetWorkerAirplanePolicy(w.ID, false) }, false, nil},
+		{"saved", func(_ *Pool, _ *Worker, store *revisionResolver) {
+			store.save(cardpolicy.Policy{ICCID: ownedATICCID})
+		}, false, errPolicyRevisionChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // each waits out radioOffATGateWait
+			p, w, store, qmiTried, commands := ownedATFallbackPool(t, nil)
+			qmiErr := w.Backend.(hookedModeBackend).setOpModeErr
+			releaseAT, err := p.acquireDeviceAT(context.Background(), w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseAT()
+
+			done := startOwnedAirplane(p, w)
+			<-qmiTried
+			waitPolicyLocksFree(t, p, w)
+			tc.change(p, w, store)
+			err = waitOwnedAirplane(t, done)
+			switch {
+			case tc.failed:
+				if !errors.Is(err, qmiErr) || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(fmt.Sprint(err), "拿不到 AT 口") {
+					t.Fatalf("err = %v; want the port wait's deadline with the QMI failure", err)
+				}
+				if _, stopped := policyEffectStopped(ownedATICCID, err); stopped {
+					t.Fatalf("err = %v taken for a refusal", err)
+				}
+			case tc.wantErr != nil:
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v; want %v", err, tc.wantErr)
+				}
+			default:
+				if err != nil {
+					t.Fatalf("err = %v; want nil for a radio-off no longer due", err)
+				}
+			}
+			if sent := commands(); len(sent) != 0 {
+				t.Fatalf("AT commands = %v; want none", sent)
+			}
+		})
+	}
+}
+
+// hideck#132 review round 4: a policy round whose radio-off failed while the
+// policy still required it ends radio_off_failed with the underlying error,
+// which the switch finalize takes as unapplied and ApplyCurrentCardPolicy
+// returns. The saved airplane policy stays projected, and AT+CFUN=4 is sent
+// once: nothing retries it.
+func TestPolicyRoundReportsRadioOffFailure(t *testing.T) {
+	p, w, store, _, _ := ownedATFallbackPool(t, nil)
+	readErr := errors.New("no response to AT+CFUN?")
+	var sent atomic.Int32
+	p.openATSession = func(string) (atSerialSession, error) {
+		return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
+			if cmd == "AT+CFUN?" {
+				return "", readErr
+			}
+			if cmd == "AT+CFUN=4" {
+				sent.Add(1)
+			}
+			return "OK", nil
+		}}, nil
+	}
+
+	res := p.resolveAndApplyPolicy(w, "test")
+	if res.pending != nil {
+		res = res.pending.wait()
+	}
+	if res.Applied || res.Reason != "radio_off_failed" || !errors.Is(res.Err, readErr) || !policyLeftUnapplied(res) {
+		t.Fatalf("result = %+v; want radio_off_failed with the read-back error, unapplied", res)
+	}
+	if err := p.ApplyCurrentCardPolicy(w.ID, "test"); !errors.Is(err, readErr) || !strings.Contains(err.Error(), "radio_off_failed") {
+		t.Fatalf("ApplyCurrentCardPolicy err = %v; want radio_off_failed with the read-back error", err)
+	}
+	if !p.workerConfig(w).AirplaneEnabled {
+		t.Fatal("the airplane policy was withdrawn from the Worker")
+	}
+	if saved, err := store.Resolve(ownedATICCID); err != nil || !saved.AirplaneEnabled || saved.Revision != 1 {
+		t.Fatalf("saved policy = %+v, %v; want the airplane policy at revision 1, untouched", saved, err)
+	}
+	if got := sent.Load(); got != 2 {
+		t.Fatalf("AT+CFUN=4 sent %d times over two rounds; want once per round", got)
+	}
+}
+
+// identityModeBackend is hookedModeBackend with a live SIM identity, for an
+// identity refresh followed by the card policy.
+type identityModeBackend struct {
+	hookedModeBackend
+	iccid, imsi string
+}
+
+func (b identityModeBackend) GetICCIDLive(context.Context) (string, error) { return b.iccid, nil }
+func (b identityModeBackend) GetIMSILive(context.Context) (string, error)  { return b.imsi, nil }
+
+// hideck#132 review round 4: a radio-off that failed in the policy applied after
+// an identity refresh is not returned as an identity failure, so the startup,
+// QMI convergence and reboot recovery loops that retry identity failures (and
+// may rebuild the Worker) do not retry it. AT+CFUN=4 is sent once.
+func TestRefreshIdentityDoesNotRetryRadioOffFailure(t *testing.T) {
+	p, w, _, _, _ := ownedATFallbackPool(t, nil)
+	w.Backend = identityModeBackend{hookedModeBackend: w.Backend.(hookedModeBackend), iccid: ownedATICCID, imsi: "530010000000001"}
+	var writes atomic.Int32
+	p.openATSession = func(string) (atSerialSession, error) {
+		return &controlledATSession{execute: func(cmd string, _ time.Duration) (string, error) {
+			if cmd == "AT+CFUN=4" {
+				writes.Add(1)
+			}
+			return "+CME ERROR: 3\r\n", errors.New("modem rejected AT+CFUN=4")
+		}}, nil
+	}
+
+	if _, err := p.refreshIdentityAndApplyCardPolicy(w, "startup_post_apply"); err != nil {
+		t.Fatalf("refresh err = %v; want the radio-off failure kept out of the identity result", err)
+	}
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("AT+CFUN=4 sent %d times; want once", got)
 	}
 }
