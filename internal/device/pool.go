@@ -2570,6 +2570,11 @@ func (w *Worker) StartNetwork() error {
 			return err
 		}
 	}
+	// 动态接口必须赶在数据面配置地址之前建好：netifd 处理 add_dynamic 时会
+	// flush 设备上已有的地址与路由（见 ensureDynamicInterfaceMappingForConnect）。
+	if err := w.Pool.ensureDynamicInterfaceMappingForConnect(context.Background(), w); err != nil {
+		return fmt.Errorf("OpenWrt 动态接口映射失败: %w", err)
+	}
 	if err := nc.Connect(); err != nil {
 		return err
 	}
