@@ -150,3 +150,18 @@ const soBindToDevice = syscall.SO_BINDTODEVICE
 func setSockBindToDevice(fd int, device string) error {
 	return syscall.SetsockoptString(fd, syscall.SOL_SOCKET, soBindToDevice, device)
 }
+
+// setListenSocketOptions enables address and port reuse, then binds the socket
+// to bindToDevice when one is given.
+func setListenSocketOptions(fd uintptr, bindToDevice string) error {
+	if err := syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1); err != nil {
+		return err
+	}
+	if err := syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, soReusePort, 1); err != nil {
+		return err
+	}
+	if bindToDevice != "" {
+		return setSockBindToDevice(int(fd), bindToDevice)
+	}
+	return nil
+}
