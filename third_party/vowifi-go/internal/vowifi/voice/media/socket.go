@@ -122,17 +122,11 @@ func setDSCP(conn net.PacketConn) error {
 	if err != nil {
 		return fmt.Errorf("get raw connection: %w", err)
 	}
-	var ipv4Err, ipv6Err error
-	if err := raw.Control(func(fd uintptr) {
-		ipv4Err = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_TOS, voiceDSCP<<2)
-		ipv6Err = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IPV6, syscall.IPV6_TCLASS, voiceDSCP<<2)
-	}); err != nil {
+	var optionErr error
+	if err := raw.Control(func(fd uintptr) { optionErr = setSocketDSCP(fd, voiceDSCP) }); err != nil {
 		return err
 	}
-	if ipv4Err != nil && ipv6Err != nil {
-		return fmt.Errorf("IPv4 TOS: %v, IPv6 TCLASS: %v", ipv4Err, ipv6Err)
-	}
-	return nil
+	return optionErr
 }
 
 func joinUDPAddress(host string, port int) string {
