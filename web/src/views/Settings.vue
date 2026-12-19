@@ -16,6 +16,7 @@ import FeishuNotificationTab from '../components/settings/FeishuNotificationTab.
 import AutoAnswerSettings from '../components/settings/AutoAnswerSettings.vue'
 import McpSettings from '../components/settings/McpSettings.vue'
 import WebDAVArchiveSettings from '../components/settings/WebDAVArchiveSettings.vue'
+import TelegramCallSettings from '../components/settings/TelegramCallSettings.vue'
 import { 
   Key24Regular, 
   Save24Regular,
@@ -642,6 +643,8 @@ onMounted(() => {
       <McpSettings />
 
       <WebDAVArchiveSettings />
+
+      <TelegramCallSettings />
 
       <section class="notify-card p-4 sm:p-6 lg:p-8">
          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">

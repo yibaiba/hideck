@@ -938,6 +938,248 @@ paths:
         '503':
           $ref: '#/components/responses/ErrorMessage'
 
+  /settings/telegram-call:
+    get:
+      tags: [settings]
+      summary: 获取 Telegram 通话（来电转接与外拨）的设置和当前状态
+      description: api_hash 不会返回；api_hash_set 只表示是否已保存。
+      responses:
+        '200':
+          description: 当前设置与状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramCallSettings'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+    put:
+      tags: [settings]
+      summary: 保存并热更新 Telegram 通话（来电转接与外拨）的设置
+      description: |
+        api_hash 为空时保留现有值；clear_api_hash=true 时删除。
+        更换 api_id、api_hash、proxy 或 media_port 会重连 Telegram；只改接听人不会。
+        dial_enabled 允许接听人在聊天里发送 “/call 号码” 外拨：账号先呼叫接听人，接听即拨出，拒接或未接听则取消。
+        开启外拨时必须选择 dial_device；选模拟设备 sim 时还需 simulation_enabled=true。
+        simulation_enabled 允许模拟通话；关闭时会结束进行中的模拟通话。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TelegramCallSettingsRequest'
+      responses:
+        '200':
+          description: 已保存并应用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramCallSettings'
+        '400':
+          $ref: '#/components/responses/ErrorMessage'
+        '500':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/status:
+    get:
+      tags: [settings]
+      summary: 查询 Telegram 通话账号状态和正在经 Telegram 进行的通话
+      responses:
+        '200':
+          description: 当前状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramCallStatus'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/login/start:
+    post:
+      tags: [settings]
+      summary: 请求 Telegram 向手机号发送登录验证码
+      description: 手机号需带国家码，例如 +8613800138000。验证码通常发到该账号已登录的 Telegram 客户端。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [phone]
+              properties:
+                phone: { type: string }
+      responses:
+        '200':
+          $ref: '#/components/responses/TelegramCallLogin'
+        '400':
+          $ref: '#/components/responses/ErrorMessage'
+        '422':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/login/code:
+    post:
+      tags: [settings]
+      summary: 提交 Telegram 登录验证码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string }
+      responses:
+        '200':
+          $ref: '#/components/responses/TelegramCallLogin'
+        '400':
+          $ref: '#/components/responses/ErrorMessage'
+        '422':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/login/password:
+    post:
+      tags: [settings]
+      summary: 提交 Telegram 两步验证密码
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password: { type: string, format: password }
+      responses:
+        '200':
+          $ref: '#/components/responses/TelegramCallLogin'
+        '400':
+          $ref: '#/components/responses/ErrorMessage'
+        '422':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/login/cancel:
+    post:
+      tags: [settings]
+      summary: 放弃进行中的 Telegram 登录
+      responses:
+        '200':
+          $ref: '#/components/responses/TelegramCallLogin'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /telegram-call/logout:
+    post:
+      tags: [settings]
+      summary: 退出 Telegram 通话账号并删除本机保存的会话
+      responses:
+        '200':
+          $ref: '#/components/responses/TelegramCallLogin'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /phone/simulated-calls:
+    get:
+      tags: [phone]
+      summary: 列出模拟通话
+      description: |
+        进行中的在前，随后是最近结束的若干通，可读取其收到的按键。
+        除了这里发起的模拟来电，也包含在模拟设备 sim 上拨出的通话（direction 为 outbound）：
+        对方先响铃约 4 秒（拨号方听到回铃音）再接听；号码以 486 结尾时对方拒接，以 408 结尾时一直无人接听。
+      responses:
+        '200':
+          description: 模拟通话列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [calls]
+                properties:
+                  calls:
+                    type: array
+                    items: { $ref: '#/components/schemas/SimulatedCall' }
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+    post:
+      tags: [phone]
+      summary: 发起一通模拟来电
+      description: |
+        不需要基带模块。模拟来电与真实来电走同一条路径：网页会响铃，开启了 Telegram 通话转接时也会被转接，
+        并照常写入通话记录、发送来电通知。需先在 Telegram 通话设置中开启 simulation_enabled，否则返回 403。
+        在真实设备上模拟时，该设备在模拟通话结束前不能接打真实电话。
+        接通后对方会循环播放三音提示、把听到的声音延迟一秒回放，并把收到的每个按键用对应的双音回放。
+        同一设备同一时间只能有一通模拟来电。请求体可省略。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                device_id:
+                  type: string
+                  description: 响铃的设备；留空使用虚拟设备 sim。
+                caller: { type: string, description: 主叫号码 }
+                callee: { type: string, description: 被叫号码 }
+                ring_seconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 300
+                  description: 无人接听多久后对方放弃；0 表示默认 60 秒。
+      responses:
+        '201':
+          description: 已开始响铃
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimulatedCall'
+        '400':
+          $ref: '#/components/responses/ErrorMessage'
+        '403':
+          description: 模拟通话未开启（code 为 simulated_calls_disabled）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, code, message]
+                properties:
+                  status: { type: string }
+                  code: { type: string, enum: [simulated_calls_disabled] }
+                  message: { type: string }
+        '404':
+          $ref: '#/components/responses/ErrorMessage'
+        '409':
+          $ref: '#/components/responses/ErrorMessage'
+        '500':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
+  /phone/simulated-calls/{call_id}:
+    delete:
+      tags: [phone]
+      summary: 让模拟通话的对方挂断
+      description: 来电响铃中表示对方放弃（未接来电），拨出后对方响铃中表示对方拒接，通话中表示对方挂机。
+      parameters:
+        - name: call_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: 已结束
+        '404':
+          $ref: '#/components/responses/ErrorMessage'
+        '503':
+          $ref: '#/components/responses/ErrorMessage'
+
   /settings/archive/test:
     post:
       tags: [settings]
@@ -3946,6 +4188,17 @@ components:
       description: 扫码会话 ID
 
   responses:
+    TelegramCallLogin:
+      description: 登录步骤的结果与账号当前状态
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [status, account]
+            properties:
+              status: { type: string, enum: [ok] }
+              warning: { type: string }
+              account: { $ref: '#/components/schemas/TelegramCallAccount' }
     Unauthorized:
       description: 未授权
       content:
@@ -4016,6 +4269,167 @@ components:
         include_sms: { type: boolean }
         include_calls: { type: boolean }
         include_recordings: { type: boolean }
+
+    TelegramCallSettingsRequest:
+      type: object
+      required: [enabled, api_id, ring_seconds]
+      properties:
+        enabled: { type: boolean }
+        api_id:
+          type: integer
+          description: my.telegram.org 申请的应用 api_id
+        api_hash:
+          type: string
+          description: 应用 api_hash；留空保留现有值
+        clear_api_hash: { type: boolean }
+        target:
+          type: string
+          description: 接听人，@用户名、带 + 的手机号或数字用户 ID
+        proxy:
+          type: string
+          description: 连接 Telegram 用的 SOCKS5 代理，例如 socks5://127.0.0.1:1080
+        devices:
+          type: array
+          items: { type: string }
+          description: 只转接这些设备的来电；空数组表示全部设备
+        ring_seconds:
+          type: integer
+          minimum: 10
+          maximum: 90
+          description: Telegram 响铃多久无人接听后放弃转接
+        media_port:
+          type: integer
+          description: 通话音频使用的 UDP 端口，0 为随机，否则需在 1024–65535 之间
+        dial_enabled:
+          type: boolean
+          default: false
+          description: 允许接听人在聊天里发送 “/call 号码” 外拨
+        dial_device:
+          type: string
+          description: 外拨使用的设备 ID，开启外拨时必填；sim 为模拟设备，不会打出真实电话，需开启 simulation_enabled
+        simulation_enabled:
+          type: boolean
+          default: false
+          description: 允许模拟通话：发起模拟来电、在模拟设备上外拨，用于没有基带模块时演练
+
+    TelegramCallSettings:
+      type: object
+      required: [enabled, api_id, api_hash_set, target, proxy, devices, ring_seconds, media_port, dial_enabled, dial_device, simulation_enabled, status]
+      properties:
+        enabled: { type: boolean }
+        api_id: { type: integer }
+        api_hash_set: { type: boolean }
+        target: { type: string }
+        proxy: { type: string }
+        devices:
+          type: array
+          items: { type: string }
+        ring_seconds: { type: integer }
+        media_port: { type: integer }
+        dial_enabled: { type: boolean }
+        dial_device: { type: string }
+        simulation_enabled: { type: boolean }
+        status: { $ref: '#/components/schemas/TelegramCallStatus' }
+
+    TelegramCallUser:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        username: { type: string }
+        phone: { type: string }
+
+    TelegramCallAccount:
+      type: object
+      required: [state, target]
+      properties:
+        state:
+          type: string
+          enum: [unconfigured, connecting, error, logged_out, wait_code, wait_email_code, wait_password, ready]
+        error: { type: string }
+        self: { $ref: '#/components/schemas/TelegramCallUser' }
+        login_phone: { type: string }
+        code_delivery:
+          type: string
+          description: 验证码的发送方式，app、sms、call、fragment、other 或 email:掩码
+        code_length: { type: integer }
+        password_hint: { type: string }
+        target:
+          type: object
+          required: [input, resolved]
+          properties:
+            input: { type: string }
+            resolved: { type: boolean }
+            user: { $ref: '#/components/schemas/TelegramCallUser' }
+            error: { type: string }
+
+    TelegramCallStatus:
+      type: object
+      required: [account]
+      properties:
+        account: { $ref: '#/components/schemas/TelegramCallAccount' }
+        active:
+          type: object
+          description: 正在经 Telegram 进行的通话：被转接的来电，或从聊天发起的外拨
+          required: [call_id, device_id, direction, peer, state, started_at]
+          properties:
+            call_id:
+              type: string
+              description: 外拨在 Telegram 接听（确认）之前尚未拨出，此时为空
+            device_id: { type: string }
+            direction: { type: string, enum: [inbound, outbound] }
+            peer: { type: string }
+            state:
+              type: string
+              enum: [ringing, dialing, connected]
+              description: ringing 为 Telegram 响铃中；dialing 仅外拨，Telegram 已接听、正在呼叫对方
+            started_at: { type: string, format: date-time }
+        last:
+          type: object
+          description: 上一通的结果
+          required: [call_id, device_id, direction, peer, outcome, ended_at]
+          properties:
+            call_id: { type: string }
+            device_id: { type: string }
+            direction: { type: string, enum: [inbound, outbound] }
+            peer: { type: string }
+            outcome:
+              type: string
+              description: |
+                外拨时 declined、no_answer、telegram_failed 均表示没有拨出；
+                dial_failed 为拨号失败，not_connected 为已拨出但对方接听前就结束了。
+              enum: [completed, declined, no_answer, caller_gave_up, answered_on_web, telegram_failed, answer_failed, dial_failed, not_connected, forwarder_closed]
+            detail: { type: string }
+            ended_at: { type: string, format: date-time }
+
+    SimulatedCall:
+      type: object
+      required: [call_id, device_id, direction, caller, state, started_at, digits, frames_received, peak_level, held]
+      properties:
+        call_id: { type: string }
+        device_id: { type: string }
+        direction:
+          type: string
+          enum: [inbound, outbound]
+          description: inbound 为模拟来电，outbound 为在模拟设备上拨出的通话
+        caller: { type: string, description: 主叫号码；拨出的通话为空 }
+        callee: { type: string }
+        state: { type: string, enum: [ringing, connected, ended] }
+        started_at: { type: string, format: date-time }
+        answered_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time }
+        end_reason: { type: string }
+        digits:
+          type: string
+          description: 这通模拟通话依次收到的按键
+        frames_received:
+          type: integer
+          description: 收到的 20 毫秒音频帧数
+        peak_level:
+          type: integer
+          description: 收到的音频的最大幅度（0-32767）
+        held: { type: boolean }
 
     ArchiveSettings:
       allOf:

@@ -98,6 +98,25 @@ telegram:
   base_url: ""
   proxy: ""
 
+# 来电转接到 Telegram 通话：有来电时用一个 Telegram 用户账号（不是上面的 Bot）呼叫接听人。
+# 建议在系统设置页填写并登录；说明见 docs/telegram-call-forwarding.md。
+# api_hash 和手机号形式的 target 必须加引号。登录会话保存在 session_file，等同于账号密码。
+telegram_call:
+  enabled: false
+  api_id: 0
+  api_hash: ""
+  target: ""
+  proxy: ""
+  devices: []
+  ring_seconds: 45
+  media_port: 0
+  session_file: data/telegram-call/session.json
+  # 从 Telegram 外拨：接听人在聊天里发送 “/call 号码”，接听随后打来的 Telegram 电话即拨出。
+  dial_enabled: false
+  dial_device: ""         # 外拨使用的设备 ID，开启外拨时必填；"sim" 为模拟设备，不会打出真实电话
+  # 模拟通话（测试用）：没有基带模块时演练来电和外拨。模拟通话会写入通话记录、发送来电通知。
+  simulation_enabled: false
+
 # QQ Bot 可在设置页扫码注册，也可手工填写以下字段。
 qq:
   enabled: false

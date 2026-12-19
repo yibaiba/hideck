@@ -122,6 +122,10 @@ type Config struct {
 	WeComBot       WeComBotConfig   `mapstructure:"wecom_bot"`
 	Webhook        WebhookConfig    `mapstructure:"webhook"`
 
+	// TelegramCall forwards inbound calls to a Telegram contact as a Telegram
+	// voice call. It signs in as a user account, apart from the bot above.
+	TelegramCall TelegramCallConfig `mapstructure:"telegram_call"`
+
 	Bark     BarkConfig     `mapstructure:"bark"`
 	Email    EmailConfig    `mapstructure:"email"`
 	Pushplus PushplusConfig `mapstructure:"pushplus"`
@@ -287,6 +291,35 @@ type TelegramConfig struct {
 	Proxy         string `mapstructure:"proxy"`    // HTTP 代理地址 (例如 http://127.0.0.1:7890)
 }
 
+// TelegramCallConfig 来电转接到 Telegram 通话、以及从 Telegram 外拨的配置。
+//
+// api_hash、target 等值手工编辑时请加引号：未加引号的纯数字或带 + 的号码会被
+// YAML 解析成数字。
+type TelegramCallConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// APIID / APIHash 来自 my.telegram.org 的应用凭据。
+	APIID   int    `mapstructure:"api_id"`
+	APIHash string `mapstructure:"api_hash"`
+	// Target 是接听人："@用户名"、"+8613800138000" 或数字用户 ID。
+	Target string `mapstructure:"target"`
+	// Proxy 是连接 Telegram 用的 SOCKS5 代理，例如 socks5://127.0.0.1:1080。
+	Proxy string `mapstructure:"proxy"`
+	// Devices 限定转接哪些设备的来电，留空表示全部。
+	Devices []string `mapstructure:"devices"`
+	// RingSeconds 是 Telegram 响铃多久无人接听后放弃转接。
+	RingSeconds int `mapstructure:"ring_seconds"`
+	// MediaPort 固定通话音频使用的 UDP 端口，便于在路由器上做端口转发；0 为随机。
+	MediaPort int `mapstructure:"media_port"`
+	// SessionFile 保存 Telegram 登录会话，等同于账号密码，请妥善保管。
+	SessionFile string `mapstructure:"session_file"`
+	// DialEnabled 允许接听人在聊天里发送 “/call 号码” 外拨。
+	DialEnabled bool `mapstructure:"dial_enabled"`
+	// DialDevice 是外拨使用的设备 ID；"sim" 为模拟设备（不会打出真实电话，需开启模拟通话）。
+	DialDevice string `mapstructure:"dial_device"`
+	// SimulationEnabled 允许模拟通话：发起模拟来电、在模拟设备上外拨，用于没有基带模块时演练。
+	SimulationEnabled bool `mapstructure:"simulation_enabled"`
+}
+
 // FeishuConfig 飞书通知配置
 type FeishuConfig struct {
 	Enabled   bool     `mapstructure:"enabled"`
@@ -394,6 +427,12 @@ func Load(path string) (*Config, error) {
 	viper.SetDefault("archive.include_calls", true)
 	viper.SetDefault("archive.include_recordings", true)
 	viper.SetDefault("telegram.recording_mode", TelegramRecordingModeVoice)
+	viper.SetDefault("telegram_call.enabled", false)
+	viper.SetDefault("telegram_call.ring_seconds", 45)
+	viper.SetDefault("telegram_call.session_file", "data/telegram-call/session.json")
+	viper.SetDefault("telegram_call.dial_enabled", false)
+	viper.SetDefault("telegram_call.dial_device", "")
+	viper.SetDefault("telegram_call.simulation_enabled", false)
 	viper.SetDefault("webhook.timeout_ms", 5000)
 	viper.SetDefault("webhook.retry_max", 3)
 	viper.SetDefault("webhook.text_template", DefaultWebhookTextTemplate)

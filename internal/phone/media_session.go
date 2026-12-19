@@ -57,6 +57,9 @@ type MediaSession struct {
 	browserPackets   atomic.Uint64
 	browserRejected  atomic.Uint64
 	browserPeak      atomic.Uint64
+	// headless 会话（无浏览器）的 PCM 出入口，见 headless.go。
+	headlessSink   atomic.Pointer[func([]int16)]
+	headlessSource chan []int16
 }
 
 func newMediaSession(ctx context.Context, options mediaSessionOptions) (*MediaSession, string, error) {
