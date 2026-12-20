@@ -47,6 +47,7 @@ func (s *Server) registerPhoneRoutes(api *gin.RouterGroup) {
 	api.POST("/phone/media", s.handlePhoneMedia)
 	api.DELETE("/phone/media/:media_id", s.handlePhoneMediaCancel)
 	api.POST("/phone/calls", s.handlePhoneStartCall)
+	api.POST("/phone/devices/:device_id/announcements", s.handlePhoneAnnouncement)
 	api.GET("/phone/calls/active", s.handlePhoneActiveCalls)
 	api.POST("/phone/calls/:call_id/answer", s.handlePhoneAnswer)
 	api.POST("/phone/calls/:call_id/reject", s.handlePhoneReject)

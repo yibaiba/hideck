@@ -37,7 +37,7 @@
 - **eSIM** — 下载、启用、停用、重命名、删除；激活码或二维码 / PDF
 - **MBN 与 SIM 策略** — 运营商配置文件库、自动选择规则、手动试运行
 - **自动任务与通知** — 按计划执行；Telegram、邮件、Bark、飞书、企微、微信、QQ
-- **MCP** — 125 项工具，覆盖设备、网络、短信、联系人、电话、eSIM、MBN、代理、命令、余额、任务和诊断
+- **MCP** — 126 项工具，覆盖设备、网络、短信、联系人、电话、eSIM、MBN、代理、命令、余额、任务和诊断
 
 协议说明：[VoWiFi](../docs/vowifi-protocol-alignment.md) · [VoLTE](../docs/volte-native.md) · [运营商](../docs/operator-notes.md) · [硬件](../docs/modem-hardware.md) · [模组直拨排障](../docs/modem-voice-troubleshooting.md)
 
@@ -90,7 +90,7 @@ HiDeck 内置远程 MCP 服务，采用 Streamable HTTP，与现有 HTTP/HTTPS �
 
 网页提供 **Codex、Claude Code、Cursor、Gemini CLI、Hermes Agent、DeepSeek dsh、Pi Agent、Grok Build** 八种配置模板。客户端版本要求与实际验证范围见 [MCP 接入文档](../docs/mcp.md)和[验证说明](../docs/mcp-validation.md)。
 
-令牌拥有已开放的全部业务权限，可在设置中撤销或删除，不能用于网页登录或 REST 管理接口。125 项工具均提供输入、输出契约和调用说明，写操作不会自动重试；不开放系统升级、卸载、登录凭据和通知密钥配置。
+令牌拥有已开放的全部业务权限，可在设置中撤销或删除，不能用于网页登录或 REST 管理接口。126 项工具均提供输入、输出契约和调用说明，写操作不会自动重试；不开放系统升级、卸载、登录凭据和通知密钥配置。
 
 需要网页音频控制通话时，在电话页点击 **连接 MCP**，选择令牌并授权麦克风，保持网页打开。Agent 使用已授权的 `audio_connection_id` 操作通话，音频仍通过网页现有 WebRTC 会话传输。麦克风访问条件见 [HTTPS / WebRTC](../docs/https-webrtc.md)。
 

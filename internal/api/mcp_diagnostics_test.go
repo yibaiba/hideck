@@ -25,7 +25,7 @@ func TestMCPDiagnosticsShowRealCallsAndClearRevokedActivity(t *testing.T) {
 	}
 	id := tokens[0].ID
 	before, err := server.inspectMCP(t.Context())
-	if err != nil || !before.Ready || before.ToolCount != 125 || before.OutputSchemaCount != 125 || !before.InstructionsAvailable {
+	if err != nil || !before.Ready || before.ToolCount != 126 || before.OutputSchemaCount != 126 || !before.InstructionsAvailable {
 		t.Fatalf("diagnostics=%+v err=%v", before, err)
 	}
 	if before.Tokens[0].Activity == nil || before.Tokens[0].Activity.LastTool != nil {

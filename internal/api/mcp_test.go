@@ -98,7 +98,7 @@ func TestMCPCatalogRealSDK(t *testing.T) {
 		}
 		names[tool.Name] = tool
 	}
-	for _, name := range []string{"hideck_sms_send", "hideck_esim_switch", "hideck_phone_dial", "hideck_mbn_start", "hideck_task_run", "hideck_contact_import"} {
+	for _, name := range []string{"hideck_sms_send", "hideck_esim_switch", "hideck_phone_dial", "hideck_phone_announce", "hideck_mbn_start", "hideck_task_run", "hideck_contact_import"} {
 		if names[name] == nil {
 			t.Fatalf("missing %s", name)
 		}

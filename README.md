@@ -37,7 +37,7 @@ Manage USB modems, cellular proxy, SMS, WiFi calling / IMS voice, eSIM, and sche
 - **eSIM** — download, enable, disable, rename, delete; activation code or QR / PDF
 - **MBN & SIM policies** — carrier profile library, automatic selection rules, manual trial runs
 - **Automation & notify** — scheduled tasks; Telegram, email, Bark, Feishu, WeCom, WeChat, QQ
-- **MCP** — 125 tools for devices, networking, SMS, contacts, calls, eSIM, MBN, proxies, commands, balance, tasks, and diagnostics
+- **MCP** — 126 tools for devices, networking, SMS, contacts, calls (including browserless announcement calls), eSIM, MBN, proxies, commands, balance, tasks, and diagnostics
 
 Protocol notes: [VoWiFi](docs/vowifi-protocol-alignment.md) · [VoLTE](docs/volte-native.md) · [operators](docs/operator-notes.md) · [hardware](docs/modem-hardware.md) · [module voice troubleshooting](docs/modem-voice-troubleshooting.md)
 
@@ -91,7 +91,7 @@ HiDeck includes a remote MCP server using Streamable HTTP. It shares the existin
 
 Configuration templates are available for **Codex, Claude Code, Cursor, Gemini CLI, Hermes Agent, DeepSeek dsh, Pi Agent, and Grok Build**. Client version requirements and verification coverage are documented in the [MCP guide](docs/mcp.md) and [validation notes](docs/mcp-validation.md).
 
-Tokens grant all exposed business permissions and can be revoked or deleted in Settings. They cannot be used for web login or REST administration. All 125 tools provide input/output schemas and usage guidance; write operations are not automatically retried. System upgrades, uninstall, login credentials, and notification secrets are not exposed.
+Tokens grant all exposed business permissions and can be revoked or deleted in Settings. They cannot be used for web login or REST administration. All 126 tools provide input/output schemas and usage guidance; write operations are not automatically retried. System upgrades, uninstall, login credentials, and notification secrets are not exposed.
 
 For browser-audio call control, open the Phone page, select **Connect MCP** (「连接 MCP」), authorize the token and microphone, and keep the page open. The Agent selects an authorized `audio_connection_id`; audio continues through the browser's existing WebRTC session. See [HTTPS / WebRTC](docs/https-webrtc.md) for microphone requirements.
 
