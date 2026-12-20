@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { computed, reactive, ref } from 'vue'
 import type { DeviceMgmtListItem } from '../types/api'
 import type { ServiceResult } from '../types/domain'
@@ -24,9 +25,9 @@ export function useCommandRuntimeStatus(sources: RuntimeStatusSources) {
   const refreshing = ref(false)
   const errors = reactive({ devices: '', balances: '' })
   const syncWarning = computed(() => [
-    errors.devices ? `设备状态：${errors.devices}` : '',
-    errors.balances ? `余额状态：${errors.balances}` : ''
-  ].filter(Boolean).join('；'))
+    errors.devices ? t('commandCenter.runtime.devicesStatus', { error: errors.devices }) : '',
+    errors.balances ? t('commandCenter.runtime.balancesStatus', { error: errors.balances }) : ''
+  ].filter(Boolean).join(t('commandCenter.common.listSeparator')))
 
   let activeRefresh: Promise<boolean> | null = null
   let refreshTimer: number | null = null
@@ -60,7 +61,7 @@ export function useCommandRuntimeStatus(sources: RuntimeStatusSources) {
 
   function applyDeviceResult(result: ServiceResult<DeviceListPayload>) {
     if (!result.ok) {
-      errors.devices = result.error.message || '设备列表加载失败'
+      errors.devices = result.error.message || t('commandCenter.runtime.devicesLoadFailed')
       return
     }
     devices.value = result.data.devices
@@ -69,7 +70,7 @@ export function useCommandRuntimeStatus(sources: RuntimeStatusSources) {
 
   function applyBalanceResult(result: ServiceResult<BalanceQuery[]>) {
     if (!result.ok) {
-      errors.balances = result.error.message || '余额记录加载失败'
+      errors.balances = result.error.message || t('commandCenter.runtime.balancesLoadFailed')
       return
     }
     balances.value = result.data

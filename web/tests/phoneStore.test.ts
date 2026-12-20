@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setLocale } from '../src/i18n/index.ts'
 import { createPinia, setActivePinia } from 'pinia'
 import { phoneService, type PhoneCall, type PhoneEvent, type PhoneRecord } from '../src/services/phone'
 import { usePhoneStore } from '../src/stores/phone'
 import {
+  formatCallTime,
   normalizeCallOwnership,
   phoneCallStatusLabel,
   phoneErrorMessage,
@@ -435,4 +437,20 @@ test('refreshes ringing outbound media but leaves an unclaimed incoming call una
   assert.equal(shouldRefreshCallMedia(call('', { direction: 'inbound', status: 'ringing' }), 'new'), false)
   assert.equal(shouldRefreshCallMedia(call('old', { direction: 'inbound', status: 'ringing' }), 'new'), true)
   assert.equal(shouldRefreshCallMedia(call('new'), 'new'), false)
+})
+
+test('phone status and timestamps follow locale switches', () => {
+  const active = call('browser-a')
+  const timestamp = active.started_at
+  const options = { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' } as const
+  try {
+    setLocale('en')
+    assert.equal(phoneCallStatusLabel(active), 'On call')
+    assert.equal(formatCallTime(timestamp), new Intl.DateTimeFormat('en-US', options).format(new Date(timestamp)))
+    setLocale('zh-CN')
+    assert.equal(phoneCallStatusLabel(active), '通话中')
+    assert.equal(formatCallTime(timestamp), new Intl.DateTimeFormat('zh-CN', options).format(new Date(timestamp)))
+  } finally {
+    setLocale('zh-CN')
+  }
 })

@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import axios, { type AxiosInstance } from 'axios'
 import { debugCollector } from '../debug/collector'
 import type { PasswordCredentialStatus } from '../types/credentials'
+import { t } from '../i18n'
 
 export const api: AxiosInstance = axios.create({
   baseURL: '/api'
@@ -56,7 +57,7 @@ export const useAuthStore = defineStore('auth', {
         const res = await api.post<LoginResponse>('/auth/login', { username, password })
         const token = String(res.data?.token || '')
         if (!token || !isCredentialStatus(res.data?.credential)) {
-          throw new Error('登录响应缺少会话或凭证管理状态')
+          throw new Error(t('shell.auth.invalidLoginResponse'))
         }
         this.applyToken(token)
         return { ok: true, credential: res.data.credential }

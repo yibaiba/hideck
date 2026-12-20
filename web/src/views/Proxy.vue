@@ -104,7 +104,7 @@ async function fetchOverview(opts: { silent?: boolean; initial?: boolean } = {})
   } catch (e: unknown) {
     const err = toAppError(e)
     loadError.value = {
-      message: err.message || '加载代理配置失败',
+      message: err.message,
       status: err.status
     }
   } finally {
@@ -120,12 +120,12 @@ async function saveConfig() {
   saving.value = true
   try {
     const result = await proxyStore.saveConfig(instances.value)
-    if (!result.ok) throw new Error(result.error.message || '保存失败')
-    ElMessage.success('配置已保存')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.saveFailed'))
+    ElMessage.success(t('proxyOps.page.configSaved'))
     await fetchOverview()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '保存失败')
+    ElMessage.error(err.message || t('proxyOps.page.saveFailed'))
   } finally {
     saving.value = false
   }
@@ -134,36 +134,36 @@ async function saveConfig() {
 async function startInstance(id: string) {
   try {
     const result = await proxyStore.startInstance(id)
-    if (!result.ok) throw new Error(result.error.message || '启动失败')
-    ElMessage.success('已启动')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.startFailed'))
+    ElMessage.success(t('proxyOps.page.started'))
     await fetchOverview()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '启动失败')
+    ElMessage.error(err.message || t('proxyOps.page.startFailed'))
   }
 }
 
 async function stopInstance(id: string) {
   try {
     const result = await proxyStore.stopInstance(id)
-    if (!result.ok) throw new Error(result.error.message || '停止失败')
-    ElMessage.success('已停止')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.stopFailed'))
+    ElMessage.success(t('proxyOps.page.stopped'))
     await fetchOverview()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '停止失败')
+    ElMessage.error(err.message || t('proxyOps.page.stopFailed'))
   }
 }
 
 async function restartInstance(id: string) {
   try {
     const result = await proxyStore.restartInstance(id)
-    if (!result.ok) throw new Error(result.error.message || '重启失败')
-    ElMessage.success('已重启')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.restartFailed'))
+    ElMessage.success(t('proxyOps.page.restarted'))
     await fetchOverview()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '重启失败')
+    ElMessage.error(err.message || t('proxyOps.page.restartFailed'))
   }
 }
 
@@ -200,7 +200,7 @@ async function openDrawer(inst?: ProxyInstance) {
     drawerOpen.value = true
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '读取完整实例配置失败')
+    ElMessage.error(err.message || t('proxyOps.page.loadInstanceFailed'))
   }
 }
 
@@ -208,19 +208,19 @@ function saveForm() {
   const form = { ...instanceForm.value }
 
   if (!form.id) {
-    ElMessage.warning('实例 ID 不能为空')
+    ElMessage.warning(t('proxyOps.page.instanceIdRequired'))
     return
   }
   if (!form.device_id) {
-    ElMessage.warning('必须绑定设备')
+    ElMessage.warning(t('proxyOps.page.deviceRequired'))
     return
   }
   if (form.mode !== 'socks5' && form.mode !== 'http') {
-    ElMessage.warning('代理模式仅支持 SOCKS5 或 HTTP')
+    ElMessage.warning(t('proxyOps.page.modeUnsupported'))
     return
   }
   if (form.listen_port <= 0 || form.listen_port > 65535) {
-    ElMessage.warning('监听端口无效')
+    ElMessage.warning(t('proxyOps.page.listenPortInvalid'))
     return
   }
   if (!form.listen_addr) {
@@ -231,7 +231,7 @@ function saveForm() {
     form.username = (form.username || '').trim()
     form.password = (form.password || '').trim()
     if (!form.username || !form.password) {
-      ElMessage.warning('启用认证时必须填写用户名和密码')
+      ElMessage.warning(t('proxyOps.page.authCredentialsRequired'))
       return
     }
   } else {
@@ -246,7 +246,7 @@ function saveForm() {
     }
   } else {
     if (instances.value.some((i) => i.id === form.id)) {
-      ElMessage.warning('实例 ID 已存在')
+      ElMessage.warning(t('proxyOps.page.instanceIdExists'))
       return
     }
     instances.value.push(form)
@@ -258,9 +258,9 @@ function saveForm() {
 
 async function deleteInstance(id: string) {
   const confirmed = await ElMessageBox.confirm(
-    `确定删除实例 ${id}？`,
-    '确认删除',
-    { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    t('proxyOps.page.confirmDeleteInstance', { id }),
+    t('proxyOps.page.confirmDeleteTitle'),
+    { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
 
   if (!confirmed) return
@@ -356,7 +356,7 @@ async function fetchUpstream(opts: { silent?: boolean; initial?: boolean } = {})
     if (!request.isCurrent()) return
     const err = toAppError(e)
     upstreamError.value = {
-      message: err.message || '加载前置代理失败',
+      message: err.message,
       status: err.status
     }
   } finally {
@@ -396,11 +396,11 @@ async function saveUpstreamForm() {
   form.addr = (form.addr || '').trim()
 
   if (!form.id) {
-    ElMessage.warning('ID 不能为空')
+    ElMessage.warning(t('proxyOps.page.upstreamIdRequired'))
     return
   }
   if (!form.addr) {
-    ElMessage.warning('Socks5 地址不能为空')
+    ElMessage.warning(t('proxyOps.page.upstreamAddrRequired'))
     return
   }
   const addrWarning = upstreamProxyAddressWarning(form.addr)
@@ -413,19 +413,19 @@ async function saveUpstreamForm() {
     if (editingUpstream.value) {
       // 更新
       const result = await upstreamStore.updateProxy(form.id, form)
-      if (!result.ok) throw new Error(result.error.message || '更新失败')
-      showUpstreamSaveResult(result.data, '前置代理已更新')
+      if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.updateFailed'))
+      showUpstreamSaveResult(result.data, t('proxyOps.page.upstreamUpdated'))
     } else {
       // 新增
       const result = await upstreamStore.createProxy(form)
-      if (!result.ok) throw new Error(result.error.message || '创建失败')
-      showUpstreamSaveResult(result.data, '前置代理已创建')
+      if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.createFailed'))
+      showUpstreamSaveResult(result.data, t('proxyOps.page.upstreamCreated'))
     }
     upstreamDrawerOpen.value = false
     await fetchUpstream()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '保存失败')
+    ElMessage.error(err.message || t('proxyOps.page.saveFailed'))
   }
 }
 
@@ -440,21 +440,21 @@ function showUpstreamSaveResult(result: UpstreamProxyProbeResponse, fallback: st
 
 async function deleteUpstream(proxy: UpstreamProxy) {
   const confirmed = await ElMessageBox.confirm(
-    `确定删除前置代理「${proxy.name || proxy.id}」？\n绑定到该代理的国家规则将自动删除，相关国家会恢复直连。`,
-    '确认删除',
-    { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    t('proxyOps.page.confirmDeleteUpstream', { name: proxy.name || proxy.id }),
+    t('proxyOps.page.confirmDeleteTitle'),
+    { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
 
   if (!confirmed) return
 
   try {
     const result = await upstreamStore.deleteProxy(proxy.id)
-    if (!result.ok) throw new Error(result.error.message || '删除失败')
-    ElMessage.success('前置代理已删除')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.deleteFailed'))
+    ElMessage.success(t('proxyOps.page.upstreamDeleted'))
     await fetchUpstream()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '删除失败')
+    ElMessage.error(err.message || t('proxyOps.page.deleteFailed'))
   }
 }
 
@@ -485,7 +485,7 @@ function manageUpstreamRules(id: string) {
 
 async function doUpsertCountryRule() {
   if (!countryRuleTargetProxy.value || !selectedCountryCode.value) {
-    ElMessage.warning('请选择国家')
+    ElMessage.warning(t('proxyOps.page.selectCountry'))
     return
   }
 
@@ -494,25 +494,25 @@ async function doUpsertCountryRule() {
       upstream_proxy_id: countryRuleTargetProxy.value.id,
       enabled: true
     })
-    if (!result.ok) throw new Error(result.error.message || '保存规则失败')
-    ElMessage.success('国家规则已保存。同一国家绑多条时，开 VoWiFi 会优先选 UDP 正常的节点')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.saveRuleFailed'))
+    ElMessage.success(t('proxyOps.page.ruleSaved'))
     selectedCountryCode.value = ''
     await fetchUpstream()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '保存规则失败')
+    ElMessage.error(err.message || t('proxyOps.page.saveRuleFailed'))
   }
 }
 
 async function doDeleteCountryRule(countryCode: string) {
   try {
     const result = await upstreamStore.deleteCountryRule(countryCode, countryRuleTargetProxy.value?.id || '')
-    if (!result.ok) throw new Error(result.error.message || '删除规则失败')
-    ElMessage.success('已从该代理移除这个国家')
+    if (!result.ok) throw new Error(result.error.message || t('proxyOps.page.deleteRuleFailed'))
+    ElMessage.success(t('proxyOps.page.ruleRemoved'))
     await fetchUpstream()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '删除规则失败')
+    ElMessage.error(err.message || t('proxyOps.page.deleteRuleFailed'))
   }
 }
 
@@ -552,10 +552,10 @@ usePollingScheduler(() => fetchUpstream({ silent: true }), upstreamProbeInterval
           <ErrorState
             v-if="upstreamError"
             class="m-4"
-            title="加载前置代理失败"
-            :message="upstreamError.message"
+            :title="t('proxyOps.page.loadUpstreamFailed')"
+            :message="upstreamError.message || t('proxyOps.page.loadUpstreamFailed')"
             :status-code="upstreamError.status"
-            retry-text="重试"
+            :retry-text="t('common.retry')"
             @retry="fetchUpstream"
           />
 
@@ -576,10 +576,10 @@ usePollingScheduler(() => fetchUpstream({ silent: true }), upstreamProbeInterval
           <ErrorState
             v-if="loadError"
             class="m-4"
-            title="加载代理配置失败"
-            :message="loadError.message"
+            :title="t('proxyOps.page.loadOutboundFailed')"
+            :message="loadError.message || t('proxyOps.page.loadOutboundFailed')"
             :status-code="loadError.status"
-            retry-text="重试"
+            :retry-text="t('common.retry')"
             @retry="fetchOverview"
           />
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { ref, watch, type Ref } from 'vue'
 import type { CardPolicy } from '../types/api'
 import { savedButNotApplied } from '../utils/cardPolicyResult'
@@ -76,7 +77,7 @@ export function useCardPolicyFields(
       const code = result.error?.code || ''
       if (savedButNotApplied(code)) onChanged?.()
       else restore(field)
-      error.value = result.error?.message || '策略保存失败'
+      error.value = result.error?.message || t('esimOps.useCardPolicyFields.couldNotSavePolicy')
       errorCode.value = code
       errorField.value = field
       return
@@ -96,7 +97,7 @@ export function useCardPolicyFields(
     const result = await save({ mwi_mode: 'on', redetect_mwi: true })
     pending.value = null
     if (!result.ok) {
-      error.value = result.error?.message || '重新检测失败'
+      error.value = result.error?.message || t('esimOps.useCardPolicyFields.couldNotCheckAgain')
       errorCode.value = result.error?.code || ''
       errorField.value = 'mwi_mode'
       if (savedButNotApplied(errorCode.value)) onChanged?.()

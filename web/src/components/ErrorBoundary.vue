@@ -2,6 +2,7 @@
 import { onErrorCaptured, ref } from 'vue'
 import ErrorState from './ErrorState.vue'
 import { debugCollector } from '../debug/collector'
+import { t } from '../i18n'
 
 const props = defineProps<{
   title?: string
@@ -43,10 +44,10 @@ onErrorCaptured((err) => {
 <template>
   <ErrorState
     v-if="errorMessage"
-    :title="props.title || '页面渲染失败'"
+    :title="props.title || t('shell.errorBoundary.title')"
     :message="errorMessage"
     :details="errorDetails || undefined"
-    :retry-text="props.retryText || '重试渲染'"
+    :retry-text="props.retryText || t('shell.errorBoundary.retry')"
     @retry="reset"
   />
   <div v-else :key="renderKey">

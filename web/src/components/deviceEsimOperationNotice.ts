@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { EsimSpaceDelta } from '../types/api'
 
 export type OperationNotice = {
@@ -21,10 +22,10 @@ export function describeSpaceDelta(spaceDelta?: Partial<EsimSpaceDelta>): string
   const formatted = formatApproxBytes(spaceDelta.bytes ?? 0)
   if (!formatted) return ''
   if (spaceDelta.direction === 'released') {
-    return `刚刚释放约 ${formatted}`
+    return t('esimOps.deviceEsimOperationNotice.freedAbout', { formatted })
   }
   if (spaceDelta.direction === 'consumed') {
-    return `刚刚占用约 ${formatted}`
+    return t('esimOps.deviceEsimOperationNotice.usedAbout', { formatted })
   }
   return ''
 }
@@ -39,7 +40,7 @@ export function describeDeleteResultNotice(result: { warning?: string; space_del
   const delta = describeSpaceDelta(result.space_delta)
   return {
     tone: 'success',
-    message: delta ? `Profile 删除成功，${delta}` : 'Profile 删除成功'
+    message: delta ? t('esimOps.deviceEsimOperationNotice.profileDeleted2', { delta }) : t('esimOps.deviceEsimOperationNotice.profileDeleted')
   }
 }
 
@@ -59,6 +60,6 @@ export function describeDownloadTerminalNotice(event: { step: string; msg: strin
   const delta = describeSpaceDelta(event.space_delta)
   return {
     tone: 'success',
-    message: delta ? `Profile 下载成功，${delta}` : 'Profile 下载成功'
+    message: delta ? t('esimOps.deviceEsimOperationNotice.profileDownloaded2', { delta }) : t('esimOps.deviceEsimOperationNotice.profileDownloaded')
   }
 }

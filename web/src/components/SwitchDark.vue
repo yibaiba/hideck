@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { WeatherMoon24Regular, WeatherSunny24Regular } from '@vicons/fluent'
+import { t } from '../i18n'
 
 const props = defineProps<{
   isDark: boolean
@@ -15,11 +16,11 @@ function onToggle() {
 </script>
 
 <template>
-  <el-tooltip :content="isDark ? '切换到浅色模式' : '切换到深色模式'" placement="bottom">
+  <el-tooltip :content="isDark ? t('shell.theme.switchToLight') : t('shell.theme.switchToDark')" placement="bottom">
     <el-button
       circle
       class="theme-toggle"
-      :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
+      :aria-label="isDark ? t('shell.theme.switchToLight') : t('shell.theme.switchToDark')"
       @click="onToggle"
     >
       <el-icon v-if="isDark"><WeatherMoon24Regular /></el-icon>

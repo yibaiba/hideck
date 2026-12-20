@@ -25,8 +25,8 @@ function emptyActivation(): ParsedEsimActivation {
 
 function parseLabeledActivation(raw: string): ParsedEsimActivation | null {
   const smdp = matchField(raw, [
-    /SM-?DP\+?\s*(?:Address|地址)?\s*[:：]\s*(\S+)/i,
-    /(?:服务器地址|下载地址)\s*[:：]\s*(\S+)/i
+    /SM-?DP\+?\s*(?:Address|地址)?\s*[:：]\s*(\S+)/i, // i18n-exempt: parse carrier-supplied activation text
+    /(?:服务器地址|下载地址)\s*[:：]\s*(\S+)/i // i18n-exempt: parse carrier-supplied activation text
   ])
   if (!smdp) return null
   const host = stripScheme(smdp)
@@ -35,12 +35,12 @@ function parseLabeledActivation(raw: string): ParsedEsimActivation | null {
     /Matching\s*ID\s*[:：]\s*(\S+)/i,
     /Activation\s*Code\s*[:：]\s*(\S+)/i,
     /AC(?:tivation)?\s*Token\s*[:：]\s*(\S+)/i,
-    /(?:激活码|匹配码)\s*[:：]\s*(\S+)/
+    /(?:激活码|匹配码)\s*[:：]\s*(\S+)/ // i18n-exempt: parse carrier-supplied activation text
   ])
   if (!looksLikeMatchingId(matchingId)) return null
   const confirmationCode = matchField(raw, [
     /Confirmation\s*Code\s*[:：]\s*(\S+)/i,
-    /确认码\s*[:：]\s*(\S+)/
+    /确认码\s*[:：]\s*(\S+)/ // i18n-exempt: parse carrier-supplied activation text
   ]) || ''
   return {
     ...emptyActivation(),

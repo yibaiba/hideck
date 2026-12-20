@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { ref } from 'vue'
 import { mcpService, type McpDiagnostics } from '../../services/mcp'
 import { errorMessage } from '../../services/http'
@@ -14,34 +15,34 @@ async function check() {
   error.value = ''
   diagnostics.value = undefined
   try { diagnostics.value = await mcpService.diagnostics() }
-  catch (cause) { error.value = errorMessage(cause, '接入检查失败') }
+  catch (cause) { error.value = errorMessage(cause, t('voiceOps.mcpDiagnostics.checkFailed')) }
   finally { checking.value = false }
 }
 </script>
 
 <template>
-  <div class="mcp-diagnostics" aria-label="MCP 接入诊断" :aria-busy="checking">
-    <el-button :loading="checking" :disabled="checking" @click="check">检查接入</el-button>
+  <div class="mcp-diagnostics" :aria-label="t('voiceOps.mcpDiagnostics.aria')" :aria-busy="checking">
+    <el-button :loading="checking" :disabled="checking" @click="check">{{ t('voiceOps.mcpDiagnostics.check') }}</el-button>
     <p v-if="error" class="diagnostic-error" role="alert">{{ error }}</p>
     <div v-if="diagnostics" class="diagnostic-result" role="status">
       <p>{{ diagnostics.message }}</p>
-      <p class="diagnostic-detail">检查时间：{{ formatDeviceDateTime(diagnostics.checked_at) }}</p>
+      <p class="diagnostic-detail">{{ t('voiceOps.mcpDiagnostics.checkedAt', { time: formatDeviceDateTime(diagnostics.checked_at) }) }}</p>
       <p v-if="diagnostics.initialized" class="diagnostic-detail">
-        {{ diagnostics.tool_count }} 项工具 · 输出契约 {{ diagnostics.output_schema_count }}/{{ diagnostics.tool_count }} · {{ diagnostics.version }}
+        {{ t('voiceOps.mcpDiagnostics.toolSummary', { count: diagnostics.tool_count, schemas: diagnostics.output_schema_count, version: diagnostics.version }) }}
       </p>
-      <p class="diagnostic-detail">仅检查服务端；客户端网络和 TLS 以实际连接结果为准。以下记录在重启后清空。</p>
-      <ul v-if="diagnostics.tokens.length" class="diagnostic-tokens" aria-label="令牌接入记录">
+      <p class="diagnostic-detail">{{ t('voiceOps.mcpDiagnostics.scopeNote') }}</p>
+      <ul v-if="diagnostics.tokens.length" class="diagnostic-tokens" :aria-label="t('voiceOps.mcpDiagnostics.tokensAria')">
         <li v-for="token in diagnostics.tokens" :key="token.id">
-          <strong>{{ token.name }}{{ token.revoked ? ' · 已撤销' : '' }}</strong>
-          <span v-if="token.activity">最近鉴权请求：{{ formatDeviceDateTime(token.activity.last_request_at) }}</span>
-          <span v-else>本次运行暂无鉴权请求。</span>
+          <strong>{{ token.name }}{{ token.revoked ? t('voiceOps.mcpDiagnostics.revokedSuffix') : '' }}</strong>
+          <span v-if="token.activity">{{ t('voiceOps.mcpDiagnostics.lastRequest', { time: formatDeviceDateTime(token.activity.last_request_at) }) }}</span>
+          <span v-else>{{ t('voiceOps.mcpDiagnostics.noRequests') }}</span>
           <span v-if="token.activity?.last_tool">
-            {{ token.activity.last_tool.name }} · {{ token.activity.last_tool.failed ? '调用失败' : '调用成功' }} · {{ token.activity.last_tool.duration_ms }} ms · {{ formatDeviceDateTime(token.activity.last_tool.at) }}
+            {{ token.activity.last_tool.name }} · {{ token.activity.last_tool.failed ? t('voiceOps.mcpDiagnostics.toolFailed') : t('voiceOps.mcpDiagnostics.toolSucceeded') }} · {{ token.activity.last_tool.duration_ms }} ms · {{ formatDeviceDateTime(token.activity.last_tool.at) }}
           </span>
         </li>
       </ul>
-      <p class="diagnostic-detail">401：检查令牌或撤销状态；403：检查 Host/Origin；503：检查 MCP 开关或存储状态。</p>
-      <p class="diagnostic-detail">工具调用成功只表示该请求成功，短信投递和异步任务完成仍需查询。</p>
+      <p class="diagnostic-detail">{{ t('voiceOps.mcpDiagnostics.statusHelp') }}</p>
+      <p class="diagnostic-detail">{{ t('voiceOps.mcpDiagnostics.toolResultNote') }}</p>
     </div>
   </div>
 </template>

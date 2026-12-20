@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import {
   ArrowClockwise24Regular,
@@ -42,7 +43,7 @@ async function loadRecording(recording: string) {
   controller = null
   loading.value = false
   if (!result.ok) {
-    error.value = result.error.message || '录音加载失败'
+    error.value = result.error.message || t('commandCenter.audio.loadFailed')
     return
   }
   source.value = URL.createObjectURL(result.data)
@@ -59,8 +60,8 @@ async function togglePlayback() {
   try {
     await player.play()
   } catch (playError) {
-    const reason = playError instanceof Error ? playError.message : '浏览器拒绝播放'
-    error.value = `录音播放失败：${reason}`
+    const reason = playError instanceof Error ? playError.message : t('commandCenter.audio.browserRejected')
+    error.value = t('commandCenter.audio.playFailed', { reason })
   }
 }
 
@@ -77,14 +78,14 @@ function updatePlaybackTime() {
 }
 
 function requireSingleSliderValue(value: number | number[], control: string) {
-  if (Array.isArray(value)) throw new TypeError(`${control} 不接受区间值`)
+  if (Array.isArray(value)) throw new TypeError(t('commandCenter.audio.rangeNotAccepted', { control }))
   return value
 }
 
 function seekPlayback(value: number | number[]) {
   const player = audio.value
   if (!player) return
-  const nextTime = requireSingleSliderValue(value, '录音播放进度')
+  const nextTime = requireSingleSliderValue(value, t('commandCenter.audio.progress'))
   player.currentTime = nextTime
   currentTime.value = nextTime
 }
@@ -92,7 +93,7 @@ function seekPlayback(value: number | number[]) {
 function updateVolume(value: number | number[]) {
   const player = audio.value
   if (!player) return
-  const nextVolume = requireSingleSliderValue(value, '录音音量')
+  const nextVolume = requireSingleSliderValue(value, t('commandCenter.audio.volume'))
   volume.value = nextVolume
   player.volume = nextVolume
   if (nextVolume > 0) lastAudibleVolume = nextVolume
@@ -120,7 +121,7 @@ function toggleMuted() {
 function handleMediaError() {
   if (!source.value) return
   playing.value = false
-  error.value = '录音无法解码或读取，请重试'
+  error.value = t('commandCenter.audio.decodeFailed')
 }
 
 function resetPlaybackState() {
@@ -139,11 +140,11 @@ function releaseRecording() {
 </script>
 
 <template>
-  <section class="audio-recording" aria-label="通话录音">
+  <section class="audio-recording" :aria-label="t('commandCenter.audio.title')">
     <div class="recording-meta">
       <span class="recording-icon" aria-hidden="true"><el-icon><MusicNote224Regular /></el-icon></span>
       <div class="recording-copy">
-        <strong>通话录音</strong>
+        <strong>{{ t('commandCenter.audio.title') }}</strong>
         <span :title="attachment.recording">{{ attachment.recording }}</span>
       </div>
       <span class="recording-format">MP3</span>
@@ -151,18 +152,18 @@ function releaseRecording() {
 
     <div v-if="loading" class="audio-state" role="status">
       <el-icon class="is-loading" aria-hidden="true"><ArrowClockwise24Regular /></el-icon>
-      <span>正在载入录音</span>
+      <span>{{ t('commandCenter.audio.loading') }}</span>
     </div>
     <div v-else-if="error" class="audio-state is-error" role="alert">
       <el-icon aria-hidden="true"><ErrorCircle24Regular /></el-icon>
       <span>{{ error }}</span>
-      <el-button class="retry-button" @click="loadRecording(attachment.recording)">重试</el-button>
+      <el-button class="retry-button" @click="loadRecording(attachment.recording)">{{ t('common.retry') }}</el-button>
     </div>
     <div v-else-if="source" class="audio-controls">
       <el-button
         circle
         class="audio-action is-primary"
-        :aria-label="playing ? '暂停通话录音' : '播放通话录音'"
+        :aria-label="playing ? t('commandCenter.audio.pause') : t('commandCenter.audio.play')"
         @click="togglePlayback"
       >
         <el-icon><Pause24Regular v-if="playing" /><Play24Regular v-else /></el-icon>
@@ -176,7 +177,7 @@ function releaseRecording() {
         :step="0.1"
         :disabled="!duration"
         :show-tooltip="false"
-        aria-label="录音播放进度"
+        :aria-label="t('commandCenter.audio.progress')"
         @input="seekPlayback"
       />
       <time>{{ formatPlaybackTime(duration) }}</time>
@@ -184,7 +185,7 @@ function releaseRecording() {
         <el-button
           circle
           class="audio-action"
-          :aria-label="silent ? '恢复录音声音' : '静音录音'"
+          :aria-label="silent ? t('commandCenter.audio.unmute') : t('commandCenter.audio.mute')"
           @click="toggleMuted"
         >
           <el-icon><SpeakerMute24Regular v-if="silent" /><Speaker224Regular v-else /></el-icon>
@@ -196,7 +197,7 @@ function releaseRecording() {
           :max="1"
           :step="0.05"
           :show-tooltip="false"
-          aria-label="录音音量"
+          :aria-label="t('commandCenter.audio.volume')"
           @input="updateVolume"
         />
       </div>

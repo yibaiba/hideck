@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 /** 通话方式：wifi 软件 VoWiFi；cellular 软件 IMS 走蜂窝数据；volte 模组原生 IMS。 */
 export function normalizePhoneMode(mode?: string | null): string {
   const value = (mode ?? 'wifi').trim()
@@ -34,7 +35,7 @@ export function softwareIMSBlocked(device?: { software_ims_blocked?: boolean } |
 export function phoneModeLabel(mode?: string | null): string {
   const value = normalizePhoneMode(mode)
   if (value === 'volte') return 'VoLTE'
-  if (value === 'modem_voice') return '模组直拨'
-  if (value === 'cellular') return '蜂窝数据'
+  if (value === 'modem_voice') return t('esimOps.phoneMode.directModemCalling')
+  if (value === 'cellular') return t('esimOps.phoneMode.cellularData')
   return 'WiFi calling'
 }

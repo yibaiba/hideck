@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed } from 'vue'
 import CommandComposer from './CommandComposer.vue'
 import CommandTimeline from './CommandTimeline.vue'
@@ -48,8 +49,8 @@ const visibleBalanceQueries = computed(() => props.balanceQueries.filter((query)
 const deviceIds = computed(() => props.devices.map((device) => device.id))
 const visibleRecordCount = computed(() => visibleEvents.value.length + visibleBalanceQueries.value.length)
 const syncLabel = computed(() => props.lastSyncedAt
-  ? `更新 ${formatDeviceTime(props.lastSyncedAt, { clientClock: true, fallback: '--:--:--' })}`
-  : '等待状态同步'
+  ? t('commandCenter.chat.syncUpdated', { time: formatDeviceTime(props.lastSyncedAt, { clientClock: true, fallback: '--:--:--' }) })
+  : t('commandCenter.chat.syncWaiting')
 )
 
 const emit = defineEmits<{
@@ -64,56 +65,56 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <section class="chat-shell" aria-label="HiDeck 命令会话">
+  <section class="chat-shell" :aria-label="t('commandCenter.chat.title')">
     <header class="chat-header">
       <div class="chat-heading">
         <span class="chat-title-icon" aria-hidden="true"><el-icon><Chat24Regular /></el-icon></span>
         <div>
           <div class="chat-title-row">
-            <h2>HiDeck 命令会话</h2>
+            <h2>{{ t('commandCenter.chat.title') }}</h2>
             <span class="stream-state" :class="{ online: streamConnected }" aria-live="polite">
               <el-icon><PlugConnected24Regular /></el-icon>
-              {{ streamConnected ? '实时连接' : streamStarted ? '正在重连' : '实时连接已暂停' }}
+              {{ streamConnected ? t('commandCenter.chat.live') : streamStarted ? t('commandCenter.chat.reconnecting') : t('commandCenter.chat.livePaused') }}
             </span>
           </div>
-          <span class="record-count">当前设备 · {{ visibleRecordCount }} 条记录 · {{ syncLabel }}</span>
+          <span class="record-count">{{ t('commandCenter.chat.recordCount', { count: visibleRecordCount, sync: syncLabel }) }}</span>
         </div>
       </div>
 
       <div class="chat-actions">
-        <el-tooltip content="刷新命令与状态" placement="bottom">
+        <el-tooltip :content="t('commandCenter.chat.refreshTooltip')" placement="bottom">
           <el-button
             :loading="refreshing"
             :disabled="refreshing"
-            aria-label="刷新命令与状态"
+            :aria-label="t('commandCenter.chat.refreshTooltip')"
             @click="emit('refresh')"
           >
-            <el-icon><ArrowSync24Regular /></el-icon><span>刷新</span>
+            <el-icon><ArrowSync24Regular /></el-icon><span>{{ t('common.refresh') }}</span>
           </el-button>
         </el-tooltip>
-        <el-tooltip content="余额查询与历史" placement="bottom">
-          <el-button aria-label="余额查询与历史" @click="emit('openBalance')">
-            <el-icon><Wallet24Regular /></el-icon><span>余额历史</span>
+        <el-tooltip :content="t('commandCenter.chat.balanceTooltip')" placement="bottom">
+          <el-button :aria-label="t('commandCenter.chat.balanceTooltip')" @click="emit('openBalance')">
+            <el-icon><Wallet24Regular /></el-icon><span>{{ t('commandCenter.chat.balanceHistory') }}</span>
           </el-button>
         </el-tooltip>
-        <el-tooltip v-if="hasOlder" content="读取更早记录" placement="bottom">
-          <el-button :loading="loadingOlder" aria-label="读取更早记录" @click="emit('loadOlder')">
-            <el-icon><History24Regular /></el-icon><span>更早记录</span>
+        <el-tooltip v-if="hasOlder" :content="t('commandCenter.chat.loadOlderTooltip')" placement="bottom">
+          <el-button :loading="loadingOlder" :aria-label="t('commandCenter.chat.loadOlderTooltip')" @click="emit('loadOlder')">
+            <el-icon><History24Regular /></el-icon><span>{{ t('commandCenter.chat.older') }}</span>
           </el-button>
         </el-tooltip>
-        <el-tooltip content="清除已结束的命令历史" placement="bottom">
-          <el-button aria-label="清除命令历史" @click="emit('clearHistory')">
-            <el-icon><Delete24Regular /></el-icon><span>清除历史</span>
+        <el-tooltip :content="t('commandCenter.chat.clearTooltip')" placement="bottom">
+          <el-button :aria-label="t('commandCenter.chat.clearAria')" @click="emit('clearHistory')">
+            <el-icon><Delete24Regular /></el-icon><span>{{ t('commandCenter.chat.clearHistory') }}</span>
           </el-button>
         </el-tooltip>
       </div>
 
       <label class="device-target">
-        <span class="device-label">目标设备</span>
+        <span class="device-label">{{ t('commandCenter.chat.targetDevice') }}</span>
         <el-select
           :model-value="selectedDevice"
-          placeholder="选择设备"
-          aria-label="命令目标设备"
+          :placeholder="t('commandCenter.common.selectDevice')"
+          :aria-label="t('commandCenter.chat.targetDeviceAria')"
           @update:model-value="emit('update:selectedDevice', String($event || ''))"
         >
           <template #prefix><el-icon><Phone24Regular /></el-icon></template>

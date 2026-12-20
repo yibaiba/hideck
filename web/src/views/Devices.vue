@@ -100,6 +100,12 @@ type LoadOutcome =
   | Readonly<{ status: 'failed'; error: AppError }>
   | Readonly<{ status: 'stale' }>
 
+const realtimeTrafficStatus = ref<'waiting_sample' | 'stale' | null>(null)
+const trafficStatusLabel = computed(() => {
+  if (realtimeTrafficStatus.value === 'waiting_sample') return t('deviceOps.devices.waitingForSamples')
+  if (realtimeTrafficStatus.value === 'stale') return t('deviceOps.devices.samplingInterrupted')
+  return ''
+})
 const trafficSpeedRx = ref('')
 const trafficSpeedTx = ref('')
 const rollingMinuteRx = ref('')
@@ -419,6 +425,7 @@ function formatBytes(bytes: unknown) {
 }
 
 function resetRollingTrafficWindow() {
+  realtimeTrafficStatus.value = null
   rollingTrafficWindow = []
   rollingMinuteRx.value = ''
   rollingMinuteTx.value = ''
@@ -471,6 +478,7 @@ function handleRealtimeTrafficEvent(data: RealtimeTrafficSnapshot) {
   if (!data || data.device_id !== selectedId.value) return
 
   realtimeTrafficActiveUntil.value = Date.now() + 2500
+  realtimeTrafficStatus.value = null
   if (data.status === 'ok') {
     trafficSpeedRx.value = formatBytesPerSecond(Math.max(0, Number(data.rx_bps) || 0))
     trafficSpeedTx.value = formatBytesPerSecond(Math.max(0, Number(data.tx_bps) || 0))
@@ -478,9 +486,8 @@ function handleRealtimeTrafficEvent(data: RealtimeTrafficSnapshot) {
     return
   }
   if (data.status === 'waiting_sample') {
-    trafficSpeedRx.value = '等待采样'
-    trafficSpeedTx.value = '等待采样'
-    setRollingTrafficWindowStatus('等待采样')
+    realtimeTrafficStatus.value = 'waiting_sample'
+    setRollingTrafficWindowStatus('')
     return
   }
   if (data.status === 'reset') {
@@ -489,9 +496,8 @@ function handleRealtimeTrafficEvent(data: RealtimeTrafficSnapshot) {
     setRollingTrafficWindowStatus(formatBytes(0))
     return
   }
-  trafficSpeedRx.value = '采样中断'
-  trafficSpeedTx.value = '采样中断'
-  setRollingTrafficWindowStatus('采样中断')
+  realtimeTrafficStatus.value = 'stale'
+  setRollingTrafficWindowStatus('')
 }
 
 function resetDeviceTrafficAnalysis() {
@@ -550,7 +556,7 @@ function clearSelectedDetail() {
 
 function emptyResponseError(resource: string, url: string): AppError {
   return {
-    message: `${resource}响应为空`,
+    message: t('deviceOps.devices.emptyResponseFor', { resource }),
     method: 'GET',
     url
   }
@@ -626,7 +632,7 @@ async function syncEditConfigFromSelected(force = false) {
       return
     }
     if (!result.data) {
-      configError.value = emptyResponseError('设备配置', `/devices/${id}/config`)
+      configError.value = emptyResponseError(t('deviceOps.devices.deviceConfiguration'), `/devices/${id}/config`)
       return
     }
     editConfig.value = JSON.parse(JSON.stringify(result.data)) as DeviceConfigDTO
@@ -744,7 +750,7 @@ async function fetchAll() {
       return
     }
     loadError.value = {
-      message: err.message || '加载设备信息失败',
+      message: err.message || t('deviceOps.devices.couldNotLoadDeviceInformation'),
       status: err.status,
       method: err.method,
       url: err.url
@@ -788,7 +794,7 @@ async function refreshListOnly() {
     debugCollector.recordApiError(e)
     if (listPollFailCount.value >= 3 && !listPollWarned.value) {
       listPollWarned.value = true
-      ElMessage.warning('设备列表刷新异常，已自动降低刷新频率')
+      ElMessage.warning(t('deviceOps.devices.deviceListRefreshFailedRefresh'))
     }
     throw e
   }
@@ -809,7 +815,7 @@ async function refreshSelectedDetailOnly() {
     debugCollector.recordApiError(e)
     if (detailPollFailCount.value >= 3 && !detailPollWarned.value) {
       detailPollWarned.value = true
-      ElMessage.warning('设备详情刷新异常，已自动降低刷新频率')
+      ElMessage.warning(t('deviceOps.devices.deviceDetailsRefreshFailedRefresh'))
     }
     throw e
   }
@@ -870,26 +876,26 @@ async function rotateIP() {
   const id = String(selectedId.value || '').trim()
   if (!id) return
   if (!selectedListItem.value?.network_connected) {
-    ElMessage.warning('设备网络未连接，请先启动网络')
+    ElMessage.warning(t('deviceOps.devices.deviceNetworkIsDisconnectedStart'))
     return
   }
   const confirmed = await ElMessageBox.confirm(
-    `确定对设备 ${id} 执行 IP 轮换？`,
-    '确认操作',
-    { confirmButtonText: '立即轮换', cancelButtonText: '取消', type: 'warning' }
+    t('deviceOps.devices.rotateTheIpAddressFor', { id }),
+    t('deviceOps.devices.confirmOperation'),
+    { confirmButtonText: t('deviceOps.devices.rotateNow'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
   rotating.value = true
   try {
     const result = await devicesService.rotateIP(id)
-    if (!result.ok) throw new Error(result.error.message || '轮换失败')
-    ElMessage.success('轮换请求已发送')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.ipRotationFailed'))
+    ElMessage.success(t('deviceOps.devices.ipRotationRequested'))
     await refreshDeviceViews()
     scheduleRefreshDeviceViews(1500)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '轮换失败')
+    ElMessage.error(err.message || t('deviceOps.devices.ipRotationFailed'))
   } finally {
     rotating.value = false
   }
@@ -899,26 +905,26 @@ async function reconnectVoWiFi() {
   const id = String(selectedId.value || '').trim()
   if (!id) return
   const confirmed = await ElMessageBox.confirm(
-    `确定对设备 ${id} 发起 VoWiFi 环境的重新连接拨号？这将在后台重新注册 IMS 链路。`,
-    '重连 VoWiFi',
-    { confirmButtonText: '确定重连', cancelButtonText: '取消', type: 'info' }
+    t('deviceOps.devices.reconnectVoWiFiForDeviceThis', { id }),
+    t('devices.reconnectVowifi'),
+    { confirmButtonText: t('deviceOps.devices.confirmReconnect'), cancelButtonText: t('common.cancel'), type: 'info' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
   reconnectingVoWiFi.value = true
   try {
     const result = await devicesService.reconnectVoWiFi(id)
-    if (!result.ok) throw new Error(result.error.message || '重连请求失败')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.reconnectRequestFailed'))
     if (result.data.pending) {
-      ElMessage.info('VoWiFi 正在重连，结果见连接状态')
+      ElMessage.info(t('deviceOps.devices.vowifiIsReconnectingCheckThe'))
     } else {
-      ElMessage.success('已触发重连指令，VoWiFi 服务正在重启...')
+      ElMessage.success(t('deviceOps.devices.reconnectRequestedVoWiFiIsRestarting'))
     }
     void refreshDeviceViews().catch(() => {})
     scheduleRefreshDeviceViews(4000)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '重连命令下发失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotSendTheReconnect'))
   } finally {
     reconnectingVoWiFi.value = false
   }
@@ -931,12 +937,12 @@ async function openE911Websheet() {
   e911Starting.value = true
   try {
     const result = await devicesService.startE911Websheet(id)
-    if (!result.ok) throw new Error(result.error.message || 'E911地址设置页面打开失败')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotOpenE911Address'))
     e911Websheet.value = result.data
     e911WebsheetOpen.value = true
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || 'E911地址设置页面打开失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotOpenE911Address'))
   } finally {
     e911Starting.value = false
   }
@@ -953,23 +959,23 @@ async function rebootModem() {
   const id = String(selectedId.value || '').trim()
   if (!id) return
   const confirmed = await ElMessageBox.confirm(
-    `确定对设备 ${id} 发送重启模组指令？设备将在此期间脱网和失联数秒。`,
-    '确认重启',
-    { confirmButtonText: '立即重启', cancelButtonText: '取消', type: 'warning' }
+    t('deviceOps.devices.restartTheModemForDevice', { id }),
+    t('deviceOps.devices.confirmRestart'),
+    { confirmButtonText: t('deviceOps.devices.restartNow'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
   rebooting.value = true
   try {
     const result = await devicesService.rebootModem(id)
-    if (!result.ok) throw new Error(result.error.message || '指令下发失败')
-    ElMessage.success('重启指令已送达，设备正在重新启动')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotSendTheCommand'))
+    ElMessage.success(t('deviceOps.devices.restartCommandSentTheDevice'))
     void refreshDeviceViews().catch(() => {})
     // 稍微延迟查询，因为网络可能正在断开
     scheduleRefreshDeviceViews(5000)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '指令下发失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotSendTheCommand'))
   } finally {
     rebooting.value = false
   }
@@ -980,12 +986,12 @@ async function rescanDevices() {
   rescanning.value = true
   try {
     const result = await devicesService.rescanAll()
-    if (!result.ok) throw new Error(result.error.message || '重新扫描失败')
-    ElMessage.success('设备重新扫描完成')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotRescanDevices'))
+    ElMessage.success(t('deviceOps.devices.deviceRescanComplete'))
     await fetchAll()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '重新扫描失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotRescanDevices'))
   } finally {
     rescanning.value = false
   }
@@ -1008,9 +1014,9 @@ async function saveConfig() {
 	const switchingBackend = isManagedDeviceBackendSwitch(previousBackend, nextBackend)
   if (switchingBackend) {
     const confirmed = await ElMessageBox.confirm(
-      `确定将设备 ${id} 从 ${previousBackend.toUpperCase()} 切换为 ${nextBackend.toUpperCase()}？模组会重启并短暂离线。`,
-      '切换设备运行模式',
-      { confirmButtonText: '确认切换', cancelButtonText: '取消', type: 'warning' }
+      t('deviceOps.devices.switchDeviceFromToThe', { id, previousBackend: previousBackend.toUpperCase(), nextBackend: nextBackend.toUpperCase() }),
+      t('deviceOps.devices.switchDeviceOperatingMode'),
+      { confirmButtonText: t('deviceOps.devices.confirmSwitch'), cancelButtonText: t('common.cancel'), type: 'warning' }
     ).then(() => true).catch(() => false)
     if (!confirmed) return
   }
@@ -1018,15 +1024,15 @@ async function saveConfig() {
   saving.value = true
   try {
     const result = await devicesService.updateConfig(id, editConfig.value)
-    if (!result.ok) throw new Error(result.error.message || '保存失败')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotSave'))
 	if (result.data.backendSwitch?.workerStarted) {
-	  ElMessage.success(`设备已切换为 ${result.data.backendSwitch.targetBackend.toUpperCase()} 并重新上线`)
+	  ElMessage.success(t('deviceOps.devices.deviceSwitchedToAndIs', { targetBackend: result.data.backendSwitch.targetBackend.toUpperCase() }))
 	} else if (result.data.warning) {
       ElMessage.warning(result.data.warning)
     } else if (result.data.requiresRestart) {
-      ElMessage.warning('配置已保存，但部分变更需要重启服务后生效')
+      ElMessage.warning(t('deviceOps.devices.configurationSavedSomeChangesRequire'))
     } else {
-      ElMessage.success('配置已保存')
+      ElMessage.success(t('deviceOps.devices.configurationSaved'))
     }
     editDirty.value = false
     editBaseline.value = JSON.stringify(editConfig.value)
@@ -1034,7 +1040,7 @@ async function saveConfig() {
     await syncEditConfigFromSelected(true)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '保存失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotSave'))
   } finally {
     saving.value = false
   }
@@ -1044,25 +1050,25 @@ async function retrySIMPin() {
   const id = String(selectedId.value || '').trim()
   if (!id) return
   if (editDirty.value) {
-    ElMessage.warning('请先保存 SIM PIN 环境变量配置，再重新尝试')
+    ElMessage.warning(t('deviceOps.devices.saveTheSimPinEnvironment'))
     return
   }
   const confirmed = await ElMessageBox.confirm(
-    '此操作会解除当前 SIM 的 PIN 安全锁并重新初始化读卡器。如果 PIN 仍不正确，可能消耗一次剩余尝试次数。',
-    '重新尝试 SIM PIN',
-    { confirmButtonText: '确认重新尝试', cancelButtonText: '取消', type: 'warning' }
+    t('deviceOps.devices.retrySimPinWarning'),
+    t('deviceOps.devices.retrySimPin'),
+    { confirmButtonText: t('deviceOps.devices.confirmRetry'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
   retryingPIN.value = true
   try {
     const result = await devicesService.retrySIMPin(id)
-    if (!result.ok) throw new Error(result.error.message || '重新尝试失败')
-    ElMessage.success('已重新初始化读卡器并尝试验证当前 SIM PIN')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.retryFailed'))
+    ElMessage.success(t('deviceOps.devices.readerReinitializedAndSimPin'))
     await Promise.all([refreshListOnly(), refreshSelectedDetailOnly()])
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '重新尝试 SIM PIN 失败')
+    ElMessage.error(err.message || t('deviceOps.devices.simPinRetryFailed'))
   } finally {
     retryingPIN.value = false
   }
@@ -1072,17 +1078,17 @@ async function deleteDevice() {
   const id = String(selectedId.value || '').trim()
   if (!id) return
   const confirmed = await ElMessageBox.confirm(
-    `确定删除设备 ${id} 的配置？删除后该设备将停止接管（代理/网络/AT）。`,
-    '确认删除',
-    { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    t('deviceOps.devices.deleteTheConfigurationForDevice', { id }),
+    t('deviceOps.devices.confirmDeletion'),
+    { confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
   deleting.value = true
   try {
     const result = await devicesService.deleteManaged(id)
-    if (!result.ok) throw new Error(result.error.message || '删除失败')
-    ElMessage.success('设备已删除')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotDelete'))
+    ElMessage.success(t('deviceOps.devices.deviceDeleted'))
     if (detailAbort) detailAbort.abort()
     detailError.value = null
     clearLiveRadioFallbackTimer()
@@ -1100,7 +1106,7 @@ async function deleteDevice() {
     await fetchAll()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '删除失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotDelete'))
   } finally {
     deleting.value = false
   }
@@ -1130,7 +1136,7 @@ async function refreshDiscoveredForAdd() {
     if (result.ok) {
       discovered.value = Array.isArray(storeDiscovered.value) ? storeDiscovered.value : []
       if (pcscDiscoveryError.value && !isPCSCServiceUnavailable(pcscDiscoveryError.value)) {
-        ElMessage.warning(`PC/SC 读卡器探测失败: ${pcscDiscoveryError.value}`)
+        ElMessage.warning(t('deviceOps.devices.pcScReaderDiscoveryFailed', { pcscDiscoveryError: pcscDiscoveryError.value }))
       }
     } else {
       ElMessage.error(result.error.message)
@@ -1171,7 +1177,7 @@ function applyDiscoveredToAddConfig(d: DiscoveredDevice | null) {
 
 function selectDiscoveredForAdd(d: DiscoveredDevice) {
   if (d.degraded) {
-    ElMessage.warning(d.hardware_kind === 'pcsc' ? '读卡器内没有可用卡片' : '无法读取该设备 IMEI（可能控制口挂死），请执行 AT!RESET 或切换组态后重试')
+    ElMessage.warning(d.hardware_kind === 'pcsc' ? t('deviceOps.devices.noUsableCardInThe') : t('deviceOps.devices.couldNotReadTheDevice'))
     return
   }
   addSelected.value = d
@@ -1182,26 +1188,26 @@ async function addDevice() {
   addSaving.value = true
   try {
     if (!addSelected.value) {
-      ElMessage.warning('请选择一个未配置设备')
+      ElMessage.warning(t('deviceOps.devices.selectAnUnconfiguredDevice'))
       return
     }
     applyDiscoveredToAddConfig(addSelected.value)
     const result = await devicesService.addManaged(addConfig.value)
-    if (!result.ok) throw new Error(result.error.message || '添加失败')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.devices.couldNotAddTheDevice'))
     const warning = result.data.warning
     const started = result.data.started
     if (warning) {
       ElMessage.warning(warning)
     } else if (started === true) {
-      ElMessage.success('设备已添加并开始接管')
+      ElMessage.success(t('deviceOps.devices.deviceAddedAndNowManaged'))
     } else {
-      ElMessage.success('设备配置已添加')
+      ElMessage.success(t('deviceOps.devices.deviceConfigurationAdded'))
     }
     addDialogOpen.value = false
     await fetchAll()
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error(err.message || '添加失败')
+    ElMessage.error(err.message || t('deviceOps.devices.couldNotAddTheDevice'))
   } finally {
     addSaving.value = false
   }
@@ -1369,7 +1375,7 @@ usePollingScheduler(async () => {
   <div class="app-page devices-page">
     <div class="device-action-row">
       <div class="device-page-heading">
-        <span>DEVICE MANAGEMENT</span>
+        <span>{{ t('deviceOps.devices.managementEyebrow') }}</span>
         <h1>{{ t('devices.title') }}</h1>
       </div>
       <div class="device-global-actions">
@@ -1438,10 +1444,10 @@ usePollingScheduler(async () => {
                   :device="selectedDevice"
                   :sim-operator-display="selectedSimOperatorDisplay"
                   :sim-operator-country-code="selectedSimOperatorCountryCode"
-                  :traffic-speed-rx="trafficSpeedRx"
-                  :traffic-speed-tx="trafficSpeedTx"
-                  :traffic-minute-rx="rollingMinuteRx"
-                  :traffic-minute-tx="rollingMinuteTx"
+                  :traffic-speed-rx="trafficStatusLabel || trafficSpeedRx"
+                  :traffic-speed-tx="trafficStatusLabel || trafficSpeedTx"
+                  :traffic-minute-rx="trafficStatusLabel || rollingMinuteRx"
+                  :traffic-minute-tx="trafficStatusLabel || rollingMinuteTx"
                   :e911-starting="e911Starting"
                   @setup-e911="openE911Websheet"
                 />
@@ -1452,8 +1458,8 @@ usePollingScheduler(async () => {
                   :last-ok-at="deviceAnalysisLastOkAt"
                   :range="deviceAnalysisRange"
                   mode="device"
-                  title="当前设备流量分析"
-                  subtitle="数据每分钟采样一次，按日/周/月聚合"
+                  :title="t('deviceOps.devices.trafficAnalysisForThisDevice')"
+                  :subtitle="t('deviceOps.devices.sampledOnceAMinuteAnd')"
                   :disabled="!selectedDevice?.network_connected"
                   :device-label="selectedDevice?.name || selectedDevice?.id"
                   @update:range="handleDeviceTrafficRangeChange"
@@ -1481,12 +1487,12 @@ usePollingScheduler(async () => {
               </div>
               <ErrorState
                 v-else-if="cardPolicyError"
-                title="卡策略读取失败"
+                :title="t('deviceOps.devices.couldNotLoadCardPolicy')"
                 :message="cardPolicyError.message"
                 :status-code="cardPolicyError.status"
                 :request-method="cardPolicyError.method"
                 :request-url="cardPolicyError.url"
-                retry-text="重新读取"
+                :retry-text="t('deviceOps.devices.reload')"
                 @retry="retryCardPolicy"
               />
               <CardPolicyPanel
@@ -1505,12 +1511,12 @@ usePollingScheduler(async () => {
               </div>
               <ErrorState
                 v-else-if="configError"
-                title="设备配置读取失败"
+                :title="t('deviceOps.devices.couldNotLoadDeviceConfiguration')"
                 :message="configError.message"
                 :status-code="configError.status"
                 :request-method="configError.method"
                 :request-url="configError.url"
-                retry-text="重新读取"
+                :retry-text="t('deviceOps.devices.reload')"
                 @retry="retryConfig"
               />
               <DeviceConfigTab
@@ -1534,21 +1540,21 @@ usePollingScheduler(async () => {
         <DeviceDetailLoading v-if="loading || detailLoading" />
         <ErrorState
           v-else-if="detailError"
-          title="设备详情读取失败"
+          :title="t('deviceOps.devices.couldNotLoadDeviceDetails')"
           :message="detailError.message"
           :status-code="detailError.status"
           :request-method="detailError.method"
           :request-url="detailError.url"
-          retry-text="重新读取"
+          :retry-text="t('deviceOps.devices.reload')"
           @retry="retrySelectedDetail"
         />
         <section v-else class="device-workspace-empty ui-card">
           <div class="device-workspace-empty-icon" aria-hidden="true">
             <el-icon><Sim24Regular /></el-icon>
           </div>
-          <span>DEVICE WORKSPACE</span>
-          <h2>{{ loadError ? '设备数据不可用' : '等待设备接入' }}</h2>
-          <p>{{ loadError ? '请根据上方错误信息重试真实请求' : '添加或选择设备后，可在这里管理连接、eSIM 与终端' }}</p>
+          <span>{{ t('deviceOps.devices.workspaceEyebrow') }}</span>
+          <h2>{{ loadError ? t('deviceOps.devices.deviceDataUnavailable') : t('dashboard.emptyTitle') }}</h2>
+          <p>{{ loadError ? t('deviceOps.devices.useTheErrorAboveTo') : t('deviceOps.devices.addOrSelectADevice') }}</p>
         </section>
       </main>
     </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import type { UpstreamProxy } from '../../types/api'
 import { upstreamProxyIPv6AddressHint } from '../../utils/upstreamProxyAddress'
 
@@ -10,42 +11,42 @@ const form = defineModel<UpstreamProxy>('form', { required: true })
 </script>
 
 <template>
-  <el-drawer v-model="open" :title="editing ? '编辑前置代理' : '新增前置代理'" size="min(92vw, 520px)">
+  <el-drawer v-model="open" :title="editing ? t('proxyOps.upstreamEditor.editTitle') : t('proxyOps.upstreamEditor.createTitle')" size="min(92vw, 520px)">
     <div class="proxy-editor">
       <section>
-        <header><span></span><h3>代理信息</h3></header>
+        <header><span></span><h3>{{ t('proxyOps.upstreamEditor.info') }}</h3></header>
         <div class="proxy-editor-grid">
           <label>
-            <span>代理 ID</span>
-            <el-input v-model="form.id" :disabled="editing" placeholder="唯一标识，如 jp-proxy-01" />
+            <span>{{ t('proxyOps.upstreamEditor.proxyId') }}</span>
+            <el-input v-model="form.id" :disabled="editing" :placeholder="t('proxyOps.upstreamEditor.proxyIdPlaceholder')" />
           </label>
           <label>
-            <span>名称</span>
-            <el-input v-model="form.name" placeholder="例如：日本代理" />
+            <span>{{ t('proxyOps.upstreamEditor.name') }}</span>
+            <el-input v-model="form.name" :placeholder="t('proxyOps.upstreamEditor.namePlaceholder')" />
           </label>
         </div>
         <label>
-          <span>SOCKS5 地址</span>
-          <el-input v-model="form.addr" placeholder="host:port，例如 1.2.3.4:1080 或 [2001:db8::1]:1080" />
-          <small>保存时会验证 SOCKS5、UDP Associate 和公共 DNS UDP 往返；实际可用性由 ePDG/IKE 建链确认。{{ upstreamProxyIPv6AddressHint }}。</small>
+          <span>{{ t('proxyOps.upstreamEditor.address') }}</span>
+          <el-input v-model="form.addr" :placeholder="t('proxyOps.upstreamEditor.addressPlaceholder')" />
+          <small>{{ t('proxyOps.upstreamEditor.addressHelp', { ipv6Hint: upstreamProxyIPv6AddressHint() }) }}</small>
         </label>
         <div class="proxy-editor-toggle">
-          <div><strong>启用代理</strong><small>禁用后绑定国家会回退为直连</small></div>
-          <el-switch v-model="form.enabled" aria-label="启用代理" />
+          <div><strong>{{ t('proxyOps.upstreamEditor.enableProxy') }}</strong><small>{{ t('proxyOps.upstreamEditor.enableProxyHint') }}</small></div>
+          <el-switch v-model="form.enabled" :aria-label="t('proxyOps.upstreamEditor.enableProxy')" />
         </div>
       </section>
 
       <section>
-        <header class="is-auth"><span></span><h3>鉴权设置（可选）</h3></header>
+        <header class="is-auth"><span></span><h3>{{ t('proxyOps.upstreamEditor.authSection') }}</h3></header>
         <div class="proxy-editor-grid">
           <label>
-            <span>用户名</span>
-            <el-input v-model="form.username" placeholder="留空则免鉴权" />
+            <span>{{ t('proxyOps.upstreamEditor.username') }}</span>
+            <el-input v-model="form.username" :placeholder="t('proxyOps.upstreamEditor.noAuthPlaceholder')" />
           </label>
           <label>
-            <span>密码</span>
-            <el-input v-model="form.password" type="password" show-password placeholder="留空则免鉴权" />
-            <small>编辑已有代理时留空会保持原密码不变。</small>
+            <span>{{ t('proxyOps.upstreamEditor.password') }}</span>
+            <el-input v-model="form.password" type="password" show-password :placeholder="t('proxyOps.upstreamEditor.noAuthPlaceholder')" />
+            <small>{{ t('proxyOps.upstreamEditor.keepPasswordHint') }}</small>
           </label>
         </div>
       </section>
@@ -53,8 +54,8 @@ const form = defineModel<UpstreamProxy>('form', { required: true })
 
     <template #footer>
       <div class="proxy-editor-footer">
-        <el-button @click="open = false">取消</el-button>
-        <el-button type="primary" @click="$emit('save')">{{ editing ? '更新' : '创建' }}</el-button>
+        <el-button @click="open = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="$emit('save')">{{ editing ? t('proxyOps.upstreamEditor.update') : t('proxyOps.upstreamEditor.create') }}</el-button>
       </div>
     </template>
   </el-drawer>

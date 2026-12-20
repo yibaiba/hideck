@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { api } from '../stores/auth'
 import { callService } from './http'
 import type { CarrierWebsheetInfo, DeviceConfigDTO, DiscoveredDevice, EsimNotificationItem, EsimOverviewResponse, EsimSpaceDelta } from '../types/api'
@@ -366,7 +367,7 @@ export const devicesService = {
       }))
       return {
         status: typeof res.data?.status === 'string' ? res.data.status : 'ok',
-        message: typeof res.data?.message === 'string' ? res.data.message : '通知重试发送成功'
+        message: typeof res.data?.message === 'string' ? res.data.message : t('deviceOps.devices.notificationResendSucceeded')
       }
     })
   },
@@ -419,7 +420,7 @@ export const devicesService = {
       }>(`/devices/${id}/esim/actions/decode-activation`, form)
       const text = typeof res.data?.text === 'string' ? res.data.text.trim() : ''
       if (!text) {
-        throw new Error('没有识别到二维码')
+        throw new Error(t('deviceOps.devices.noQrCodeFound'))
       }
       return {
         text,

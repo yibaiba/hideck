@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { ref, computed, watch } from 'vue'
 import { ArrowDown24Regular, ArrowUp24Regular, Phone24Regular, Send24Regular } from '@vicons/fluent'
 import { devicesService } from '../services/devices'
@@ -20,7 +21,7 @@ const history = ref<Array<{ ts: number; type: 'req' | 'res' | 'err' | 'sys'; con
 const requestScope = createDeviceRequestScope(props.deviceId)
 
 const isMultiRound = computed(() => !!sessionId.value)
-const inputPlaceholder = computed(() => isMultiRound.value ? '输入菜单选项数字' : '例如 *100# 或菜单回复数字')
+const inputPlaceholder = computed(() => isMultiRound.value ? t('deviceOps.ussdTab.enterAMenuOptionNumber') : t('deviceOps.ussdTab.forExample100OrA'))
 const requestHistory = computed(() => history.value
   .filter(item => item.type === 'req')
   .slice()
@@ -55,7 +56,7 @@ async function sendUSSD() {
         input: cmd,
         timeout_ms: ussdTimeoutMs.value || 45000
       }, (ussdTimeoutMs.value || 45000) + 2000)
-      if (!result.ok) throw new Error(result.error.message || '请求异常')
+      if (!result.ok) throw new Error(result.error.message || t('deviceOps.ussdTab.requestFailed'))
       d = result.data
     } else {
       // 首轮模式：发起新 USSD 请求
@@ -63,7 +64,7 @@ async function sendUSSD() {
         command: cmd,
         timeout_ms: ussdTimeoutMs.value || 45000
       }, (ussdTimeoutMs.value || 45000) + 2000)
-      if (!result.ok) throw new Error(result.error.message || '请求异常')
+      if (!result.ok) throw new Error(result.error.message || t('deviceOps.ussdTab.requestFailed'))
       d = result.data
     }
 
@@ -76,7 +77,7 @@ async function sendUSSD() {
       history.value.push({
         ts: Date.now(),
         type: 'err',
-        content: `[网络不支持/无响应]\n` + (d.text || d.rawText || '[空响应]'),
+        content: t('deviceOps.ussdTab.networkDoesNotSupportUssd') + (d.text || d.rawText || t('deviceOps.ussdTab.emptyResponse')),
         dcs: d.dcs,
         channel: d.channel
       })
@@ -85,7 +86,7 @@ async function sendUSSD() {
       history.value.push({
         ts: Date.now(),
         type: 'err',
-        content: `[被网络终止]\n` + (d.text || d.rawText || '[空响应]'),
+        content: t('deviceOps.ussdTab.endedByTheNetwork') + (d.text || d.rawText || t('deviceOps.ussdTab.emptyResponse')),
         dcs: d.dcs,
         channel: d.channel
       })
@@ -94,7 +95,7 @@ async function sendUSSD() {
       history.value.push({
         ts: Date.now(),
         type: 'res',
-        content: d.text || d.rawText || '[空响应]',
+        content: d.text || d.rawText || t('deviceOps.ussdTab.emptyResponse'),
         dcs: d.dcs,
         channel: d.channel
       })
@@ -110,7 +111,7 @@ async function sendUSSD() {
     history.value.push({
       ts: Date.now(),
       type: 'err',
-      content: e instanceof Error ? e.message : '请求异常'
+      content: e instanceof Error ? e.message : t('deviceOps.ussdTab.requestFailed')
     })
     endSession()
   } finally {
@@ -128,11 +129,11 @@ async function cancelSession() {
   try {
     const result = await devicesService.cancelUSSD(deviceId, activeSessionId)
     if (!requestScope.isCurrent(requestToken, props.deviceId)) return
-    if (!result.ok) throw new Error(result.error.message || '取消会话失败')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.ussdTab.couldNotCancelTheSession'))
     history.value.push({
       ts: Date.now(),
       type: 'sys',
-      content: '会话已手动取消'
+      content: t('deviceOps.ussdTab.sessionCancelledManually')
     })
     endSession()
   } catch (error: unknown) {
@@ -140,7 +141,7 @@ async function cancelSession() {
     history.value.push({
       ts: Date.now(),
       type: 'err',
-      content: error instanceof Error ? error.message : '取消会话失败'
+      content: error instanceof Error ? error.message : t('deviceOps.ussdTab.couldNotCancelTheSession')
     })
   }
 }
@@ -168,38 +169,38 @@ function selectHistory(command: string) {
           <el-icon><Phone24Regular /></el-icon>
         </div>
         <div>
-          <span>CARRIER SESSION</span>
-          <h2>USSD 终端</h2>
-          <p>发送 USSD 代码并等待网络菜单响应</p>
+          <span>{{ t('deviceOps.ussdTab.sessionEyebrow') }}</span>
+          <h2>{{ t('devices.ussd') }}</h2>
+          <p>{{ t('deviceOps.ussdTab.sendAUssdCodeAnd') }}</p>
         </div>
       </div>
       <div class="ussd-header-state">
         <StatusLight :tone="isMultiRound ? 'success' : 'neutral'" size="sm" :animated="isMultiRound" />
-        {{ isMultiRound ? '多轮会话中' : '等待会话' }}
+        {{ isMultiRound ? t('deviceOps.ussdTab.interactiveSessionActive') : t('deviceOps.ussdTab.waitingForASession') }}
       </div>
     </header>
 
     <div class="ussd-composer">
       <div class="ussd-command-field">
-        <label for="ussd-command">{{ isMultiRound ? '菜单回复' : 'USSD 代码' }}</label>
+        <label for="ussd-command">{{ isMultiRound ? t('deviceOps.ussdTab.menuReply') : t('deviceOps.ussdTab.ussdCode') }}</label>
         <el-input id="ussd-command" v-model="ussdCmd" :placeholder="inputPlaceholder" @keyup.enter="sendUSSD" :disabled="sending" />
       </div>
       <div class="ussd-timeout-field">
-        <label for="ussd-timeout">超时 (ms)</label>
+        <label for="ussd-timeout">{{ t('deviceOps.ussdTab.timeoutMs') }}</label>
         <el-input id="ussd-timeout" v-model.number="ussdTimeoutMs" type="number" inputmode="numeric" placeholder="45000" />
       </div>
       <el-button type="primary" :loading="sending" :disabled="!ussdCmd" @click="sendUSSD" class="!border-0">
         <el-icon><Send24Regular /></el-icon>
-        {{ isMultiRound ? '回复' : '发送' }}
+        {{ isMultiRound ? t('deviceOps.ussdTab.reply') : t('deviceOps.ussdTab.send') }}
       </el-button>
-      <el-button v-if="isMultiRound" type="warning" plain @click="cancelSession" :disabled="sending">取消会话</el-button>
+      <el-button v-if="isMultiRound" type="warning" plain @click="cancelSession" :disabled="sending">{{ t('deviceOps.ussdTab.cancelSession') }}</el-button>
     </div>
 
     <div class="ussd-content-layout">
-      <div class="ussd-thread" aria-live="polite" aria-label="USSD 会话消息">
+      <div class="ussd-thread" aria-live="polite" :aria-label="t('deviceOps.ussdTab.ussdSessionMessages')">
         <div v-if="history.length === 0 && !sending" class="ussd-thread-empty">
-          <span>暂无 USSD 会话记录</span>
-          <small>发送真实代码后，网络响应会显示在这里</small>
+          <span>{{ t('deviceOps.ussdTab.noUssdSessionHistory') }}</span>
+          <small>{{ t('deviceOps.ussdTab.networkResponsesWillAppearHere') }}</small>
         </div>
         <article v-for="(msg, i) in history" :key="i" class="ussd-message" :class="`is-${msg.type}`">
           <div class="ussd-message-icon" aria-hidden="true">
@@ -207,7 +208,7 @@ function selectHistory(command: string) {
             <ArrowDown24Regular v-else />
           </div>
           <div>
-            <strong>{{ msg.type === 'req' ? '发送' : msg.type === 'res' ? '网络回复' : msg.type === 'err' ? '错误' : '系统' }}</strong>
+            <strong>{{ msg.type === 'req' ? t('deviceOps.ussdTab.send') : msg.type === 'res' ? t('deviceOps.ussdTab.networkReply') : msg.type === 'err' ? t('deviceOps.ussdTab.error') : t('deviceOps.ussdTab.system') }}</strong>
             <p>{{ msg.content }}</p>
             <small>
               {{ formatDeviceTime(msg.ts, { clientClock: true }) }}
@@ -218,16 +219,16 @@ function selectHistory(command: string) {
         </article>
         <div v-if="sending" class="ussd-pending">
           <span /><span /><span />
-          <small>等待网络响应...</small>
+          <small>{{ t('deviceOps.ussdTab.waitingForTheNetwork') }}</small>
         </div>
       </div>
 
       <aside class="ussd-history-rail">
         <header>
-          <h3>本次历史</h3>
-          <button type="button" :disabled="history.length === 0" @click="clearHistory">清空</button>
+          <h3>{{ t('deviceOps.ussdTab.sessionHistory') }}</h3>
+          <button type="button" :disabled="history.length === 0" @click="clearHistory">{{ t('deviceOps.ussdTab.clear') }}</button>
         </header>
-        <p v-if="requestHistory.length === 0">尚无已发送代码</p>
+        <p v-if="requestHistory.length === 0">{{ t('deviceOps.ussdTab.noCodesSentYet') }}</p>
         <button v-for="item in requestHistory" v-else :key="item.ts" type="button" @click="selectHistory(item.content)">
           <strong>{{ item.content }}</strong>
           <small>{{ formatDeviceTime(item.ts, { clientClock: true }) }}</small>

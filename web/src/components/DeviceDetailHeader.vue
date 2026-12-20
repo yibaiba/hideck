@@ -49,7 +49,7 @@ const identityItems = computed(() => [
         <el-icon><Sim24Regular /></el-icon>
       </div>
       <div class="min-w-0">
-        <span class="device-workspace-kicker">DEVICE WORKSPACE</span>
+        <span class="device-workspace-kicker">{{ t('deviceOps.deviceDetailHeader.workspaceEyebrow') }}</span>
         <div class="device-workspace-title-row">
           <h1 class="device-workspace-title">{{ device.name || device.id }}</h1>
           <span class="device-workspace-status">
@@ -79,7 +79,7 @@ const identityItems = computed(() => [
       </div>
     </div>
 
-    <div class="device-workspace-actions" aria-label="当前设备操作">
+    <div class="device-workspace-actions" :aria-label="t('deviceOps.deviceDetailHeader.currentDeviceActions')">
       <el-button @click="emit('openSms')" class="ui-glass-border !border-0">
         <el-icon><Mail24Regular /></el-icon>
         {{ t('devices.sms') }}

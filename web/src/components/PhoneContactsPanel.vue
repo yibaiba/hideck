@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { onMounted, ref } from 'vue'
 import { Person24Regular } from '@vicons/fluent'
 import PhoneContactsDrawer from './PhoneContactsDrawer.vue'
@@ -44,11 +45,11 @@ onMounted(() => {
     <button type="button" class="contacts-open" aria-labelledby="phone-contacts-title" @click="drawerOpen = true">
       <div class="contacts-icon" aria-hidden="true"><el-icon><Person24Regular /></el-icon></div>
       <div>
-        <span>CONTACTS</span>
-        <h2 id="phone-contacts-title">联系人</h2>
+        <span>{{ t('calls.contacts.kicker') }}</span>
+        <h2 id="phone-contacts-title">{{ t('calls.contacts.title') }}</h2>
       </div>
       <strong>{{ identities.contactsTotal }}</strong>
-      <em>{{ dropActive ? '放开导入' : (importing ? '导入中…' : '查看全部') }}</em>
+      <em>{{ dropActive ? t('calls.contacts.dropImport') : (importing ? t('calls.contacts.importing') : t('calls.contacts.viewAll')) }}</em>
     </button>
     <PhoneContactsDrawer v-model="drawerOpen" :device-id="props.deviceId" kind="dial" @select="emit('dial', $event)" />
   </section>

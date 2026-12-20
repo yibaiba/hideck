@@ -1,4 +1,8 @@
-export const upstreamProxyIPv6AddressHint = 'IPv6 地址请使用 [IPv6]:port，例如 [2001:db8::1]:1080'
+import { t } from '../i18n'
+
+export function upstreamProxyIPv6AddressHint(): string {
+  return t('proxyOps.upstreamEditor.ipv6Hint')
+}
 
 export function upstreamProxyAddressWarning(addr: string): string {
   const value = String(addr || '').trim()
@@ -6,7 +10,7 @@ export function upstreamProxyAddressWarning(addr: string): string {
     return ''
   }
   if ((value.match(/:/g) || []).length > 1) {
-    return upstreamProxyIPv6AddressHint
+    return upstreamProxyIPv6AddressHint()
   }
   return ''
 }

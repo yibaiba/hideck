@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { EsimChipInfo, EsimEUICCProfiles, EsimNotificationItem, EsimSpaceDelta } from '../types/api'
@@ -113,7 +114,7 @@ function applyActivationInput(raw: string | number, announce?: boolean) {
     confirmationRequired.value = false
     const parts = text.replace(/\s+/g, '').split('$')
     activationHint.value = looksLikeEsimActivationCode(text) && parts.length >= 2 && parts[1]
-      ? '无法识别这段内容。请贴 LPA:1$ 激活码，或包含 SM-DP+ 地址和激活码的文本'
+      ? t('esimOps.esimTab.activationCodeInvalid')
       : ''
     return
   }
@@ -122,9 +123,9 @@ function applyActivationInput(raw: string | number, announce?: boolean) {
   downloadForm.value.confirmationCode = parsed.confirmationCode
   confirmationRequired.value = parsed.confirmationRequired
   activationHint.value = parsed.matchingId
-    ? `已识别 ${parsed.smdp} / ${parsed.matchingId}`
-    : `已识别 SM-DP+ ${parsed.smdp}`
-  if (shouldAnnounce) ElMessage.success('已识别激活码')
+    ? t('esimOps.esimTab.recognized', { smdp: parsed.smdp, matchingId: parsed.matchingId })
+    : t('esimOps.esimTab.recognizedSmDp', { smdp: parsed.smdp })
+  if (shouldAnnounce) ElMessage.success(t('esimOps.esimTab.activationCodeRecognized'))
 }
 
 function openQrFilePicker() {
@@ -184,7 +185,7 @@ async function onQrFileChange(event: Event) {
 
 async function decodeQrImage(file: File | null) {
   if (!file) {
-    ElMessage.warning('请放入二维码图片或 PDF')
+    ElMessage.warning(t('esimOps.esimTab.addAQrCodeImage'))
     return
   }
   qrReading.value = true
@@ -193,7 +194,7 @@ async function decodeQrImage(file: File | null) {
     if (!result.ok) throw result.error
     applyActivationInput(result.data.text, true)
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, '识别二维码失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotReadTheQr')))
   } finally {
     qrReading.value = false
   }
@@ -246,7 +247,7 @@ async function fetchNotifications() {
     if (!result.ok) throw result.error
     notifications.value = result.data
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, '获取当前通知列表失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotLoadCurrentNotifications')))
   } finally {
     notificationsLoading.value = false
   }
@@ -267,7 +268,7 @@ async function retryNotification(item: EsimNotificationItem) {
     ElMessage.success(result.data.message)
     const refreshed = await devicesService.getEsimNotifications(props.deviceId)
     if (!refreshed.ok) {
-      ElMessage.warning(refreshed.error.message || '通知已发送，但刷新通知列表失败')
+      ElMessage.warning(refreshed.error.message || t('esimOps.esimTab.notificationSentButTheList'))
       return
     }
     const nextState = reconcileEsimNotificationDialogState({
@@ -289,7 +290,7 @@ async function retryNotification(item: EsimNotificationItem) {
     notificationsDialogOpen.value = nextState.isOpen
     notifications.value = nextState.items
     retryingNotificationSequence.value = nextState.retryingSequenceNumber
-    ElMessage.error(errorMessage(e, '通知重试发送失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotResendTheNotification')))
   }
 }
 
@@ -329,7 +330,7 @@ async function fetchOverview(refresh = false) {
     if (result.ok === false && result.error.code === 'ERR_CANCELED') {
       return
     }
-    ElMessage.error(errorMessage(e, '获取 eSIM 信息失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotLoadESIMInformation')))
   } finally {
     if (shouldResetLoading) {
       if (refresh) {
@@ -348,7 +349,7 @@ async function fetchProfiles(refresh = false) {
     if (!result.ok) throw result.error
     profiles.value = result.data
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, '获取 eSIM Profiles 失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotLoadESIMProfiles')))
   } finally {
     profilesRefreshing.value = false
   }
@@ -361,11 +362,11 @@ function applyOptimisticActive(targetICCID: string, aidHex: string) {
 // Profile 启用与停用是两个独立的 LPA 操作。
 async function changeProfileState(iccid: string, currentState: number, aidHex: string) {
   const operation = esimProfileActionForState(currentState)
-  const action = operation === 'disable' ? '停用' : '启用'
+  const action = operation === 'disable' ? t('esimOps.esimTab.disable') : t('esimOps.esimTab.enable')
   const confirmed = await ElMessageBox.confirm(
-    `确定要${action}此 Profile (${iccid}) 吗？切换后设备会短暂断网。`,
-    `${action} Profile`,
-    { confirmButtonText: action, cancelButtonText: '取消', type: 'warning' }
+    t('esimOps.esimTab.thisProfileTheDeviceWill', { action, iccid }),
+    t('esimOps.esimTab.profileActionTitle', { action }),
+    { confirmButtonText: action, cancelButtonText: t('common.cancel'), type: 'warning' }
   ).then(() => true).catch(() => false)
   if (!confirmed) return
 
@@ -378,15 +379,15 @@ async function changeProfileState(iccid: string, currentState: number, aidHex: s
     const result = operation === 'disable'
       ? await devicesService.disableEsimProfile(props.deviceId, payload)
       : await devicesService.switchEsimProfile(props.deviceId, payload)
-    if (!result.ok) throw new Error(result.error.message || `${action}失败`)
-    ElMessage.success(`Profile ${action}成功`)
+    if (!result.ok) throw new Error(result.error.message || t(operation === 'disable' ? 'esimOps.esimTab.disableProfileFailed' : 'esimOps.esimTab.enableProfileFailed'))
+    ElMessage.success(t(operation === 'disable' ? 'esimOps.esimTab.disableProfileSucceeded' : 'esimOps.esimTab.enableProfileSucceeded'))
     if (operation === 'disable') {
       await fetchProfiles(true)
     } else {
       applyOptimisticActive(iccid, aidHex)
     }
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, `${action}失败`))
+    ElMessage.error(errorMessage(e, t(operation === 'disable' ? 'esimOps.esimTab.disableProfileFailed' : 'esimOps.esimTab.enableProfileFailed')))
   } finally {
     switching.value = null
   }
@@ -402,17 +403,17 @@ function startRename(iccid: string, currentName: string) {
 async function saveRename(iccid: string, aidHex: string) {
   const name = renameValue.value.trim()
   if (!name) {
-    ElMessage.warning('名称不能为空')
+    ElMessage.warning(t('esimOps.esimTab.nameCannotBeEmpty'))
     return
   }
   try {
     const result = await devicesService.renameEsimProfile(props.deviceId, iccid, { name, aid_hex: aidHex })
-    if (!result.ok) throw new Error(result.error.message || '修改名称失败')
-    ElMessage.success('名称修改成功')
+    if (!result.ok) throw new Error(result.error.message || t('esimOps.esimTab.couldNotRenameTheProfile'))
+    ElMessage.success(t('esimOps.esimTab.profileRenamed'))
     renaming.value = null
     await fetchProfiles(true)
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, '修改名称失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotRenameTheProfile')))
   }
 }
 
@@ -426,14 +427,14 @@ function cancelRename() {
 async function deleteProfile(iccid: string, name: string, aidHex: string) {
   const last4 = iccid.slice(-4)
   const { value: input } = await ElMessageBox.prompt(
-    `此操作不可逆！请输入 ICCID 后 4 位「${last4}」以确认删除 Profile「${name}」`,
-    '⚠️ 删除 Profile',
+    t('esimOps.esimTab.thisCannotBeUndoneEnter', { last4, name }),
+    t('esimOps.esimTab.deleteProfile'),
     {
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消',
+      confirmButtonText: t('esimOps.esimTab.confirmDeletion'),
+      cancelButtonText: t('common.cancel'),
       inputPattern: new RegExp(`^${last4}$`),
-      inputErrorMessage: `请输入 ${last4} 以确认`,
-      inputPlaceholder: `输入 ${last4}`,
+      inputErrorMessage: t('esimOps.esimTab.enterToConfirm', { last4 }),
+      inputPlaceholder: t('esimOps.esimTab.enter', { last4 }),
       type: 'error',
       confirmButtonClass: '!bg-red-600 !border-red-600 hover:!bg-red-700'
     }
@@ -443,7 +444,7 @@ async function deleteProfile(iccid: string, name: string, aidHex: string) {
   deleting.value = iccid
   try {
     const result = await devicesService.deleteEsimProfile(props.deviceId, iccid, aidHex)
-    if (!result.ok) throw new Error(result.error.message || '删除失败')
+    if (!result.ok) throw new Error(result.error.message || t('esimOps.esimTab.couldNotDelete'))
     showRecentSpaceDelta(aidHex, result.data.space_delta)
     const notice = describeDeleteResultNotice(result.data)
     if (notice.tone === 'warning') {
@@ -453,7 +454,7 @@ async function deleteProfile(iccid: string, name: string, aidHex: string) {
     }
     await fetchOverview(true)
   } catch (e: unknown) {
-    ElMessage.error(errorMessage(e, '删除失败'))
+    ElMessage.error(errorMessage(e, t('esimOps.esimTab.couldNotDelete')))
   } finally {
     deleting.value = null
   }
@@ -467,18 +468,18 @@ async function downloadProfile() {
   const { confirmationCode, aidHex, imei } = downloadForm.value
   const targetAidHex = aidHex || pickNextDownloadAid(chipInfo.value, '')
   if (!smdp) {
-    ElMessage.warning('请粘贴二维码里的激活码，或上传二维码图片')
+    ElMessage.warning(t('esimOps.esimTab.pasteTheActivationCodeFrom'))
     return
   }
   if (confirmationRequired.value && !confirmationCode.trim()) {
-    ElMessage.warning('这张卡需要确认码')
+    ElMessage.warning(t('esimOps.esimTab.thisCardRequiresAConfirmation'))
     return
   }
 
   downloadSessionId.value++
   downloading.value = true
   downloadProgress.value = 0
-  downloadMsg.value = '正在连接...'
+  downloadMsg.value = t('esimOps.esimTab.connecting')
   downloadError.value = ''
 
   const params = new URLSearchParams({ smdp })
@@ -502,7 +503,7 @@ async function downloadProfile() {
       const text = await res.text()
       throw new Error(text || `HTTP ${res.status}`)
     }
-    if (!res.body) throw new Error('No stream body')
+    if (!res.body) throw new Error(t('esimOps.esimTab.missingDownloadStream'))
 
     const reader = res.body.getReader()
     const decoder = new TextDecoder('utf-8')
@@ -526,7 +527,7 @@ async function downloadProfile() {
           const evt = JSON.parse(payload) as { step: string; msg: string; pct: number; code?: string; warning?: string; space_delta?: EsimSpaceDelta }
           if (evt.step === 'error') {
             downloadError.value = evt.code === 'euicc_insufficient_memory'
-              ? 'eUICC 安装 profile 时空间不足，请删除未使用的 profile 后重试。'
+              ? t('esimOps.esimTab.thereIsNotEnoughEUICC')
               : evt.msg
             break outer
           }
@@ -544,12 +545,14 @@ async function downloadProfile() {
             await fetchOverview(true)
             break outer
           }
-        } catch { /* 非 JSON 行，忽略 */ }
+        } catch {
+          // 非 JSON 行，忽略
+        }
       }
     }
   } catch (e: unknown) {
     if (!downloadError.value) {
-      downloadError.value = errorMessage(e, '下载失败')
+      downloadError.value = errorMessage(e, t('esimOps.esimTab.downloadFailed'))
     }
   } finally {
     downloading.value = false
@@ -593,18 +596,18 @@ onBeforeUnmount(() => {
   <div class="esim-workspace space-y-5">
     <header class="esim-workspace-header">
       <div>
-        <span>ESIM PROFILES</span>
-        <h2>eSIM 档案管理</h2>
-        <p>查看真实 eUICC 状态、管理档案。把运营商二维码或 LPA:1$ 激活码贴到下面即可</p>
+        <span>{{ t('esimOps.esimTab.profilesEyebrow') }}</span>
+        <h2>{{ t('esimOps.esimTab.manageESIMProfiles') }}</h2>
+        <p>{{ t('esimOps.esimTab.checkEUICCStatusAndManage') }}</p>
       </div>
       <div class="esim-workspace-actions">
         <el-button :loading="profilesRefreshing" @click="fetchOverview(true)" class="ui-glass-border !border-0">
           <el-icon v-if="shouldShowEsimRefreshIcon(profilesRefreshing)"><ArrowSync24Regular /></el-icon>
-          刷新
+          {{ t('common.refresh') }}
         </el-button>
         <el-button :loading="notificationsLoading" @click="openNotificationsDialog" class="ui-glass-border !border-0">
           <el-icon v-if="shouldShowEsimNotificationIcon(notificationsLoading)"><Alert24Regular /></el-icon>
-          当前通知
+          {{ t('esimOps.esimTab.currentNotifications2') }}
         </el-button>
       </div>
     </header>
@@ -613,7 +616,7 @@ onBeforeUnmount(() => {
       <div class="ui-panel-muted p-4 relative overflow-hidden esim-loading-hero">
         <div class="flex items-center gap-3">
           <div class="w-10 h-10 rounded-[var(--ui-radius-md)] esim-orbit flex items-center justify-center text-white text-xs font-bold">
-            ESIM
+            {{ t('esimOps.esimTab.esimEyebrow') }}
           </div>
           <div class="space-y-2 flex-1">
             <div class="h-4 w-44 rounded-[var(--ui-radius-sm)] esim-skeleton-line" />
@@ -644,14 +647,14 @@ onBeforeUnmount(() => {
       <div class="flex items-center justify-between gap-3">
         <div class="flex items-center gap-3 min-w-0">
           <div class="section-icon section-icon-success text-xs font-bold">
-            ESIM
+            {{ t('esimOps.esimTab.esimEyebrow') }}
           </div>
           <div>
             <div class="text-base font-bold text-[var(--ui-text)]">
               {{ chipInfo.sku_name || 'eUICC' }}
             </div>
             <div class="text-xs text-[var(--ui-muted)] font-mono">
-              <template v-if="chipInfo.firmware">固件 {{ chipInfo.firmware }}</template>
+              <template v-if="chipInfo.firmware">{{ t('esimOps.esimTab.firmware') }} {{ chipInfo.firmware }}</template>
               <template v-if="chipInfo.serial_number">
                 · SN: <span class="transition-all" :class="{ 'blur-sm select-none': !showSensitive }">{{ chipInfo.serial_number }}</span>
               </template>
@@ -659,8 +662,8 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <span class="esim-ready-status"><i aria-hidden="true" />eUICC 就绪</span>
-          <el-tooltip :content="showSensitive ? '隐藏敏感信息' : '显示敏感信息'" placement="top">
+          <span class="esim-ready-status"><i aria-hidden="true" />{{ t('esimOps.esimTab.euiccReady') }}</span>
+          <el-tooltip :content="showSensitive ? t('devices.hideSensitive') : t('devices.showSensitive')" placement="top">
             <el-button circle text @click="showSensitive = !showSensitive">
               <el-icon size="18">
                 <Eye24Regular v-if="showSensitive" />
@@ -688,7 +691,7 @@ onBeforeUnmount(() => {
               <span v-if="eid.eid === group.eid" class="inline-flex flex-col items-end gap-1">
                 <span class="inline-flex items-center gap-1">
                   <span class="w-2 h-2 rounded-full" :class="eid.free_nvram_bytes > 100000 ? 'bg-[var(--ui-success)]' : 'bg-[var(--ui-warning)]'" />
-                  可用 {{ eid.free_nvram }}
+                  {{ t('esimOps.esimTab.available') }} {{ eid.free_nvram }}
                 </span>
                 <span v-if="recentSpaceDelta && normalizeAidHex(group.aid_hex) === recentSpaceDelta.aidHex" class="text-xs text-[var(--ui-success)]">
                   {{ recentSpaceDelta.message }}
@@ -702,22 +705,22 @@ onBeforeUnmount(() => {
           <template v-for="eid in chipInfo.eids" :key="'pki-' + eid.eid">
             <div v-if="eid.eid === group.eid && (eid.manufacturer || eid.certificates?.length || eid.default_smdp_address || eid.root_ds_address || eid.sas_accreditation_number || eid.info_source)" class="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--ui-muted)]">
               <span v-if="eid.manufacturer" class="inline-flex items-center gap-1">
-                <span class="text-xs">生产商:</span> {{ eid.manufacturer }}
+                <span class="text-xs">{{ t('esimOps.esimTab.manufacturer') }}</span> {{ eid.manufacturer }}
               </span>
               <span v-if="eid.certificates?.length" class="inline-flex items-center gap-1">
-                <span class="text-xs">证书:</span> {{ eid.certificates.join(' · ') }}
+                <span class="text-xs">{{ t('esimOps.esimTab.certificates') }}</span> {{ eid.certificates.join(' · ') }}
               </span>
               <span v-if="eid.default_smdp_address" class="inline-flex items-center gap-1">
-                <span class="text-xs">Default SM-DP+:</span> {{ eid.default_smdp_address }}
+                <span class="text-xs">{{ t('esimOps.esimTab.defaultSmdp') }}</span> {{ eid.default_smdp_address }}
               </span>
               <span v-if="eid.root_ds_address" class="inline-flex items-center gap-1">
-                <span class="text-xs">Root SM-DS:</span> {{ eid.root_ds_address }}
+                <span class="text-xs">{{ t('esimOps.esimTab.rootSmds') }}</span> {{ eid.root_ds_address }}
               </span>
               <span v-if="eid.sas_accreditation_number" class="inline-flex items-center gap-1">
                 <span class="text-xs">SAS:</span> {{ eid.sas_accreditation_number }}
               </span>
               <span v-if="eid.info_source" class="inline-flex items-center gap-1">
-                <span class="text-xs">来源:</span> {{ eid.info_source }}
+                <span class="text-xs">{{ t('esimOps.esimTab.source') }}</span> {{ eid.info_source }}
               </span>
             </div>
           </template>
@@ -726,7 +729,7 @@ onBeforeUnmount(() => {
 
       <!-- Profile 列表 -->
       <div v-if="group.profiles?.length === 0" class="p-4 text-sm text-[var(--ui-muted)]">
-        暂无 Profile
+        {{ t('esimOps.esimTab.noProfiles') }}
       </div>
       <div v-else class="divide-y divide-[var(--ui-border)]">
         <template v-for="p in group.profiles" :key="p.iccid">
@@ -738,7 +741,7 @@ onBeforeUnmount(() => {
                 <span class="w-2 h-2 rounded-full flex-shrink-0" :class="p.state === 1 ? 'bg-[var(--ui-success)]' : 'bg-[var(--ui-border)]'" />
                 <span class="font-medium text-sm text-[var(--ui-text)] truncate">{{ p.name || p.iccid }}</span>
                 <el-tag size="small" :type="p.state === 1 ? 'success' : 'info'" class="flex-shrink-0">
-                  {{ p.state_text }}
+                  {{ p.state === 1 ? t('esimOps.deviceEsimOptimistic.enabled') : p.state === 0 ? t('esimOps.deviceEsimOptimistic.disabled') : p.state_text }}
                 </el-tag>
               </div>
               <div class="text-xs text-[var(--ui-muted)] mt-0.5 ml-4 flex flex-wrap items-center gap-x-2 gap-y-1 transition-all">
@@ -752,14 +755,14 @@ onBeforeUnmount(() => {
                 <el-input
                   v-model="renameValue"
                   size="small"
-                  placeholder="输入新名称"
+                  :placeholder="t('esimOps.esimTab.enterANewName')"
                   @keyup.enter="saveRename(p.iccid, group.aid_hex)"
                   @keyup.escape="cancelRename"
                   autofocus
                   class="!w-52"
                 />
-                <el-button size="small" type="primary" @click="saveRename(p.iccid, group.aid_hex)" class="!border-0">保存</el-button>
-                <el-button size="small" @click="cancelRename" class="!border-0">取消</el-button>
+                <el-button size="small" type="primary" @click="saveRename(p.iccid, group.aid_hex)" class="!border-0">{{ t('common.save') }}</el-button>
+                <el-button size="small" @click="cancelRename" class="!border-0">{{ t('common.cancel') }}</el-button>
               </div>
             </template>
           </div>
@@ -773,7 +776,7 @@ onBeforeUnmount(() => {
               @click="changeProfileState(p.iccid, p.state, group.aid_hex)"
               plain
             >
-              {{ p.state === 1 ? '停用' : '切换' }}
+              {{ p.state === 1 ? t('esimOps.esimTab.disable') : t('esimOps.esimTab.switch') }}
             </el-button>
             <el-button
               size="small"
@@ -781,7 +784,7 @@ onBeforeUnmount(() => {
               @click="startRename(p.iccid, p.name)"
               plain
             >
-              改名
+              {{ t('esimOps.esimTab.rename') }}
             </el-button>
             <el-button
               size="small"
@@ -789,7 +792,7 @@ onBeforeUnmount(() => {
               @click="togglePolicyPanel(p.iccid)"
               plain
             >
-              策略
+              {{ t('esimOps.esimTab.policy') }}
             </el-button>
             <el-button
               size="small"
@@ -799,7 +802,7 @@ onBeforeUnmount(() => {
               @click="deleteProfile(p.iccid, p.name, group.aid_hex)"
               plain
             >
-              删除
+              {{ t('common.delete') }}
             </el-button>
           </div>
         </div>
@@ -818,12 +821,12 @@ onBeforeUnmount(() => {
 
       <el-dialog
         v-model="notificationsDialogOpen"
-        title="当前通知列表"
+        :title="t('esimOps.esimTab.currentNotifications')"
         :width="notificationDialogWidth()"
         class="glass-modal"
       >
-        <div v-if="notificationsLoading" class="py-10 text-sm text-center text-[var(--ui-muted)]">正在加载通知...</div>
-        <div v-else-if="notifications.length === 0" class="py-10 text-sm text-center text-[var(--ui-muted)]">当前没有可展示的通知</div>
+        <div v-if="notificationsLoading" class="py-10 text-sm text-center text-[var(--ui-muted)]">{{ t('esimOps.esimTab.loadingNotifications') }}</div>
+        <div v-else-if="notifications.length === 0" class="py-10 text-sm text-center text-[var(--ui-muted)]">{{ t('esimOps.esimTab.noNotificationsToShow') }}</div>
         <div v-else class="space-y-2 max-h-[420px] overflow-auto pr-1">
           <div
             v-for="item in notifications"
@@ -841,7 +844,7 @@ onBeforeUnmount(() => {
                   <span class="break-all">{{ item.iccid }}</span>
                 </div>
                 <div v-if="item.address" :class="notificationMetaItemClass()">
-                  <span class="mr-1 text-[var(--ui-muted)]">地址</span>
+                  <span class="mr-1 text-[var(--ui-muted)]">{{ t('esimOps.esimTab.address') }}</span>
                   <span class="break-all">{{ item.address }}</span>
                 </div>
                 <div v-if="item.aid_hex" :class="notificationMetaItemClass()">
@@ -858,7 +861,7 @@ onBeforeUnmount(() => {
               :loading="retryingNotificationSequence === item.sequence_number"
               @click="retryNotification(item)"
             >
-              重发
+              {{ t('esimOps.esimTab.resend') }}
             </el-button>
           </div>
         </div>
@@ -871,18 +874,18 @@ onBeforeUnmount(() => {
           <el-icon size="16"><Add24Regular /></el-icon>
         </div>
         <div>
-          <span class="esim-panel-eyebrow">INSTALL PROFILE</span>
-          <div class="text-sm font-bold text-[var(--ui-text)]">安装新档案</div>
+          <span class="esim-panel-eyebrow">{{ t('esimOps.esimTab.installEyebrow') }}</span>
+          <div class="text-sm font-bold text-[var(--ui-text)]">{{ t('esimOps.esimTab.installANewProfile') }}</div>
         </div>
       </div>
       <p class="esim-install-copy">
-        市面常见 eSIM（VOXI、Giffgaff、Airalo、联通等）给的是一张二维码，或一行
+        {{ t('esimOps.esimTab.mostESIMProvidersVoxiGiffgaff') }}
         <span class="esim-install-code">LPA:1$</span>
-        激活码。可以把二维码图片或 PDF 拖进来、粘贴或上传，由服务器识别。邮件里如果是分开的 SM-DP+ 地址和激活码，整段贴进来也可以。
+        {{ t('esimOps.esimTab.activationCodeDragPasteOr') }}
       </p>
       <div class="space-y-3">
         <div class="space-y-1">
-          <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">激活码 / 二维码内容</div>
+          <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('esimOps.esimTab.activationCodeQrCodeContents') }}</div>
           <div
             class="esim-qr-drop"
             :class="{ 'is-active': qrDropActive, 'is-reading': qrReading }"
@@ -897,7 +900,7 @@ onBeforeUnmount(() => {
               v-model="downloadForm.activationCode"
               type="textarea"
               :autosize="{ minRows: 3, maxRows: 5 }"
-              placeholder="LPA:1$smdp.example.com$匹配码，或把二维码图片 / PDF 拖到这里"
+              :placeholder="t('esimOps.esimTab.lpa1SmdpExampleCom')"
               @update:model-value="applyActivationInput"
             />
             <div class="flex flex-wrap items-center gap-2">
@@ -910,45 +913,45 @@ onBeforeUnmount(() => {
               >
               <el-button :loading="qrReading" @click="openQrFilePicker">
                 <el-icon><Image24Regular /></el-icon>
-                识别图片 / PDF
+                {{ t('esimOps.esimTab.readImageOrPdf') }}
               </el-button>
-              <span class="esim-activation-hint">{{ qrDropActive ? '放开即可识别二维码' : (activationHint || '支持图片、PDF，可拖入或粘贴') }}</span>
+              <span class="esim-activation-hint">{{ qrDropActive ? t('esimOps.esimTab.dropToReadTheQr') : (activationHint || t('esimOps.esimTab.dragOrPasteAnImage')) }}</span>
             </div>
           </div>
         </div>
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
           <div class="space-y-1">
-            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">SM-DP+ 地址</div>
-            <el-input v-model="downloadForm.smdp" placeholder="解析后自动填写，也可手填">
+            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('esimOps.esimTab.smDpAddress') }}</div>
+            <el-input v-model="downloadForm.smdp" :placeholder="t('esimOps.esimTab.filledInAfterRecognitionOr')">
               <template #prefix>
                 <el-icon><QrCode24Regular /></el-icon>
               </template>
             </el-input>
           </div>
           <div class="space-y-1">
-            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">Matching ID</div>
-            <el-input v-model="downloadForm.matchingId" placeholder="解析后自动填写" />
+            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('esimOps.esimTab.matchingId') }}</div>
+            <el-input v-model="downloadForm.matchingId" :placeholder="t('esimOps.esimTab.filledInAfterRecognition')" />
           </div>
           <div class="space-y-1">
             <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">
-              确认码{{ confirmationRequired ? ' *' : '' }}
+              {{ t('esimOps.esimTab.confirmationCode') }}{{ confirmationRequired ? ' *' : '' }}
             </div>
             <el-input
               v-model="downloadForm.confirmationCode"
-              :placeholder="confirmationRequired ? '这张卡需要确认码' : '可选'"
+              :placeholder="confirmationRequired ? t('esimOps.esimTab.thisCardRequiresAConfirmation') : t('esimOps.esimTab.optional')"
             />
           </div>
           <div class="space-y-1">
             <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">IMEI</div>
-            <el-input v-model="downloadForm.imei" maxlength="15" placeholder="默认使用设备 IMEI，可修改" />
+            <el-input v-model="downloadForm.imei" maxlength="15" :placeholder="t('esimOps.esimTab.defaultsToTheDeviceImei')" />
           </div>
           <div class="space-y-1">
-            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">目标 eUICC</div>
-            <el-select v-model="downloadForm.aidHex" placeholder="选择目标 eUICC">
+            <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('esimOps.esimTab.targetEUICC') }}</div>
+            <el-select v-model="downloadForm.aidHex" :placeholder="t('esimOps.esimTab.selectTargetEUICC')">
               <el-option
                 v-for="(eid, ei) in (chipInfo?.eids || [])"
                 :key="eid.aid"
-                :label="`eUICC #${Number(ei) + 1} (...${eid.eid.slice(-4)}) — ${eid.free_nvram} 可用`"
+                :label="t('esimOps.esimTab.euiccAvailable', { index: Number(ei) + 1, eidSuffix: eid.eid.slice(-4), freeNvram: eid.free_nvram })"
                 :value="eid.aid"
               />
             </el-select>
@@ -974,13 +977,13 @@ onBeforeUnmount(() => {
       <div class="flex justify-end mt-4">
         <el-button type="primary" :loading="downloading" :disabled="downloading" @click="downloadProfile" class="!border-0">
           <el-icon><ArrowDownload24Regular /></el-icon>
-          开始下载
+          {{ t('esimOps.esimTab.startDownload') }}
         </el-button>
       </div>
       </section>
 
       <!-- 空状态 -->
-      <EmptyState v-if="profiles.length === 0 && !chipInfo" title="未检测到 eUICC" subtitle="此SIM卡可能不支持 eUICC 功能" />
+      <EmptyState v-if="profiles.length === 0 && !chipInfo" :title="t('esimOps.esimTab.noEUICCDetected')" :subtitle="t('esimOps.esimTab.thisSimCardMayNot')" />
     </template>
   </div>
 </template>

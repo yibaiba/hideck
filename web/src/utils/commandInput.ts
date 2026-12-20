@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { CommandDefinition } from '../types/commands'
 
 export function commandSuggestions(input: string, definitions: CommandDefinition[]) {
@@ -41,7 +42,7 @@ export function retargetDeviceCommand(input: string, definitions: CommandDefinit
 export function carrierReplySenderError(responseMode: string, sendersText: string) {
   if (responseMode !== 'sms') return ''
   const hasSender = sendersText.split('\n').some((sender) => sender.trim() !== '')
-  return hasSender ? '' : '短信回复规则必须至少设置一个预期发送者'
+  return hasSender ? '' : t('commandCenter.input.smsSenderRequired')
 }
 
 export type DangerousCommandInput = {
@@ -54,17 +55,17 @@ export type DangerousCommandInput = {
 
 export function buildDangerousCommand(input: DangerousCommandInput) {
   const device = input.device.trim()
-  if (!device) throw new Error('请选择设备')
+  if (!device) throw new Error(t('commandCenter.input.selectDevice'))
   if (input.name === 'rotate') return `/rotate ${device}`
   if (input.name === 'switch') {
     const target = input.target?.trim() || ''
-    if (!target) throw new Error('请填写 Profile 序号或 ICCID')
+    if (!target) throw new Error(t('commandCenter.input.profileRequired'))
     return `/switch ${device} ${target}`
   }
   if (input.name === 'vocall') {
     const phone = input.phone?.trim() || ''
-    if (!phone) throw new Error('请填写电话号码')
+    if (!phone) throw new Error(t('commandCenter.input.phoneRequired'))
     return `/vocall ${device} ${phone} ${input.duration || 15}`
   }
-  throw new Error(`不支持的快捷动作 /${input.name}`)
+  throw new Error(t('commandCenter.input.unsupportedAction', { name: input.name }))
 }

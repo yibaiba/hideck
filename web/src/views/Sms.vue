@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { t } from '../i18n'
 import { Loading } from '@element-plus/icons-vue'
 import { useSMSStore } from '../stores/sms'
 import { usePollingScheduler } from '../composables/usePollingScheduler'
@@ -75,7 +76,7 @@ function syncSmsPageWidth() {
 }
 
 function dateKey(timestamp: string) {
-  return formatDeviceDate(timestamp, { fallback: '未知日期' })
+  return formatDeviceDate(timestamp, { fallback: t('messaging.view.unknownDate') })
 }
 
 const filteredThreads = computed(() => {
@@ -202,25 +203,25 @@ function buildSmsQuery(device: string, contact?: string) {
   }
 }
 
-async function markThreadSeen(t: SmsThread | null) {
-  if (!t || threadMessages.value.length === 0) return true
+async function markThreadSeen(current: SmsThread | null) {
+  if (!current || threadMessages.value.length === 0) return true
   const hasDisplayedUnread = threadMessages.value.some(message => message.type === 1 && message.status === 0)
-  if (t.unreadCount <= 0 && !hasDisplayedUnread) return true
+  if (current.unreadCount <= 0 && !hasDisplayedUnread) return true
   const messageIDs = threadMessages.value.map(message => message.id)
   const scope = viewingTarget.value
     ? { message_ids: messageIDs }
     : { through_id: Math.max(...messageIDs) }
-  if (!t.iccid) {
-    messagesError.value = { message: '短信会话缺少 ICCID，无法保存已读状态' }
+  if (!current.iccid) {
+    messagesError.value = { message: t('messaging.view.missingIccidRead') }
     return false
   }
-  const result = await smsStore.markThreadRead({ iccid: t.iccid, peer: t.peer, ...scope })
+  const result = await smsStore.markThreadRead({ iccid: current.iccid, peer: current.peer, ...scope })
   if (!result.ok) {
     messagesError.value = result.error
     return false
   }
   threads.value = threads.value.map(thread => (
-    thread.key === t.key ? { ...thread, unreadCount: result.data.unread_count } : thread
+    thread.key === current.key ? { ...thread, unreadCount: result.data.unread_count } : thread
   ))
   return true
 }
@@ -635,7 +636,7 @@ function applyContactNumber(number: string) {
 
 async function handleSendModal() {
   if (!selectedSendDeviceId.value || !sendForm.value.phone || !sendForm.value.message) {
-    ElMessage.warning('请填写完整信息')
+    ElMessage.warning(t('messaging.view.fillAllFields'))
     return
   }
   sending.value = true
@@ -645,12 +646,12 @@ async function handleSendModal() {
       phone: sendForm.value.phone,
       message: sendForm.value.message
     })
-    if (!result.ok) throw new Error(result.error.message || '发送失败')
+    if (!result.ok) throw new Error(result.error.message || t('messaging.view.sendFailed'))
     if (result.data.submissionWarning) {
       ElMessage.warning(result.data.submissionWarning)
     } else {
       const parts = result.data.partsTotal
-      ElMessage.success(`短信已提交${parts > 1 ? `（${parts}段）` : ''}`)
+      ElMessage.success(parts > 1 ? t('messaging.view.submittedParts', { parts }) : t('messaging.view.submitted'))
     }
     showSendModal.value = false
     setTimeout(async () => {
@@ -658,30 +659,30 @@ async function handleSendModal() {
     }, 800)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error('发送失败：' + (err.message || '未知错误'))
+    ElMessage.error(t('messaging.view.sendFailedWithReason', { reason: err.message || t('messaging.view.unknownError') }))
   } finally {
     sending.value = false
   }
 }
 
 async function sendToCurrentThread() {
-  const t = selectedThread.value
-  if (!t) return
+  const current = selectedThread.value
+  if (!current) return
   const text = String(composer.value || '').trim()
   if (!text) return
-  if (!t.iccid) {
-    ElMessage.error('短信会话缺少 ICCID，无法确定外呼 SIM 卡')
+  if (!current.iccid) {
+    ElMessage.error(t('messaging.view.missingIccidSend'))
     return
   }
   sending.value = true
   try {
-    const result = await smsStore.send({ iccid: t.iccid, phone: t.peer, message: text })
-    if (!result.ok) throw new Error(result.error.message || '发送失败')
+    const result = await smsStore.send({ iccid: current.iccid, phone: current.peer, message: text })
+    if (!result.ok) throw new Error(result.error.message || t('messaging.view.sendFailed'))
     if (result.data.submissionWarning) {
       ElMessage.warning(result.data.submissionWarning)
     }
     composer.value = ''
-    if (viewingTarget.value && selectedThreadKey.value === t.key) {
+    if (viewingTarget.value && selectedThreadKey.value === current.key) {
       showLatestMessages()
       return
     }
@@ -691,7 +692,7 @@ async function sendToCurrentThread() {
     }, 800)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error('发送失败：' + (err.message || '未知错误'))
+    ElMessage.error(t('messaging.view.sendFailedWithReason', { reason: err.message || t('messaging.view.unknownError') }))
   } finally {
     sending.value = false
   }
@@ -701,11 +702,11 @@ async function confirmDeleteMessage(message: SMSMessage) {
   if (!message.id || deletingMessageId.value === message.id) return
   try {
     await ElMessageBox.confirm(
-      '删除后无法恢复。仅删除短信中心历史记录。',
-      '删除这条短信？',
+      t('messaging.view.deleteMessageBody'),
+      t('messaging.view.deleteMessageTitle'),
       {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning'
       }
     )
@@ -716,8 +717,8 @@ async function confirmDeleteMessage(message: SMSMessage) {
   deletingMessageId.value = message.id
   try {
     const result = await smsStore.deleteMessage(message.id)
-    if (!result.ok) throw new Error(result.error.message || '删除失败')
-    ElMessage.success('已删除短信')
+    if (!result.ok) throw new Error(result.error.message || t('messaging.view.deleteFailed'))
+    ElMessage.success(t('messaging.view.messageDeleted'))
     if (messageTarget.value?.message.id === message.id) {
       clearSelectedThread(true)
       await fetchMessages(false)
@@ -729,7 +730,7 @@ async function confirmDeleteMessage(message: SMSMessage) {
     }
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error('删除失败：' + (err.message || '未知错误'))
+    ElMessage.error(t('messaging.view.deleteFailedWithReason', { reason: err.message || t('messaging.view.unknownError') }))
   } finally {
     deletingMessageId.value = null
   }
@@ -738,16 +739,16 @@ async function confirmDeleteMessage(message: SMSMessage) {
 async function confirmDeleteThread(thread: SmsThread) {
   if (deletingThreadKey.value === thread.key) return
   if (!thread.iccid) {
-    ElMessage.error('短信会话缺少 ICCID，无法确定要删除的会话')
+    ElMessage.error(t('messaging.view.missingIccidDelete'))
     return
   }
   try {
     await ElMessageBox.confirm(
-      `将删除与 ${thread.peer} 的全部短信历史，无法恢复。仅删除短信中心历史记录。`,
-      '永久删除整个对话？',
+      t('messaging.view.deleteThreadBody', { peer: thread.peer }),
+      t('messaging.view.deleteThreadTitle'),
       {
-        confirmButtonText: '删除对话',
-        cancelButtonText: '取消',
+        confirmButtonText: t('messaging.view.deleteThread'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning'
       }
     )
@@ -759,14 +760,14 @@ async function confirmDeleteThread(thread: SmsThread) {
   try {
     const payload = { iccid: thread.iccid, peer: thread.peer }
     const result = await smsStore.deleteThread(payload)
-    if (!result.ok) throw new Error(result.error.message || '删除失败')
-    ElMessage.success('已删除对话')
+    if (!result.ok) throw new Error(result.error.message || t('messaging.view.deleteFailed'))
+    ElMessage.success(t('messaging.view.threadDeleted'))
     const deletingCurrent = selectedThreadKey.value === thread.key
     if (deletingCurrent) clearSelectedThread(true)
     await fetchMessages(false)
   } catch (e: unknown) {
     const err = toAppError(e)
-    ElMessage.error('删除失败：' + (err.message || '未知错误'))
+    ElMessage.error(t('messaging.view.deleteFailedWithReason', { reason: err.message || t('messaging.view.unknownError') }))
   } finally {
     deletingThreadKey.value = null
   }
@@ -779,26 +780,26 @@ async function confirmDeleteThread(thread: SmsThread) {
     <ErrorState
       v-if="devicesError"
       class="mb-4"
-      title="设备列表加载失败"
+      :title="t('messaging.view.devicesLoadFailed')"
       :message="devicesError.message"
       :status-code="devicesError.status"
       :request-method="devicesError.method"
       :request-url="devicesError.url"
       :last-success-at="devicesLastOkAt"
-      retry-text="重试"
+      :retry-text="t('common.retry')"
       @retry="fetchDevices"
     />
 
     <ErrorState
       v-if="messagesError"
       class="mb-6"
-      title="短信加载失败"
+      :title="t('messaging.view.messagesLoadFailed')"
       :message="messagesError.message"
       :status-code="messagesError.status"
       :request-method="messagesError.method"
       :request-url="messagesError.url"
       :last-success-at="messagesLastOkAt"
-      retry-text="重试"
+      :retry-text="t('common.retry')"
       @retry="refreshAll"
     />
 
@@ -838,12 +839,12 @@ async function confirmDeleteThread(thread: SmsThread) {
           />
 
           <div v-if="viewingTarget" class="sms-target-notice" role="status">
-            <span>正在查看提醒短信</span>
-            <el-button text type="primary" @click="showLatestMessages">返回最新短信</el-button>
+            <span>{{ t('messaging.view.viewingTarget') }}</span>
+            <el-button text type="primary" @click="showLatestMessages">{{ t('messaging.view.backToLatest') }}</el-button>
           </div>
 
           <div v-if="!selectedThread" class="flex-1 flex items-center justify-center p-6">
-            <EmptyState title="请选择一个会话" subtitle="从左侧联系人列表进入短信明细" />
+            <EmptyState :title="t('messaging.view.selectThreadTitle')" :subtitle="t('messaging.view.selectThreadSubtitle')" />
           </div>
 
           <div v-else ref="detailScrollbar" class="flex-1 min-h-0 overflow-y-auto sms-detail-scroll" @scroll="onDetailScroll">
@@ -876,53 +877,53 @@ async function confirmDeleteThread(thread: SmsThread) {
     <transition name="sms-sheet-fade">
       <div v-if="showActionSheet && isNarrowLayout" class="sms-action-sheet-mask" @click="closeActionSheet">
         <div class="sms-action-sheet" @click.stop>
-          <div class="sms-action-sheet-title">操作</div>
+          <div class="sms-action-sheet-title">{{ t('messaging.view.actions') }}</div>
           <el-button class="sms-danger-ghost-btn !w-full !justify-center" @click="void onActionSheetDelete()">
             <el-icon><Delete24Regular /></el-icon>
-            {{ actionSheetTarget?.type === 'thread' ? '删除对话' : '删除短信' }}
+            {{ actionSheetTarget?.type === 'thread' ? t('messaging.view.deleteThread') : t('messaging.view.deleteMessage') }}
           </el-button>
-          <el-button class="!w-full !justify-center" @click="closeActionSheet">取消</el-button>
+          <el-button class="!w-full !justify-center" @click="closeActionSheet">{{ t('common.cancel') }}</el-button>
         </div>
       </div>
     </transition>
 
     <!-- Send Modal -->
-    <el-dialog v-model="showSendModal" title="发送短信" width="min(520px, 92vw)" class="glass-modal">
+    <el-dialog v-model="showSendModal" :title="t('messaging.sendDialog.title')" width="min(520px, 92vw)" class="glass-modal">
       <el-form label-position="top" class="mt-2">
-        <el-form-item label="发送设备">
-          <el-select v-model="selectedSendDeviceId" placeholder="选择设备">
+        <el-form-item :label="t('messaging.sendDialog.device')">
+          <el-select v-model="selectedSendDeviceId" :placeholder="t('messaging.sendDialog.selectDevice')">
             <el-option v-for="opt in sendDeviceOptions" :key="opt.value" :label="opt.label" :value="opt.value" />
           </el-select>
         </el-form-item>
-        <el-form-item label="目标号码">
+        <el-form-item :label="t('messaging.sendDialog.phone')">
           <div class="sms-recipient-field">
             <el-input v-model="sendForm.phone" placeholder="+86138..." />
-            <el-button class="sms-contact-picker-button" aria-label="从联系人选择" @click="showContactsPicker = true">
+            <el-button class="sms-contact-picker-button" :aria-label="t('messaging.sendDialog.pickContact')" @click="showContactsPicker = true">
               <el-icon><Person24Regular /></el-icon>
-              联系人
+              {{ t('messaging.sendDialog.contacts') }}
             </el-button>
           </div>
-          <small class="text-xs text-[var(--ui-text-muted)]">号码会原样提交；发送国际号码时请明确输入 + 国家码。</small>
+          <small class="text-xs text-[var(--ui-text-muted)]">{{ t('messaging.sendDialog.phoneHint') }}</small>
         </el-form-item>
-        <el-form-item label="短信内容">
+        <el-form-item :label="t('messaging.sendDialog.content')">
           <el-input
             v-model="sendForm.message"
             type="textarea"
-            placeholder="输入短信内容..."
+            :placeholder="t('messaging.sendDialog.contentPlaceholder')"
             :autosize="{ minRows: 4, maxRows: 10 }"
             resize="none"
           />
           <div class="mt-2 text-xs flex justify-end text-[var(--ui-muted)]">
-            {{ sendEstimate.encoding }} · 预计 {{ sendEstimate.parts }} 段 · {{ Array.from(String(sendForm.message || '')).length }} 字
+            {{ t('messaging.estimate', { encoding: sendEstimate.encoding, parts: sendEstimate.parts, length: Array.from(String(sendForm.message || '')).length }) }}
           </div>
         </el-form-item>
       </el-form>
       <template #footer>
         <div class="flex justify-end gap-3">
-          <el-button @click="showSendModal = false">取消</el-button>
+          <el-button @click="showSendModal = false">{{ t('common.cancel') }}</el-button>
           <el-button type="primary" :loading="sending" @click="handleSendModal">
             <el-icon><Send24Regular /></el-icon>
-            发送
+            {{ t('messaging.sendDialog.send') }}
           </el-button>
         </div>
       </template>

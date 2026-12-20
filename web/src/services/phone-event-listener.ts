@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { phoneService, type PhoneEvent } from './phone'
 
 const EVENT_RETRY_MS = 2_000
@@ -37,10 +38,10 @@ export class PhoneEventListener {
           this.callbacks.onEvent,
           this.callbacks.onOpen
         )
-        if (this.listening) throw new Error('电话事件流已关闭')
+        if (this.listening) throw new Error(t('calls.events.closed'))
       } catch (error) {
         if (!this.listening || isAbortError(error)) return
-        this.callbacks.onError(errorMessage(error, '电话事件流连接失败'))
+        this.callbacks.onError(errorMessage(error, t('calls.events.connectFailed')))
         await retryDelay(this.abort.signal)
       }
     }

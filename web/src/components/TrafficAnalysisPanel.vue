@@ -5,6 +5,7 @@ import RefreshButton from './RefreshButton.vue'
 import type { AppError } from '../types/domain'
 import type { TrafficAnalysis, TrafficRange } from '../services/traffic'
 import { formatDeviceDate, formatDeviceDateTime, formatDeviceMonthDay, formatDeviceTime } from '../utils/deviceTime'
+import { t } from '../i18n'
 
 function readThemeColor(token: string, fallback: string) {
   if (typeof document === 'undefined') return fallback
@@ -56,11 +57,12 @@ const props = withDefaults(defineProps<{
   deviceLabel?: string
   compact?: boolean
 }>(), {
-  title: '流量分析',
-  subtitle: '数据每分钟采样一次，按日/周/月聚合',
   disabled: false,
   compact: false
 })
+
+const displayTitle = computed(() => props.title ?? t('shell.traffic.title'))
+const displaySubtitle = computed(() => props.subtitle ?? t('shell.traffic.subtitle'))
 
 const emit = defineEmits<{
   (e: 'update:range', value: TrafficRange): void
@@ -77,9 +79,9 @@ function formatChartLoadError(err: unknown) {
   if (err instanceof Error) return `${err.name}: ${err.message}`
   if (typeof err === 'string') return err
   try {
-    return JSON.stringify(err) || '图表模块加载失败'
+    return JSON.stringify(err) || t('shell.traffic.chartModuleLoadFailed')
   } catch {
-    return '图表模块加载失败'
+    return t('shell.traffic.chartModuleLoadFailed')
   }
 }
 
@@ -187,11 +189,11 @@ const analysisTotal = computed(() => {
 
 const rangeText = computed(() => {
   const map: Record<TrafficRange, string> = {
-    day: '本日',
-    week: '本周',
-    month: '本月'
+    day: t('shell.traffic.range.day'),
+    week: t('shell.traffic.range.week'),
+    month: t('shell.traffic.range.month')
   }
-  return map[props.range] || '本周期'
+  return map[props.range] || t('shell.traffic.range.other')
 })
 
 function pickUnit(maxBytes: number) {
@@ -240,7 +242,7 @@ const hasChartData = computed(() => {
 const deviceSeriesName = computed(() => {
   const label = String(props.deviceLabel || '').trim()
   if (label) return label
-  return analysisChartData.value?.devices?.[0] || '当前设备'
+  return analysisChartData.value?.devices?.[0] || t('shell.traffic.currentDevice')
 })
 
 const panelClass = computed(() => [
@@ -305,7 +307,7 @@ const chartOption = computed(() => {
       yAxis: [
         {
           type: 'value',
-          name: `流量 (${unit.label})`,
+          name: t('shell.traffic.axisName', { unit: unit.label }),
           splitLine: { lineStyle: { color: readThemeColor('--ui-border', '#E3EAF0'), type: 'dashed', opacity: 0.3 } },
           axisLine: { lineStyle: { color: readThemeColor('--ui-text-muted', '#5B6B7A') } }
         }
@@ -332,6 +334,7 @@ const chartOption = computed(() => {
     }
   }
 
+  const totalSeriesName = t('shell.traffic.totalTraffic')
   const stackedSeries = devices.map(dev => ({
     name: dev,
     type: 'line',
@@ -344,7 +347,7 @@ const chartOption = computed(() => {
   }))
 
   const totalSeries = {
-    name: '总流量',
+    name: totalSeriesName,
     type: 'line',
     symbol: 'none',
     smooth: true,
@@ -364,8 +367,8 @@ const chartOption = computed(() => {
         const axisLabel = list[0]?.axisValue ?? ''
         const dataIndex = Number(list[0]?.dataIndex ?? -1)
         const timeLabel = formatTrafficTooltipTime(snapshot.periodStarts[dataIndex], axisLabel)
-        const totalItem = list.find(item => item?.seriesName === '总流量')
-        const deviceItems = list.filter(item => item?.seriesName !== '总流量')
+        const totalItem = list.find(item => item?.seriesName === totalSeriesName)
+        const deviceItems = list.filter(item => item?.seriesName !== totalSeriesName)
         deviceItems.sort((a, b) => (Number(b?.value) || 0) - (Number(a?.value) || 0))
 
         const topItems = deviceItems.slice(0, 6)
@@ -375,7 +378,7 @@ const chartOption = computed(() => {
         let res = `<div class="font-bold mb-1">${timeLabel}</div>`
         const totalVal = Number(totalItem?.value) || 0
         res += `<div class="flex justify-between gap-4 text-xs font-bold">
-          <span>总流量</span>
+          <span>${totalSeriesName}</span>
           <span class="font-mono">${totalVal.toFixed(unit.decimals)} ${unit.label}</span>
         </div>`
         res += `<div class="mt-1">`
@@ -388,7 +391,7 @@ const chartOption = computed(() => {
         })
         if (otherItems.length > 0) {
           res += `<div class="flex justify-between gap-4 text-xs text-[var(--ui-muted)]">
-            <span>其他（${otherItems.length}）</span>
+            <span>${t('shell.traffic.others', { count: otherItems.length })}</span>
             <span class="font-mono">${otherSum.toFixed(unit.decimals)} ${unit.label}</span>
           </div>`
         }
@@ -398,7 +401,7 @@ const chartOption = computed(() => {
     },
     legend: {
       type: 'scroll',
-      data: ['总流量', ...devices],
+      data: [totalSeriesName, ...devices],
       textStyle: { color: readThemeColor('--ui-text-muted', '#5B6B7A') },
       top: 0,
       left: 10,
@@ -423,7 +426,7 @@ const chartOption = computed(() => {
     yAxis: [
       {
         type: 'value',
-        name: `流量 (${unit.label})`,
+        name: t('shell.traffic.axisName', { unit: unit.label }),
         splitLine: { lineStyle: { color: readThemeColor('--ui-border', '#E3EAF0'), type: 'dashed', opacity: 0.3 } },
         axisLine: { lineStyle: { color: readThemeColor('--ui-text-muted', '#5B6B7A') } }
       }
@@ -442,6 +445,8 @@ const chartOption = computed(() => {
 type TrafficUnit = ReturnType<typeof pickUnit>
 
 function buildCompactChartOption(timestamps: string[], rxBytes: number[], txBytes: number[], unit: TrafficUnit) {
+  const downloadName = t('shell.traffic.download')
+  const uploadName = t('shell.traffic.upload')
   const line = (name: string, color: string, values: number[]) => ({
     name,
     type: 'line',
@@ -454,7 +459,7 @@ function buildCompactChartOption(timestamps: string[], rxBytes: number[], txByte
   return {
     color: [readThemeColor('--ui-communication', '#006BFF'), readThemeColor('--ui-success', '#1F7A4D')],
     tooltip: { trigger: 'axis' },
-    legend: { data: ['下载', '上传'], top: 0, right: 8 },
+    legend: { data: [downloadName, uploadName], top: 0, right: 8 },
     grid: { left: 12, right: 18, top: 38, bottom: 22, containLabel: true },
     xAxis: [{
       type: 'category',
@@ -465,11 +470,11 @@ function buildCompactChartOption(timestamps: string[], rxBytes: number[], txByte
     }],
     yAxis: [{
       type: 'value',
-      name: `流量 (${unit.label})`,
+      name: t('shell.traffic.axisName', { unit: unit.label }),
       splitLine: { lineStyle: { color: readThemeColor('--ui-border', '#E3EAF0'), type: 'dashed', opacity: 0.28 } }
     }],
     dataZoom: [{ type: 'inside', filterMode: 'none' }],
-    series: [line('下载', readThemeColor('--ui-communication', '#006BFF'), rxBytes), line('上传', readThemeColor('--ui-success', '#1F7A4D'), txBytes)],
+    series: [line(downloadName, readThemeColor('--ui-communication', '#006BFF'), rxBytes), line(uploadName, readThemeColor('--ui-success', '#1F7A4D'), txBytes)],
     backgroundColor: 'transparent'
   }
 }
@@ -497,21 +502,21 @@ function handleRangeChange(value: string | number | boolean | undefined) {
   <div :class="panelClass">
     <div class="traffic-panel-header">
       <div class="traffic-panel-heading">
-        <span v-if="mode === 'global'" class="traffic-panel-kicker">TRAFFIC ANALYSIS</span>
-        <h2>{{ title }}</h2>
-        <p>{{ subtitle }}</p>
+        <span v-if="mode === 'global'" class="traffic-panel-kicker">{{ t('shell.display.trafficAnalysis') }}</span>
+        <h2>{{ displayTitle }}</h2>
+        <p>{{ displaySubtitle }}</p>
       </div>
       <div class="traffic-panel-actions">
         <el-radio-group
           class="traffic-period-control"
           :model-value="range"
           :disabled="disabled"
-          aria-label="流量统计周期"
+          :aria-label="t('shell.traffic.periodAria')"
           @change="handleRangeChange"
         >
-          <el-radio-button value="day">日</el-radio-button>
-          <el-radio-button value="week">周</el-radio-button>
-          <el-radio-button value="month">月</el-radio-button>
+          <el-radio-button value="day">{{ t('shell.traffic.periodDay') }}</el-radio-button>
+          <el-radio-button value="week">{{ t('shell.traffic.periodWeek') }}</el-radio-button>
+          <el-radio-button value="month">{{ t('shell.traffic.periodMonth') }}</el-radio-button>
         </el-radio-group>
         <RefreshButton :loading="loading" :disabled="disabled" @click="emit('refresh')" />
         <el-button
@@ -519,40 +524,40 @@ function handleRangeChange(value: string | number | boolean | undefined) {
           :aria-expanded="detailsVisible"
           @click="detailsVisible = !detailsVisible"
         >
-          {{ detailsVisible ? '收起明细' : '查看明细' }}
+          {{ detailsVisible ? t('shell.traffic.hideDetails') : t('shell.traffic.showDetails') }}
         </el-button>
       </div>
     </div>
 
     <div v-if="disabled" class="ui-panel-muted p-6 text-sm text-[var(--ui-muted)]">
-      网络已禁用，暂无流量分析
+      {{ t('shell.traffic.networkDisabled') }}
     </div>
 
     <template v-else>
       <ErrorState
         v-if="error"
         class="mb-4"
-        title="流量分析加载失败"
+        :title="t('shell.traffic.loadFailed')"
         :message="error.message"
         :status-code="error.status"
         :request-method="error.method"
         :request-url="error.url"
         :last-success-at="lastOkAt"
-        retry-text="重试"
+        :retry-text="t('shell.traffic.retry')"
         @retry="emit('refresh')"
       />
 
-      <div v-if="!compact" class="traffic-metrics" aria-label="周期流量摘要">
+      <div v-if="!compact" class="traffic-metrics" :aria-label="t('shell.traffic.summaryAria')">
         <div class="traffic-metric is-download">
-          <span>{{ rangeText }}下载</span>
+          <span>{{ t('shell.traffic.rangeDownload', { range: rangeText }) }}</span>
           <strong>{{ formatBytes(analysisTotal.rx) }}</strong>
         </div>
         <div class="traffic-metric is-upload">
-          <span>{{ rangeText }}上传</span>
+          <span>{{ t('shell.traffic.rangeUpload', { range: rangeText }) }}</span>
           <strong>{{ formatBytes(analysisTotal.tx) }}</strong>
         </div>
         <div class="traffic-metric is-total">
-          <span>{{ rangeText }}合计</span>
+          <span>{{ t('shell.traffic.rangeTotal', { range: rangeText }) }}</span>
           <strong>{{ formatBytes(analysisTotal.total) }}</strong>
         </div>
       </div>
@@ -563,37 +568,37 @@ function handleRangeChange(value: string | number | boolean | undefined) {
       <ErrorState
         v-else-if="chartOption && chartLoadError"
         class="mb-6"
-        title="流量图表加载失败"
+        :title="t('shell.traffic.chartLoadFailed')"
         :message="chartLoadError"
-        retry-text="重试图表"
+        :retry-text="t('shell.traffic.retryChart')"
         @retry="retryChartLoad"
       />
       <div
         v-else-if="chartOption && chartLoading"
         class="traffic-chart-placeholder ui-panel-muted border border-dashed border-[var(--ui-border)]"
       >
-        流量图表加载中...
+        {{ t('shell.traffic.chartLoading') }}
       </div>
       <div
         v-else
         class="traffic-chart-placeholder ui-panel-muted border border-dashed border-[var(--ui-border)]"
       >
-        暂无流量图表数据
+        {{ t('shell.traffic.noChartData') }}
       </div>
 
       <footer v-if="compact" class="traffic-summary">
-        <span>下载 <strong class="download-value">{{ formatBytes(analysisTotal.rx) }}</strong></span>
-        <span>上传 <strong class="upload-value">{{ formatBytes(analysisTotal.tx) }}</strong></span>
-        <span>总流量 <strong>{{ formatBytes(analysisTotal.total) }}</strong></span>
+        <span>{{ t('shell.traffic.download') }} <strong class="download-value">{{ formatBytes(analysisTotal.rx) }}</strong></span>
+        <span>{{ t('shell.traffic.upload') }} <strong class="upload-value">{{ formatBytes(analysisTotal.tx) }}</strong></span>
+        <span>{{ t('shell.traffic.totalTraffic') }} <strong>{{ formatBytes(analysisTotal.total) }}</strong></span>
       </footer>
 
-      <section v-else-if="detailsVisible" class="traffic-detail" aria-label="流量周期明细">
+      <section v-else-if="detailsVisible" class="traffic-detail" :aria-label="t('shell.traffic.detailAria')">
         <header>
           <div>
-            <strong>周期明细</strong>
-            <span>来自真实采样数据</span>
+            <strong>{{ t('shell.traffic.detailTitle') }}</strong>
+            <span>{{ t('shell.traffic.detailSource') }}</span>
           </div>
-          <span>{{ analysisBuckets.length }} 条记录</span>
+          <span>{{ t('shell.traffic.recordCount', { count: analysisBuckets.length }) }}</span>
         </header>
         <el-table
           :data="analysisBuckets"
@@ -602,16 +607,16 @@ function handleRangeChange(value: string | number | boolean | undefined) {
           v-loading="!!loading"
           class="traffic-detail-table"
         >
-          <el-table-column label="时间" min-width="140">
+          <el-table-column :label="t('shell.traffic.time')" min-width="140">
             <template #default="scope">{{ formatTrafficBucketTime(scope?.row || {}) }}</template>
           </el-table-column>
-          <el-table-column label="下载" min-width="120">
+          <el-table-column :label="t('shell.traffic.download')" min-width="120">
             <template #default="scope">{{ formatBytes(scope?.row?.rx_bytes) }}</template>
           </el-table-column>
-          <el-table-column label="上传" min-width="120">
+          <el-table-column :label="t('shell.traffic.upload')" min-width="120">
             <template #default="scope">{{ formatBytes(scope?.row?.tx_bytes) }}</template>
           </el-table-column>
-          <el-table-column label="合计" min-width="120">
+          <el-table-column :label="t('shell.traffic.total')" min-width="120">
             <template #default="scope">{{ formatBytes(scope?.row?.total_bytes) }}</template>
           </el-table-column>
         </el-table>

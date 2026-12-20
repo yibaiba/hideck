@@ -4,12 +4,13 @@ import { RouterLink } from 'vue-router'
 import { Dismiss24Regular, Mail24Regular } from '@vicons/fluent'
 import { useSmsNotifications } from '../../composables/useSmsNotifications'
 import { smsNotificationBadge, smsNotificationTarget } from '../../utils/smsNotifications'
+import { t } from '../../i18n'
 
 const { unreadCount, notice, error, retry, dismiss } = useSmsNotifications()
 const badge = computed(() => smsNotificationBadge(unreadCount.value))
-const label = computed(() => error.value ? `短信提醒暂不可用：${error.value}`
-  : unreadCount.value === null ? '短信中心，正在获取未读数量'
-    : unreadCount.value > 0 ? `短信中心，${unreadCount.value} 条未读短信` : '短信中心，无未读短信')
+const label = computed(() => error.value ? t('messaging.notifications.unavailable', { error: error.value })
+  : unreadCount.value === null ? t('messaging.notifications.loadingCount')
+    : unreadCount.value > 0 ? t('messaging.notifications.unread', { count: unreadCount.value }) : t('messaging.notifications.noUnread'))
 </script>
 
 <template>
@@ -22,20 +23,20 @@ const label = computed(() => error.value ? `短信提醒暂不可用：${error.v
     <section class="sms-notification-region" aria-live="polite" aria-atomic="true">
       <div v-if="notice" class="sms-notification-card">
         <div class="sms-notification-heading">
-          <strong>{{ notice.count > 1 ? `收到 ${notice.count} 条新短信` : '收到新短信' }}</strong>
-          <button type="button" class="sms-notification-close" aria-label="关闭短信提示，不标为已读" @click="dismiss">
+          <strong>{{ notice.count > 1 ? t('messaging.notifications.newMessages', { count: notice.count }) : t('messaging.notifications.newMessage') }}</strong>
+          <button type="button" class="sms-notification-close" :aria-label="t('messaging.notifications.dismiss')" @click="dismiss">
             <Dismiss24Regular aria-hidden="true" />
           </button>
         </div>
         <RouterLink :to="smsNotificationTarget(notice.latest)" class="sms-notification-content" @click="dismiss">
-          <strong class="sms-notification-sender">{{ notice.latest.sender || notice.latest.peer || '未知发件人' }}</strong>
+          <strong class="sms-notification-sender">{{ notice.latest.sender || notice.latest.peer || t('messaging.notifications.unknownSender') }}</strong>
           <p>{{ notice.latest.content }}</p>
-          <span class="sms-notification-action">查看短信<span aria-hidden="true"> →</span></span>
+          <span class="sms-notification-action">{{ t('messaging.notifications.view') }}<span aria-hidden="true"> →</span></span>
         </RouterLink>
       </div>
       <div v-if="error" class="sms-notification-status">
-        <span>短信提醒暂不可用：{{ error }}</span>
-        <button type="button" @click="retry">重试</button>
+        <span>{{ t('messaging.notifications.unavailable', { error }) }}</span>
+        <button type="button" @click="retry">{{ t('common.retry') }}</button>
       </div>
     </section>
   </Teleport>

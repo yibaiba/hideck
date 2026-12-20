@@ -1,3 +1,4 @@
+import { zhCN } from '../i18n/messages/esimOps'
 import type { EsimEUICCProfiles } from '../types/api'
 
 function normalizeICCID(value: string | undefined | null): string {
@@ -30,7 +31,7 @@ export function applyOptimisticActiveState(
       return {
         ...profile,
         state: isTarget ? 1 : 0,
-        state_text: isTarget ? '已启用' : '已禁用'
+        state_text: isTarget ? zhCN.esimOps.deviceEsimOptimistic.enabled : zhCN.esimOps.deviceEsimOptimistic.disabled
       }
     })
   }))

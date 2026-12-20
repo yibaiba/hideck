@@ -17,6 +17,7 @@ import {
   automaticTaskPayloadSummary,
   automaticTaskTypeLabel
 } from '../../utils/automaticTaskPresentation'
+import { t } from '../../i18n'
 
 defineProps<{ task: AutomaticTask }>()
 
@@ -28,38 +29,38 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <aside class="task-detail" aria-label="任务详情">
+  <aside class="task-detail" :aria-label="t('automation.detail.aria')">
     <header>
       <div>
-        <span>AUTOMATION PROFILE</span>
+        <span>{{ t('automation.display.detail') }}</span>
         <h2>{{ task.name }}</h2>
       </div>
-      <el-button circle text aria-label="关闭任务详情" @click="emit('close')"><el-icon><Dismiss24Regular /></el-icon></el-button>
+      <el-button circle text :aria-label="t('automation.detail.closeAria')" @click="emit('close')"><el-icon><Dismiss24Regular /></el-icon></el-button>
     </header>
 
     <section class="detail-panel">
-      <h3>执行画像</h3>
+      <h3>{{ t('automation.detail.profileTitle') }}</h3>
       <dl>
-        <div><dt><el-icon><DocumentBulletList24Regular /></el-icon>任务类型</dt><dd>{{ automaticTaskTypeLabel(task) }}</dd></div>
-        <div><dt><el-icon><Wifi124Regular /></el-icon>运行环境</dt><dd>{{ automaticTaskEnvironmentLabel(task) }}</dd></div>
-        <div><dt><el-icon><Phone24Regular /></el-icon>任务内容</dt><dd>{{ automaticTaskPayloadSummary(task) }}</dd></div>
-        <div><dt><el-icon><Clock24Regular /></el-icon>保持时长</dt><dd>{{ task.task_type === 'call' ? `${task.payload.hold_seconds || '未提供'} 秒` : '不适用' }}</dd></div>
-        <div><dt><el-icon><ArrowSync24Regular /></el-icon>失败重试</dt><dd>{{ task.retry_count }} 次</dd></div>
-        <div><dt><el-icon><Mail24Regular /></el-icon>完成通知</dt><dd :class="task.notify ? 'enabled' : ''">{{ task.notify ? '已开启' : '已关闭' }}</dd></div>
+        <div><dt><el-icon><DocumentBulletList24Regular /></el-icon>{{ t('automation.detail.taskType') }}</dt><dd>{{ automaticTaskTypeLabel(task) }}</dd></div>
+        <div><dt><el-icon><Wifi124Regular /></el-icon>{{ t('automation.detail.environment') }}</dt><dd>{{ automaticTaskEnvironmentLabel(task) }}</dd></div>
+        <div><dt><el-icon><Phone24Regular /></el-icon>{{ t('automation.detail.payload') }}</dt><dd>{{ automaticTaskPayloadSummary(task) }}</dd></div>
+        <div><dt><el-icon><Clock24Regular /></el-icon>{{ t('automation.detail.holdSeconds') }}</dt><dd>{{ task.task_type === 'call' ? (task.payload.hold_seconds ? t('automation.detail.holdSecondsValue', { seconds: task.payload.hold_seconds }) : t('automation.detail.notProvided')) : t('automation.detail.notApplicable') }}</dd></div>
+        <div><dt><el-icon><ArrowSync24Regular /></el-icon>{{ t('automation.detail.retryCount') }}</dt><dd>{{ t('automation.detail.retryCountValue', { count: task.retry_count }) }}</dd></div>
+        <div><dt><el-icon><Mail24Regular /></el-icon>{{ t('automation.detail.notify') }}</dt><dd :class="task.notify ? 'enabled' : ''">{{ task.notify ? t('automation.detail.notifyOn') : t('automation.detail.notifyOff') }}</dd></div>
       </dl>
     </section>
 
     <section class="detail-panel identity-panel">
-      <h3>绑定目标</h3>
+      <h3>{{ t('automation.detail.targetTitle') }}</h3>
       <dl>
-        <div><dt><el-icon><Call24Regular /></el-icon>设备</dt><dd>{{ task.device_id || '未绑定' }}</dd></div>
-        <div><dt><el-icon><Sim24Regular /></el-icon>ICCID</dt><dd class="detail-code">{{ task.profile_iccid || '未绑定' }}</dd></div>
+        <div><dt><el-icon><Call24Regular /></el-icon>{{ t('automation.detail.device') }}</dt><dd>{{ task.device_id || t('automation.detail.unbound') }}</dd></div>
+        <div><dt><el-icon><Sim24Regular /></el-icon>ICCID</dt><dd class="detail-code">{{ task.profile_iccid || t('automation.detail.unbound') }}</dd></div>
       </dl>
     </section>
 
     <footer>
-      <el-button @click="emit('history', task)"><el-icon><Clock24Regular /></el-icon>运行记录</el-button>
-      <el-button type="primary" plain @click="emit('edit', task)"><el-icon><Edit24Regular /></el-icon>编辑任务</el-button>
+      <el-button @click="emit('history', task)"><el-icon><Clock24Regular /></el-icon>{{ t('automation.detail.history') }}</el-button>
+      <el-button type="primary" plain @click="emit('edit', task)"><el-icon><Edit24Regular /></el-icon>{{ t('automation.detail.editTask') }}</el-button>
     </footer>
   </aside>
 </template>

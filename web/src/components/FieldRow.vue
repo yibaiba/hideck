@@ -33,7 +33,7 @@ const titleValue = computed(() => {
 
 async function copy() {
   if (!canCopy.value) return
-  await copyToClipboard(displayValue.value, '已复制')
+  await copyToClipboard(displayValue.value)
 }
 </script>
 

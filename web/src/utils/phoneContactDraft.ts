@@ -1,5 +1,5 @@
+import { t } from '../i18n'
 export const PHONE_CONTACT_NUMBER_PATTERN = /^\+?[0-9]{1,32}$/
-export const PHONE_CONTACT_NUMBER_ERROR = '号码只能是数字，可带开头的 +'
 
 export function normalizePhoneContactNumber(value: unknown) {
   return String(value || '').trim()
@@ -14,7 +14,7 @@ export function phoneContactNumberError(values: readonly string[]) {
     const normalized = normalizePhoneContactNumber(value)
     return normalized !== '' && !PHONE_CONTACT_NUMBER_PATTERN.test(normalized)
   })
-  return hasInvalidNumber ? PHONE_CONTACT_NUMBER_ERROR : ''
+  return hasInvalidNumber ? t('calls.contacts.invalidNumber') : ''
 }
 
 export function validPhoneContactNumbers(primary: string, extras: readonly string[]) {

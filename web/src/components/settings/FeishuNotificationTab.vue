@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useNotificationBindingPoll } from '../../composables/useNotificationBindingPoll'
@@ -36,43 +37,43 @@ useNotificationBindingPoll({
 <template>
   <div class="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
     <NotificationQrConnect
-      title="飞书扫码创建应用"
+      :title="t('settingsPage.feishu.qrTitle')"
       :connected="feishuForm.enabled"
       :session="qr.session.value"
       :busy="qr.loading.value"
       :polling="qr.polling.value"
       :error="qr.error.value"
-      activate-hint="请用扫码的那个飞书账号给这个机器人发一条消息完成激活，之后通知才会推送给你。群聊里需要先 @机器人。"
+      :activate-hint="t('settingsPage.feishu.activate')"
       @start="qr.start()"
       @cancel="qr.cancel()"
     />
 
     <section class="min-w-0" aria-labelledby="feishu-manual-title">
       <div class="mb-5 flex items-center justify-between gap-4">
-        <h4 id="feishu-manual-title" class="text-base font-semibold text-[var(--ui-text)]">飞书 Bot 配置</h4>
-        <el-switch v-model="feishuForm.enabled" aria-label="启用飞书机器人" />
+        <h4 id="feishu-manual-title" class="text-base font-semibold text-[var(--ui-text)]">{{ t('settingsPage.feishu.title') }}</h4>
+        <el-switch v-model="feishuForm.enabled" :aria-label="t('settingsPage.feishu.enable')" />
       </div>
       <div class="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3 text-sm text-[var(--ui-text)]" aria-live="polite">
         <span class="min-w-0 break-all">
-          {{ boundChats.length ? `已绑定通知目标 ${boundChats.join(', ')}` : '尚未绑定会话。扫码后请用同一个飞书账号给机器人发一条消息，这里会自动填入 Chat ID。' }}
+          {{ boundChats.length ? t('settingsPage.feishu.bound', { targets: boundChats.join(', ') }) : t('settingsPage.feishu.unbound') }}
         </span>
         <RefreshButton :loading="refreshingBinding" @click="refreshBinding" />
       </div>
       <div class="space-y-4">
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">App ID</label>
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.appId') }}</label>
             <el-input v-model="feishuForm.app_id" placeholder="cli_xxxx" />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">App Secret</label>
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.appSecret') }}</label>
             <el-input v-model="feishuForm.app_secret" type="password" show-password placeholder="••••••••" />
           </div>
         </div>
         <div class="space-y-1">
-          <label class="text-xs font-semibold text-[var(--ui-muted)]">Chat IDs</label>
-          <el-input v-model="feishuForm.chat_ids" placeholder="多个群组用英文逗号分隔" />
-          <div class="text-xs text-[var(--ui-muted)]">飞书会话的 Chat ID (oc_xxxx)。扫码只创建应用，请用扫码的那个飞书账号发消息后会自动填入。</div>
+          <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.chatIds') }}</label>
+          <el-input v-model="feishuForm.chat_ids" :placeholder="t('settingsPage.feishu.groupPlaceholder')" />
+          <div class="text-xs text-[var(--ui-muted)]">{{ t('settingsPage.feishu.chatHint') }}</div>
         </div>
       </div>
     </section>

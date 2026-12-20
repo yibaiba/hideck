@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import {
   Delete24Regular,
   Edit24Regular,
@@ -28,15 +29,15 @@ defineEmits<{
 
 <template>
   <ProxyInventoryShell
-    add-label="新增代理"
+    :add-label="t('proxyOps.upstream.addLabel')"
     :empty="rows.length === 0"
-    empty-subtitle="创建 Socks5 前置代理后，按 SIM 归属国家配置 VoWiFi 路由。同一国家可绑多条，未配置则直连。"
-    empty-title="暂无前置代理"
-    kicker="ROAMING PROXY INVENTORY"
+    :empty-subtitle="t('proxyOps.upstream.emptySubtitle')"
+    :empty-title="t('proxyOps.upstream.emptyTitle')"
+    :kicker="t('proxyOps.upstream.kicker')"
     :loading="loading"
     :refreshing="refreshing"
-    subtitle="SIM 国家规则用于选择代理；出口国家由 Cloudflare HTTPS 实测，UDP 路径可能不同。VoWiFi 仍由实际 ePDG/IKE 建链确认。"
-    title="漫游前置代理"
+    :subtitle="t('proxyOps.upstream.subtitle')"
+    :title="t('proxyOps.upstream.title')"
     title-id="upstream-inventory-title"
     tone="communication"
     @add="$emit('add')"
@@ -45,37 +46,37 @@ defineEmits<{
     <template #icon><el-icon><Earth24Regular /></el-icon></template>
 
     <div class="proxy-probe-toolbar">
-      <el-checkbox v-model="autoProbe">每分钟自动检测</el-checkbox>
-      <span>{{ autoProbe ? '打开此页时更新；关闭页面后停止' : '自动检测已暂停，可点击刷新重新检测' }}</span>
+      <el-checkbox v-model="autoProbe">{{ t('proxyOps.upstream.autoProbe') }}</el-checkbox>
+      <span>{{ autoProbe ? t('proxyOps.upstream.autoProbeOn') : t('proxyOps.upstream.autoProbeOff') }}</span>
     </div>
 
     <div class="proxy-table-wrap">
       <table class="proxy-inventory-table">
         <thead>
           <tr>
-            <th scope="col">代理名称</th>
-            <th scope="col">地址（SOCKS5）</th>
-            <th scope="col">启用状态</th>
-            <th scope="col">公共 DNS UDP</th>
-            <th scope="col">实测出口（HTTPS）</th>
-            <th scope="col">SIM 国家规则</th>
-            <th scope="col"><span class="sr-only">操作</span></th>
+            <th scope="col">{{ t('proxyOps.upstream.proxyName') }}</th>
+            <th scope="col">{{ t('proxyOps.upstream.address') }}</th>
+            <th scope="col">{{ t('proxyOps.table.enabledState') }}</th>
+            <th scope="col">{{ t('proxyOps.upstream.publicDnsUdp') }}</th>
+            <th scope="col">{{ t('proxyOps.upstream.egress') }}</th>
+            <th scope="col">{{ t('proxyOps.upstream.simCountryRules') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('proxyOps.table.actions') }}</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id">
-            <td data-label="代理名称">
+            <td :data-label="t('proxyOps.upstream.proxyName')">
               <strong>{{ row.name }}</strong>
-              <small class="proxy-row-id">{{ row.id || '无 ID' }}</small>
+              <small class="proxy-row-id">{{ row.id || t('proxyOps.table.noId') }}</small>
             </td>
-            <td data-label="地址（SOCKS5）">
+            <td :data-label="t('proxyOps.upstream.address')">
               <code>{{ row.address }}</code>
               <small class="proxy-observation-meta">{{ row.authenticationLabel }}</small>
             </td>
-            <td data-label="启用状态">
+            <td :data-label="t('proxyOps.table.enabledState')">
               <ProxyStatusBadge :label="row.enabledLabel" :tone="row.enabledTone" />
             </td>
-            <td data-label="UDP 健康">
+            <td :data-label="t('proxyOps.upstream.udpHealth')">
               <ProxyStatusBadge
                 :detail="row.healthDetail"
                 :label="row.healthLabel"
@@ -85,32 +86,32 @@ defineEmits<{
                 {{ row.healthDetail }}
               </small>
             </td>
-            <td data-label="实测出口（HTTPS）">
+            <td :data-label="t('proxyOps.upstream.egress')">
               <ProxyStatusBadge :label="row.egress.label" :tone="row.egress.tone" :detail="row.egress.detail" />
               <code v-if="row.egress.ip" class="proxy-egress-ip">{{ row.egress.ip }}</code>
-              <small v-if="row.egress.checkedAt" class="proxy-observation-meta">检测于 {{ row.egress.checkedAt }}</small>
+              <small v-if="row.egress.checkedAt" class="proxy-observation-meta">{{ t('proxyOps.upstream.checkedAt', { time: row.egress.checkedAt }) }}</small>
               <small v-if="row.egress.tone === 'warning'" class="proxy-egress-warning">{{ row.egress.detail }}</small>
-              <small v-if="row.egress.change" class="proxy-egress-warning">最近出口变化：{{ row.egress.change }}</small>
+              <small v-if="row.egress.change" class="proxy-egress-warning">{{ t('proxyOps.upstream.recentEgressChange', { change: row.egress.change }) }}</small>
             </td>
-            <td data-label="SIM 国家规则">
+            <td :data-label="t('proxyOps.upstream.simCountryRules')">
               <button
                 type="button"
                 class="proxy-rule-button"
-                :aria-label="`查看 ${row.name} 的 ${row.ruleCount} 条国家规则`"
+                :aria-label="t('proxyOps.upstream.viewRules', { name: row.name, count: row.ruleCount })"
                 @click="$emit('rules', row.id)"
               >
                 <Link24Regular aria-hidden="true" />
                 <span>{{ row.ruleCount }}</span>
-                <small>条规则</small>
+                <small>{{ t('proxyOps.upstream.rulesUnit') }}</small>
               </button>
               <small v-if="row.ruleCountries" class="proxy-observation-meta">{{ row.ruleCountries }}</small>
             </td>
-            <td data-label="操作">
+            <td :data-label="t('proxyOps.table.actions')">
               <span class="proxy-row-actions">
-                <button type="button" :aria-label="`编辑 ${row.name}`" :title="`编辑 ${row.name}`" @click="$emit('edit', row.id)">
+                <button type="button" :aria-label="t('proxyOps.table.editRow', { name: row.name })" :title="t('proxyOps.table.editRow', { name: row.name })" @click="$emit('edit', row.id)">
                   <Edit24Regular aria-hidden="true" />
                 </button>
-                <button type="button" class="is-danger" :aria-label="`删除 ${row.name}`" :title="`删除 ${row.name}`" @click="$emit('delete', row.id)">
+                <button type="button" class="is-danger" :aria-label="t('proxyOps.table.deleteRow', { name: row.name })" :title="t('proxyOps.table.deleteRow', { name: row.name })" @click="$emit('delete', row.id)">
                   <Delete24Regular aria-hidden="true" />
                 </button>
               </span>

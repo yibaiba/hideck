@@ -6,7 +6,7 @@ const settings = await readFile(new URL('../src/views/Settings.vue', import.meta
 
 test('settings exposes real update checking and Docker redeployment instructions', () => {
   assert.match(settings, /systemService\.checkUpdate\(\)/)
-  assert.match(settings, /updateInfo\.is_docker \? '查看 Docker 更新方法'/)
+  assert.match(settings, /\{\{ updateInfo\.is_docker \? t\('settingsPage\.view\.showDockerUpdate'\) : t\('settingsPage\.view\.showUpdate'\) \}\}/)
   assert.match(settings, /docker compose pull\\ndocker compose up -d/)
   assert.doesNotMatch(settings, /systemService\.applyUpdate\(\)/)
   assert.doesNotMatch(settings, /立即更新并重启/)

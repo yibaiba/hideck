@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -45,12 +46,12 @@ async function saveContact(record: PhoneRecord) {
   if (!peer) return
   const current = identities.identityFor(peer, record.device_id)
   try {
-    const { value } = await ElMessageBox.prompt('保存后，来电和通话记录会显示这个名字', '加到联系人', {
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputPlaceholder: '联系人名字',
+    const { value } = await ElMessageBox.prompt(t('calls.history.contactPrompt'), t('calls.contacts.addContact'), {
+      confirmButtonText: t('common.save'),
+      cancelButtonText: t('common.cancel'),
+      inputPlaceholder: t('calls.contacts.namePlaceholder'),
       inputValue: current?.name || '',
-      inputValidator: (v) => !!String(v || '').trim() || '请填写名字'
+      inputValidator: (v) => !!String(v || '').trim() || t('calls.contacts.nameRequired')
     })
     const ident = await phoneContactsService.save({
       number: peer,
@@ -59,10 +60,10 @@ async function saveContact(record: PhoneRecord) {
       contactId: current?.contact_id
     })
     identities.upsertLocal(ident, peer, record.device_id)
-    ElMessage.success('已保存联系人')
+    ElMessage.success(t('calls.contacts.saved'))
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(error instanceof Error ? error.message : '保存联系人失败')
+    ElMessage.error(error instanceof Error ? error.message : t('calls.contacts.saveFailed'))
   }
 }
 // 录音播放：用原生 <audio controls> 展示，进度条/拖动/音量/时长都是浏览器
@@ -96,7 +97,7 @@ function redial(record: PhoneRecord) {
   redialing.value = true
   void phone.startCall(record.device_id, peer)
     .catch((error) => {
-      ElMessage.error(error instanceof Error ? error.message : '回拨失败')
+      ElMessage.error(error instanceof Error ? error.message : t('calls.history.callbackFailed'))
     })
     .finally(() => { redialing.value = false })
 }
@@ -125,22 +126,22 @@ async function deleteRecords(records: PhoneRecord[]) {
   try {
     await ElMessageBox.confirm(
       count === 1
-        ? '确定删除这条通话记录吗？联系人和录音文件不会受影响。'
-        : `确定删除选中的 ${count} 条通话记录吗？联系人和录音文件不会受影响。`,
-      count === 1 ? '删除通话记录' : '批量删除通话记录',
+        ? t('calls.history.deleteOneConfirm')
+        : t('calls.history.deleteManyConfirm', { count }),
+      count === 1 ? t('calls.history.deleteOne') : t('calls.history.deleteMany'),
       {
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning'
       }
     )
     const deleted = await phone.deleteHistory(records.map((record) => record.id))
     const deletedIDs = new Set(records.map((record) => record.id))
     selectedIDs.value = selectedIDs.value.filter((id) => !deletedIDs.has(id))
-    ElMessage.success(deleted > 0 ? `已删除 ${deleted} 条通话记录` : '所选通话记录已不存在')
+    ElMessage.success(deleted > 0 ? t('calls.history.deleted', { count: deleted }) : t('calls.history.alreadyDeleted'))
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error(phoneErrorMessage(error, '删除通话记录失败'))
+    ElMessage.error(phoneErrorMessage(error, t('calls.history.deleteFailed')))
   } finally {
     deleting.value = false
   }
@@ -174,7 +175,7 @@ async function ensureRecording(record: PhoneRecord) {
     if (loadingRecordings.get(record.id) === name) {
       recordingErrors.value = {
         ...recordingErrors.value,
-        [record.id]: phoneErrorMessage(error, '录音加载失败')
+        [record.id]: phoneErrorMessage(error, t('calls.history.recordingLoadFailed'))
       }
       recordingErrorNames.set(record.id, name)
     }
@@ -264,22 +265,22 @@ onUnmounted(() => {
   <section class="history-panel" aria-labelledby="phone-history-title">
     <header>
       <div>
-        <span>CALL LOG</span>
-        <h2 id="phone-history-title">最近通话</h2>
+        <span>{{ t('calls.history.kicker') }}</span>
+        <h2 id="phone-history-title">{{ t('calls.history.title') }}</h2>
       </div>
       <div class="history-header-actions">
         <strong>{{ records.length }}</strong>
         <el-button v-if="records.length" text :disabled="deleting" @click="toggleManaging">
-          {{ managing ? '完成' : '管理' }}
+          {{ managing ? t('calls.history.done') : t('calls.history.manage') }}
         </el-button>
       </div>
     </header>
     <div v-if="records.length" class="history-list">
-      <div v-if="managing" class="history-bulk-bar" role="toolbar" aria-label="批量管理通话记录">
-        <span>已选 {{ selectedRecords.length }} 条</span>
+      <div v-if="managing" class="history-bulk-bar" role="toolbar" :aria-label="t('calls.history.bulkAria')">
+        <span>{{ t('calls.history.selectedCount', { count: selectedRecords.length }) }}</span>
         <div>
           <el-button text :disabled="!deletableRecords.length || deleting" @click="toggleSelectAll">
-            {{ allSelected ? '取消全选' : '全选' }}
+            {{ allSelected ? t('calls.history.deselectAll') : t('calls.history.selectAll') }}
           </el-button>
           <el-button
             type="danger"
@@ -289,7 +290,7 @@ onUnmounted(() => {
             @click="deleteRecords(selectedRecords)"
           >
             <el-icon><Delete24Regular /></el-icon>
-            删除
+            {{ t('common.delete') }}
           </el-button>
         </div>
       </div>
@@ -298,8 +299,8 @@ onUnmounted(() => {
           <el-checkbox
             :model-value="selectedIDs.includes(record.id)"
             :disabled="activeStatuses.has(record.status) || deleting"
-            :title="activeStatuses.has(record.status) ? '通话结束后可删除' : undefined"
-            :aria-label="`选择 ${record.peer || '未知号码'} 的通话记录`"
+            :title="activeStatuses.has(record.status) ? t('calls.history.deleteAfterCall') : undefined"
+            :aria-label="t('calls.history.selectRecord', { peer: record.peer || t('calls.contacts.unknownNumber') })"
             @change="setSelected(record.id, $event === true)"
           />
         </div>
@@ -317,7 +318,7 @@ onUnmounted(() => {
             <span>{{ record.device_id }}</span>
           </div>
           <p v-if="identities.subtitleFor(record.peer, record.device_id)" class="history-attribution">{{ identities.subtitleFor(record.peer, record.device_id) }}</p>
-          <p v-if="record.recording_error" class="recording-error">录音失败：{{ record.recording_error }}</p>
+          <p v-if="record.recording_error" class="recording-error">{{ t('calls.history.recordingError', { error: record.recording_error }) }}</p>
           <p v-else-if="recordingErrors[record.id]" class="recording-error">{{ recordingErrors[record.id] }}</p>
           <audio
             v-if="record.recording_name"
@@ -335,21 +336,21 @@ onUnmounted(() => {
           placement="bottom-end"
           @command="handleRecordCommand(record, $event)"
         >
-          <button type="button" class="record-menu-button" :aria-label="`${record.peer || '未知号码'} 的通话操作`">
+          <button type="button" class="record-menu-button" :aria-label="t('calls.history.recordActions', { peer: record.peer || t('calls.contacts.unknownNumber') })">
             <el-icon><MoreHorizontal24Regular /></el-icon>
           </button>
           <template #dropdown>
             <el-dropdown-menu>
               <el-dropdown-item command="redial" :disabled="!record.peer || redialing || !!phone.currentCall">
-                <el-icon><Call24Regular /></el-icon>回拨
+                <el-icon><Call24Regular /></el-icon>{{ t('calls.history.callBack') }}
               </el-dropdown-item>
               <el-dropdown-item command="contact" :disabled="!record.peer">
-                <el-icon><PersonAdd24Regular /></el-icon>添加联系人
+                <el-icon><PersonAdd24Regular /></el-icon>{{ t('calls.history.addContact') }}
               </el-dropdown-item>
               <el-dropdown-item command="delete" divided :disabled="activeStatuses.has(record.status) || deleting">
                 <span class="danger-menu-item">
                   <el-icon><Delete24Regular /></el-icon>
-                  {{ activeStatuses.has(record.status) ? '通话结束后可删除' : '删除' }}
+                  {{ activeStatuses.has(record.status) ? t('calls.history.deleteAfterCall') : t('common.delete') }}
                 </span>
               </el-dropdown-item>
             </el-dropdown-menu>
@@ -357,7 +358,7 @@ onUnmounted(() => {
         </el-dropdown>
       </article>
     </div>
-    <div v-else class="history-empty">暂无通话记录</div>
+    <div v-else class="history-empty">{{ t('calls.history.empty') }}</div>
   </section>
 </template>
 

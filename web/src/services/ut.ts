@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { api } from '../stores/auth'
 import { callService, errorMessage } from './http'
 
@@ -34,6 +35,6 @@ export const utService = {
     })
   },
   message(err: unknown) {
-    return errorMessage(err, '呼叫设置请求失败')
+    return errorMessage(err, t('voiceOps.ut.requestFailed'))
   }
 }

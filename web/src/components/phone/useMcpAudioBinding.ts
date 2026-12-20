@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import { readonly, ref } from 'vue'
 import type { McpConnection, mcpService } from '../../services/mcp'
 
@@ -21,12 +22,12 @@ export function useMcpAudioBinding(dependencies: Dependencies) {
   async function connect(input: { token_id: string; name: string }) {
     const started = generation
     await dependencies.enableMedia()
-    if (!pageActive || started !== generation) throw new Error('页面已离开，MCP 音频授权已取消')
+    if (!pageActive || started !== generation) throw new Error(t('voiceOps.phoneMcp.pageLeft'))
     const media = dependencies.media()
     const bound = await dependencies.service.bind({ ...input, media_id: media.mediaId, lease: media.lease })
     if (!pageActive || started !== generation) {
       await dependencies.service.disconnect(bound.id)
-      throw new Error('页面已离开，MCP 音频授权已取消')
+      throw new Error(t('voiceOps.phoneMcp.pageLeft'))
     }
     connection.value = bound
   }

@@ -10,8 +10,6 @@ import {
   volteServiceState
 } from './volteConnectionPresentation'
 
-export const DASHBOARD_UNAVAILABLE = '不可用'
-export const DASHBOARD_UNASSIGNED = '未分配'
 export const VOWIFI_CORE_STAGE_COUNT = 4
 
 export type DashboardConnectionStage = Readonly<{
@@ -63,7 +61,7 @@ export function dashboardUsesNativeVoLTE(device: DashboardDevice): boolean {
 }
 
 export function formatDashboardNetworkType(device: DashboardDevice): string {
-  if (device.phone_mode === 'modem_voice') return '模组直拨'
+  if (device.phone_mode === 'modem_voice') return t('deviceOps.dashboardPresentation.directModemCalling')
   if (dashboardUsesNativeVoLTE(device)) return 'VoLTE'
   if (device.vowifi_active) return 'VoWiFi'
   const parts = [device.network_duplex, device.network_mode]

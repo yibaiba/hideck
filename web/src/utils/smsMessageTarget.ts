@@ -1,9 +1,10 @@
+import { t } from '../i18n'
 import type { SmsThreadVM } from '../types/view-model'
 
 export function parseSmsMessageTargetID(raw: unknown): number {
-  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) throw new Error('提醒链接中的短信 ID 无效')
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) throw new Error(t('messaging.target.invalidId'))
   const id = Number(raw)
-  if (!Number.isSafeInteger(id) || id <= 0) throw new Error('提醒链接中的短信 ID 无效')
+  if (!Number.isSafeInteger(id) || id <= 0) throw new Error(t('messaging.target.invalidId'))
   return id
 }
 

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { reactive, ref, watch } from 'vue'
 import type { DeviceMgmtListItem } from '../../types/api'
 import type { BalanceQuery, ManualBalanceInput } from '../../types/commands'
@@ -37,7 +38,7 @@ function submit() {
     error.value = ''
     emit('save', input)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '手动余额格式无效'
+    error.value = cause instanceof Error ? cause.message : t('commandCenter.manualBalance.formatInvalid')
   }
 }
 </script>
@@ -45,34 +46,34 @@ function submit() {
 <template>
   <el-dialog
     :model-value="modelValue"
-    title="手动设置余额"
+    :title="t('commandCenter.manualBalance.title')"
     width="min(440px, 92vw)"
     append-to-body
     :close-on-click-modal="!saving && !clearing"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <div class="manual-balance-context">
-      <strong>{{ device?.name || device?.id || '未选择设备' }}</strong>
-      <span>{{ existing ? '当前已有手动余额，保存会更新原记录' : '用于无法通过短信或 USSD 查询的线路' }}</span>
+      <strong>{{ device?.name || device?.id || t('commandCenter.manualBalance.noDevice') }}</strong>
+      <span>{{ existing ? t('commandCenter.manualBalance.existingHint') : t('commandCenter.manualBalance.newHint') }}</span>
     </div>
     <el-form label-position="top" @submit.prevent="submit">
       <div v-if="error" class="manual-balance-error" role="alert">{{ error }}</div>
-      <el-form-item label="余额金额" required>
-        <el-input v-model="form.amount" inputmode="decimal" placeholder="例如 12.89" :disabled="saving || clearing" />
+      <el-form-item :label="t('commandCenter.manualBalance.amount')" required>
+        <el-input v-model="form.amount" inputmode="decimal" :placeholder="t('commandCenter.manualBalance.amountPlaceholder')" :disabled="saving || clearing" />
       </el-form-item>
-      <el-form-item label="币种">
-        <el-input v-model="form.currency" maxlength="12" placeholder="例如 GBP、CNY 或 £" :disabled="saving || clearing" />
+      <el-form-item :label="t('commandCenter.manualBalance.currency')">
+        <el-input v-model="form.currency" maxlength="12" :placeholder="t('commandCenter.manualBalance.currencyPlaceholder')" :disabled="saving || clearing" />
       </el-form-item>
-      <p>保存后来源会明确显示为“手动录入”，不会触发短信或 USSD。</p>
+      <p>{{ t('commandCenter.manualBalance.sourceNote') }}</p>
     </el-form>
     <template #footer>
       <div class="manual-balance-actions">
         <el-button v-if="existing" type="danger" plain :loading="clearing" :disabled="saving" @click="emit('clear')">
-          清除手动值
+          {{ t('commandCenter.manualBalance.clear') }}
         </el-button>
         <span />
-        <el-button :disabled="saving || clearing" @click="emit('update:modelValue', false)">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="clearing" @click="submit">保存余额</el-button>
+        <el-button :disabled="saving || clearing" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" :disabled="clearing" @click="submit">{{ t('commandCenter.manualBalance.save') }}</el-button>
       </div>
     </template>
   </el-dialog>

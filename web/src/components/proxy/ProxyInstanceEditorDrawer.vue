@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import type { ProxyDevice, ProxyInstance, ProxyMode } from '../../types/api'
 
 defineProps<{
@@ -15,68 +16,68 @@ const form = defineModel<ProxyInstance>('form', { required: true })
 </script>
 
 <template>
-  <el-drawer v-model="open" :title="editing ? '编辑代理实例' : '新增代理实例'" size="min(92vw, 560px)">
+  <el-drawer v-model="open" :title="editing ? t('proxyOps.instanceEditor.editTitle') : t('proxyOps.instanceEditor.createTitle')" size="min(92vw, 560px)">
     <div class="proxy-editor">
       <section>
-        <header><span></span><h3>基础设置</h3></header>
+        <header><span></span><h3>{{ t('proxyOps.instanceEditor.basics') }}</h3></header>
 
         <div class="proxy-editor-grid">
           <label>
-            <span>实例 ID</span>
-            <el-input v-model="form.id" :disabled="editing" placeholder="唯一标识" />
+            <span>{{ t('proxyOps.instanceEditor.instanceId') }}</span>
+            <el-input v-model="form.id" :disabled="editing" :placeholder="t('proxyOps.instanceEditor.instanceIdPlaceholder')" />
           </label>
           <label>
-            <span>名称</span>
-            <el-input v-model="form.name" placeholder="显示名称" />
+            <span>{{ t('proxyOps.instanceEditor.name') }}</span>
+            <el-input v-model="form.name" :placeholder="t('proxyOps.instanceEditor.namePlaceholder')" />
           </label>
         </div>
 
         <label>
-          <span>绑定设备（必填）</span>
-          <el-select v-model="form.device_id" placeholder="选择设备" class="w-full">
+          <span>{{ t('proxyOps.instanceEditor.device') }}</span>
+          <el-select v-model="form.device_id" :placeholder="t('proxyOps.instanceEditor.devicePlaceholder')" class="w-full">
             <el-option v-for="device in devices" :key="device.id" :label="`${device.name} (${device.interface})`" :value="device.id" />
           </el-select>
         </label>
 
         <label>
-          <span>代理模式</span>
-          <el-select v-model="form.mode" placeholder="选择代理模式" class="w-full">
+          <span>{{ t('proxyOps.instanceEditor.mode') }}</span>
+          <el-select v-model="form.mode" :placeholder="t('proxyOps.instanceEditor.modePlaceholder')" class="w-full">
             <el-option v-for="option in modeOptions" :key="option.value" :label="option.label" :value="option.value" />
           </el-select>
         </label>
 
         <div class="proxy-editor-grid">
           <label>
-            <span>监听地址</span>
+            <span>{{ t('proxyOps.instanceEditor.listenAddress') }}</span>
             <el-input v-model="form.listen_addr" placeholder="0.0.0.0" />
           </label>
           <label>
-            <span>监听端口</span>
+            <span>{{ t('proxyOps.instanceEditor.listenPort') }}</span>
             <el-input-number v-model="form.listen_port" :min="1" :max="65535" class="!w-full" />
           </label>
         </div>
 
         <div class="proxy-editor-toggle">
-          <div><strong>启用实例</strong><small>禁用后实例不会自动启动</small></div>
-          <el-switch v-model="form.enabled" aria-label="启用实例" />
+          <div><strong>{{ t('proxyOps.instanceEditor.enableInstance') }}</strong><small>{{ t('proxyOps.instanceEditor.enableInstanceHint') }}</small></div>
+          <el-switch v-model="form.enabled" :aria-label="t('proxyOps.instanceEditor.enableInstance')" />
         </div>
       </section>
 
       <section>
-        <header class="is-auth"><span></span><h3>认证设置</h3></header>
+        <header class="is-auth"><span></span><h3>{{ t('proxyOps.instanceEditor.authSection') }}</h3></header>
         <div class="proxy-editor-toggle">
-          <div><strong>启用账号认证</strong><small>关闭后将允许免认证连接</small></div>
-          <el-switch v-model="form.auth_enabled" aria-label="启用账号认证" />
+          <div><strong>{{ t('proxyOps.instanceEditor.enableAuth') }}</strong><small>{{ t('proxyOps.instanceEditor.enableAuthHint') }}</small></div>
+          <el-switch v-model="form.auth_enabled" :aria-label="t('proxyOps.instanceEditor.enableAuth')" />
         </div>
 
         <div v-if="form.auth_enabled" class="proxy-editor-grid">
           <label>
-            <span>用户名</span>
-            <el-input v-model="form.username" placeholder="例如 user01" />
+            <span>{{ t('proxyOps.instanceEditor.username') }}</span>
+            <el-input v-model="form.username" :placeholder="t('proxyOps.instanceEditor.usernamePlaceholder')" />
           </label>
           <label>
-            <span>密码</span>
-            <el-input v-model="form.password" type="password" show-password placeholder="请输入密码" />
+            <span>{{ t('proxyOps.instanceEditor.password') }}</span>
+            <el-input v-model="form.password" type="password" show-password :placeholder="t('proxyOps.instanceEditor.passwordPlaceholder')" />
           </label>
         </div>
       </section>
@@ -84,8 +85,8 @@ const form = defineModel<ProxyInstance>('form', { required: true })
 
     <template #footer>
       <div class="proxy-editor-footer">
-        <el-button @click="open = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="$emit('save')">保存</el-button>
+        <el-button @click="open = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="saving" @click="$emit('save')">{{ t('common.save') }}</el-button>
       </div>
     </template>
   </el-drawer>

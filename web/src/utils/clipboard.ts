@@ -1,6 +1,8 @@
 import { ElMessage } from 'element-plus'
+import { t } from '../i18n'
 
-export async function copyToClipboard(text: unknown, successMessage: string = '已复制'): Promise<boolean> {
+export async function copyToClipboard(text: unknown, successMessage?: string): Promise<boolean> {
+  const message = successMessage ?? t('shell.clipboard.copied')
   const val = String(text ?? '').trim()
   if (!val) return false
 
@@ -8,7 +10,7 @@ export async function copyToClipboard(text: unknown, successMessage: string = '�
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(val)
       ElMessage.closeAll()
-      ElMessage.success(successMessage)
+      ElMessage.success(message)
       return true
     }
   } catch {
@@ -34,7 +36,7 @@ export async function copyToClipboard(text: unknown, successMessage: string = '�
     document.body.removeChild(ta)
     if (ok) {
       ElMessage.closeAll()
-      ElMessage.success(successMessage)
+      ElMessage.success(message)
       return true
     }
   } catch {
@@ -42,9 +44,9 @@ export async function copyToClipboard(text: unknown, successMessage: string = '�
   }
 
   ElMessage.closeAll()
-  ElMessage.warning('浏览器限制，已弹出文本，请手动复制')
+  ElMessage.warning(t('shell.clipboard.manualCopy'))
   try {
-    window.prompt('复制以下内容', val)
+    window.prompt(t('shell.clipboard.promptTitle'), val)
   } catch {
     // Ignore prompt failures.
   }

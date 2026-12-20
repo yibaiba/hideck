@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { storeToRefs } from 'pinia'
 import { useNotificationQR } from '../../composables/useNotificationQR'
 import { useSettingsStore } from '../../stores/settings'
@@ -14,7 +15,7 @@ const qr = useNotificationQR('qq', {
 <template>
   <div class="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
     <NotificationQrConnect
-      title="QQ 扫码注册"
+      :title="t('settingsPage.qq.qrTitle')"
       :connected="qqForm.enabled"
       :session="qr.session.value"
       :busy="qr.loading.value"
@@ -26,28 +27,28 @@ const qr = useNotificationQR('qq', {
 
     <section class="min-w-0" aria-labelledby="qq-manual-title">
       <div class="mb-5 flex items-center justify-between gap-4">
-        <h4 id="qq-manual-title" class="text-base font-semibold text-[var(--ui-text)]">QQ Bot 配置</h4>
-        <el-switch v-model="qqForm.enabled" aria-label="启用 QQ Bot" />
+        <h4 id="qq-manual-title" class="text-base font-semibold text-[var(--ui-text)]">{{ t('settingsPage.qq.title') }}</h4>
+        <el-switch v-model="qqForm.enabled" :aria-label="t('settingsPage.qq.enable')" />
       </div>
       <div class="space-y-4">
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">App ID</label>
-            <el-input v-model="qqForm.app_id" placeholder="QQ Bot App ID" />
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.appId') }}</label>
+            <el-input v-model="qqForm.app_id" :placeholder="t('settingsPage.qq.appIdPlaceholder')" />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">App Secret</label>
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.appSecret') }}</label>
             <el-input v-model="qqForm.app_secret" type="password" show-password placeholder="********" />
           </div>
         </div>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">群聊 OpenID</label>
-            <el-input v-model="qqForm.group_ids" placeholder="多个使用英文逗号分隔" />
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.qq.groupId') }}</label>
+            <el-input v-model="qqForm.group_ids" :placeholder="t('settingsPage.common.commaSeparated')" />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">私聊 OpenID</label>
-            <el-input v-model="qqForm.direct_ids" placeholder="扫码用户会自动加入" />
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.qq.directId') }}</label>
+            <el-input v-model="qqForm.direct_ids" :placeholder="t('settingsPage.qq.directPlaceholder')" />
           </div>
         </div>
       </div>

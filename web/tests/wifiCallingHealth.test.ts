@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setLocale } from '../src/i18n/index.ts'
 import type { WiFiCallingHealthSnapshot } from '../src/types/api.ts'
 import {
   formatHealthAvailability,
@@ -89,4 +90,18 @@ test('unverified reception is neither downtime nor verified availability', () =>
   assert.equal(wifiCallingHealthTone(pending.state), 'neutral')
   assert.equal(formatHealthAvailability(pending), '--')
   assert.match(wifiCallingHealthDetail(pending), /不计为正常或中断/)
+})
+
+test('health labels and durations are localized without rebuilding the snapshot', () => {
+  const snapshot = health()
+  try {
+    setLocale('en')
+    assert.equal(wifiCallingHealthLabel(snapshot), 'Stable')
+    assert.equal(wifiCallingHealthDetail(snapshot), 'Stable for 30m')
+    setLocale('zh-CN')
+    assert.equal(wifiCallingHealthLabel(snapshot), '运行稳定')
+    assert.equal(wifiCallingHealthDetail(snapshot), '已稳定 30分钟')
+  } finally {
+    setLocale('zh-CN')
+  }
 })

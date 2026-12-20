@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed } from 'vue'
 import type { DeviceMgmtListItem } from '../../types/api'
 import type { BalanceQuery, CarrierQueryRule } from '../../types/commands'
@@ -55,44 +56,44 @@ const effectiveRules = computed(() => effectiveCarrierRules(props.builtInRules, 
 const builtInRuleIDs = computed(() => new Set(props.builtInRules.map((rule) => rule.id)))
 
 function deviceLabel(device: DeviceMgmtListItem): string {
-  return `${device.name || device.id} · ${isControlOnline(device) ? '在线' : '离线'}`
+  return `${device.name || device.id} · ${isControlOnline(device) ? t('common.online') : t('common.offline')}`
 }
 
 function ruleRoute(rule: CarrierQueryRule): string {
-  if (rule.transport === 'unsupported') return rule.alternative || '不支持自动查询'
-  const payload = rule.payload || '未提供内容'
-  const destination = rule.destination || (rule.response_mode === 'direct' ? '直接返回' : '未提供目标')
+  if (rule.transport === 'unsupported') return rule.alternative || t('commandCenter.balance.unsupported')
+  const payload = rule.payload || t('commandCenter.balance.noPayload')
+  const destination = rule.destination || (rule.response_mode === 'direct' ? t('commandCenter.balance.direct') : t('commandCenter.balance.noDestination'))
   return `${payload} → ${destination}`
 }
 
 function ruleSourceLabel(rule: CarrierQueryRule): string {
-  if (!rule.built_in && builtInRuleIDs.value.has(rule.id)) return '内置规则覆盖'
-  return rule.built_in ? '服务端内置' : '数据库自定义'
+  if (!rule.built_in && builtInRuleIDs.value.has(rule.id)) return t('commandCenter.balance.sourceOverride')
+  return rule.built_in ? t('commandCenter.balance.sourceBuiltIn') : t('commandCenter.balance.sourceCustom')
 }
 </script>
 
 <template>
-  <section class="balance-panel" aria-label="运营商余额">
+  <section class="balance-panel" :aria-label="t('commandCenter.balance.aria')">
     <header class="panel-heading">
       <span class="panel-icon" aria-hidden="true"><el-icon><Wallet24Regular /></el-icon></span>
       <div>
-        <h2>余额查询</h2>
-        <span>真实运营商回复与解析记录</span>
+        <h2>{{ t('commandCenter.balance.title') }}</h2>
+        <span>{{ t('commandCenter.balance.subtitle') }}</span>
       </div>
       <el-button text class="manage-rules-button" @click="emit('editRules')">
-        <el-icon><Edit24Regular /></el-icon><span>管理规则</span>
+        <el-icon><Edit24Regular /></el-icon><span>{{ t('commandCenter.balance.manageRules') }}</span>
       </el-button>
     </header>
 
     <div class="query-controls">
-      <label for="balance-device">选择设备</label>
+      <label for="balance-device">{{ t('commandCenter.common.selectDevice') }}</label>
       <div class="query-row">
         <el-select
           id="balance-device"
           :model-value="selectedDevice"
-          placeholder="选择设备"
+          :placeholder="t('commandCenter.common.selectDevice')"
           class="device-select"
-          aria-label="余额查询设备"
+          :aria-label="t('commandCenter.balance.deviceAria')"
           @update:model-value="emit('update:selectedDevice', String($event || ''))"
         >
           <template #prefix><el-icon><Phone24Regular /></el-icon></template>
@@ -100,34 +101,34 @@ function ruleSourceLabel(rule: CarrierQueryRule): string {
         </el-select>
       </div>
       <div class="query-actions">
-        <el-button type="primary" :loading="querying" :disabled="!selectedDevice" @click="emit('query')">自动查询</el-button>
+        <el-button type="primary" :loading="querying" :disabled="!selectedDevice" @click="emit('query')">{{ t('commandCenter.balance.autoQuery') }}</el-button>
         <el-button
           :loading="manualBalanceOpening"
           :disabled="!selectedDevice || querying || manualBalanceOpening"
           @click="emit('editManualBalance')"
         >
-          <el-icon><Edit24Regular /></el-icon>{{ manualQuery ? '编辑手动余额' : '手动设置' }}
+          <el-icon><Edit24Regular /></el-icon>{{ manualQuery ? t('commandCenter.balance.editManual') : t('commandCenter.balance.setManual') }}
         </el-button>
       </div>
     </div>
 
-    <section class="latest-result" aria-label="最新余额结果">
-      <span class="section-label">最新结果</span>
+    <section class="latest-result" :aria-label="t('commandCenter.balance.latestAria')">
+      <span class="section-label">{{ t('commandCenter.balance.latest') }}</span>
       <template v-if="latestQuery">
         <strong>{{ balanceResultText(latestQuery) }}</strong>
         <span class="latest-meta">
           <el-icon><Clock24Regular /></el-icon>
-          {{ formatDeviceDateTime(latestQuery.updated_at) }} · 来源 {{ balanceTransportLabel(latestQuery) }}
+          {{ formatDeviceDateTime(latestQuery.updated_at) }} · {{ t('commandCenter.balance.latestSource', { transport: balanceTransportLabel(latestQuery) }) }}
         </span>
       </template>
-      <span v-else class="latest-empty">当前设备暂无余额记录</span>
+      <span v-else class="latest-empty">{{ t('commandCenter.balance.latestEmpty') }}</span>
     </section>
 
-    <section class="history-section" aria-label="余额历史">
-      <h3>历史记录 <span>{{ selectedQueries.length }}</span></h3>
+    <section class="history-section" :aria-label="t('commandCenter.balance.historyAria')">
+      <h3>{{ t('commandCenter.balance.history') }} <span>{{ selectedQueries.length }}</span></h3>
       <div class="balance-history" aria-live="polite">
-        <div v-if="loading" class="balance-empty">正在读取余额记录</div>
-        <div v-else-if="!selectedQueries.length" class="balance-empty">暂无查询记录</div>
+        <div v-if="loading" class="balance-empty">{{ t('commandCenter.balance.historyLoading') }}</div>
+        <div v-else-if="!selectedQueries.length" class="balance-empty">{{ t('commandCenter.balance.historyEmpty') }}</div>
         <article v-for="query in selectedQueries" :key="query.id" class="balance-item">
           <span class="history-icon" :class="presentBalanceState(query).tone" aria-hidden="true">
             <el-icon v-if="presentBalanceState(query).tone === 'danger'"><ErrorCircle24Regular /></el-icon>
@@ -149,51 +150,51 @@ function ruleSourceLabel(rule: CarrierQueryRule): string {
       </div>
     </section>
 
-    <section class="rules-section" aria-label="运营商规则">
+    <section class="rules-section" :aria-label="t('commandCenter.balance.rules')">
       <div class="rules-heading">
-        <h3>运营商规则 <span>{{ rulesLoaded ? effectiveRules.length : '—' }}</span></h3>
+        <h3>{{ t('commandCenter.balance.rules') }} <span>{{ rulesLoaded ? effectiveRules.length : '—' }}</span></h3>
         <div class="rules-heading-actions">
-          <el-button text class="rules-edit-button" aria-label="编辑内置运营商规则" @click="emit('editBuiltInRules')">
-            <el-icon><Edit24Regular /></el-icon><span>编辑</span>
+          <el-button text class="rules-edit-button" :aria-label="t('commandCenter.balance.editBuiltInAria')" @click="emit('editBuiltInRules')">
+            <el-icon><Edit24Regular /></el-icon><span>{{ t('common.edit') }}</span>
           </el-button>
-          <el-button text :loading="rulesLoading" aria-label="刷新运营商规则" @click="emit('refreshRules')">
-            <el-icon v-if="!rulesLoading"><ArrowSync24Regular /></el-icon><span>刷新</span>
+          <el-button text :loading="rulesLoading" :aria-label="t('commandCenter.balance.refreshRulesAria')" @click="emit('refreshRules')">
+            <el-icon v-if="!rulesLoading"><ArrowSync24Regular /></el-icon><span>{{ t('common.refresh') }}</span>
           </el-button>
         </div>
       </div>
       <div class="rule-source">
         <el-icon aria-hidden="true"><Database24Regular /></el-icon>
         <div>
-          <strong>后端规则库</strong>
-          <span>内置可覆盖编辑 · 数据库自定义可管理</span>
+          <strong>{{ t('commandCenter.balance.ruleLibrary') }}</strong>
+          <span>{{ t('commandCenter.balance.ruleLibraryHint') }}</span>
         </div>
         <div class="source-counts">
-          <small>内置 {{ rulesLoaded ? builtInRules.length : '—' }}</small>
-          <small>自定义 {{ rulesLoaded ? customRules.length : '—' }}</small>
+          <small>{{ t('commandCenter.common.builtInCount', { count: rulesLoaded ? builtInRules.length : '—' }) }}</small>
+          <small>{{ t('commandCenter.common.customCount', { count: rulesLoaded ? customRules.length : '—' }) }}</small>
         </div>
       </div>
-      <div v-if="rulesLoading && !rulesLoaded" class="rules-state">正在从后端读取规则</div>
+      <div v-if="rulesLoading && !rulesLoaded" class="rules-state">{{ t('commandCenter.balance.rulesLoading') }}</div>
       <div v-else-if="rulesError" class="rules-state rules-error" role="alert">
         <span>{{ rulesError }}</span>
-        <el-button text @click="emit('refreshRules')">重试</el-button>
+        <el-button text @click="emit('refreshRules')">{{ t('common.retry') }}</el-button>
       </div>
       <div v-else-if="effectiveRules.length" class="rule-inventory">
-        <p v-if="effectiveRules.length > 4" class="rules-scroll-hint">共 {{ effectiveRules.length }} 条，向下滚动可查看并选择全部规则</p>
-        <div class="rule-list" tabindex="0" aria-label="全部有效运营商规则，可滚动浏览">
+        <p v-if="effectiveRules.length > 4" class="rules-scroll-hint">{{ t('commandCenter.balance.scrollHint', { count: effectiveRules.length }) }}</p>
+        <div class="rule-list" tabindex="0" :aria-label="t('commandCenter.balance.listAria')">
           <button v-for="rule in effectiveRules" :key="rule.id" type="button" @click="emit('editRule', rule)">
           <div>
             <strong>{{ rule.operator || rule.id }}</strong>
             <small>{{ ruleSourceLabel(rule) }}</small>
           </div>
           <span>{{ ruleRoute(rule) }}</span>
-          <el-tooltip :content="`${rule.mcc}/${rule.mnc} · ${rule.id} · 点击编辑`" placement="left">
-            <el-icon aria-label="编辑规则"><Edit24Regular /></el-icon>
+          <el-tooltip :content="`${rule.mcc}/${rule.mnc} · ${rule.id} · ${t('commandCenter.balance.clickToEdit')}`" placement="left">
+            <el-icon :aria-label="t('commandCenter.balance.editRule')"><Edit24Regular /></el-icon>
           </el-tooltip>
           </button>
         </div>
       </div>
       <button v-else-if="rulesLoaded" type="button" class="rules-empty" @click="emit('editRules')">
-        后端当前没有可用规则，打开管理器
+        {{ t('commandCenter.balance.rulesEmpty') }}
       </button>
     </section>
   </section>

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { DeviceMgmtListItem } from '../types/api'
 
 export type SmsDeviceChannelPresentation = Readonly<{
@@ -29,15 +30,15 @@ export function createSmsDeviceChannels(
 ): readonly SmsDeviceChannelPresentation[] {
   const rows = devices.map(createDeviceChannel)
   const onlineCount = rows.filter(row => row.online).length
-  const allStatus = `${onlineCount}/${rows.length} 在线`
+  const allStatus = t('messaging.presentation.onlineCount', { online: onlineCount, total: rows.length })
   return Object.freeze([
     Object.freeze({
       id: 'all',
-      label: '全部设备',
+      label: t('messaging.presentation.allDevices'),
       statusLabel: allStatus,
-      detail: `${rows.length} 台设备`,
+      detail: t('messaging.presentation.deviceCount', { count: rows.length }),
       online: onlineCount > 0,
-      accessibilityLabel: `全部设备，${allStatus}`
+      accessibilityLabel: t('messaging.presentation.allDevicesAria', { status: allStatus })
     }),
     ...rows
   ])
@@ -50,8 +51,8 @@ export function createSmsConversationContext(options: Readonly<{
 }>): SmsConversationContext {
   const device = resolveConversationDevice(options)
   return Object.freeze({
-    deviceLabel: device?.name || options.thread?.lastDeviceName || options.thread?.deviceId || '全部设备',
-    operatorLabel: cleanValue(device?.modem?.operator) || '运营商未提供',
+    deviceLabel: device?.name || options.thread?.lastDeviceName || options.thread?.deviceId || t('messaging.presentation.allDevices'),
+    operatorLabel: cleanValue(device?.modem?.operator) || t('messaging.presentation.operatorMissing'),
     ...readinessContext(device)
   })
 }
@@ -71,7 +72,7 @@ export function smsPeerInitial(peer: string): string {
 
 function createDeviceChannel(device: DeviceMgmtListItem): SmsDeviceChannelPresentation {
   const online = device.running && (device.control_online ?? device.healthy) === true
-  const statusLabel = online ? '在线' : '离线'
+  const statusLabel = online ? t('common.online') : t('common.offline')
   const operator = cleanValue(device.modem?.operator)
   const label = cleanValue(device.name) || device.id
   return Object.freeze({
@@ -81,7 +82,9 @@ function createDeviceChannel(device: DeviceMgmtListItem): SmsDeviceChannelPresen
     detail: operator ? `${statusLabel} · ${operator}` : statusLabel,
     online,
     operator,
-    accessibilityLabel: `${label}，${statusLabel}${operator ? `，${operator}` : ''}`
+    accessibilityLabel: operator
+      ? t('messaging.presentation.channelAriaWithOperator', { label, status: statusLabel, operator })
+      : t('messaging.presentation.channelAria', { label, status: statusLabel })
   })
 }
 
@@ -102,7 +105,7 @@ function readinessContext(device: DeviceMgmtListItem | undefined) {
   const smsSendReady = runtime?.sms_mo_ready ?? runtime?.sms_ready
   return {
     smsLabel: runtime?.sms_mo_ready === true
-      ? 'VoWiFi · SMS 可发送'
+      ? t('messaging.presentation.smsSendable')
       : readinessLabel(smsSendReady, 'SMS', runtime?.sms_ready_reason),
     smsTone: readinessTone(smsSendReady),
     imsLabel: readinessLabel(runtime?.ims_ready, 'IMS'),
@@ -111,9 +114,9 @@ function readinessContext(device: DeviceMgmtListItem | undefined) {
 }
 
 function readinessLabel(value: boolean | undefined, subject: string, reason?: string): string {
-  if (value === true) return subject === 'SMS' ? 'VoWiFi · SMS 已就绪' : 'IMS 已注册'
-  if (value === false) return cleanValue(reason) || `${subject} 未就绪`
-  return `${subject} 状态未提供`
+  if (value === true) return subject === 'SMS' ? t('messaging.presentation.smsReady') : t('messaging.presentation.imsRegistered')
+  if (value === false) return cleanValue(reason) || t('messaging.presentation.notReady', { subject })
+  return t('messaging.presentation.statusMissing', { subject })
 }
 
 function readinessTone(value: boolean | undefined): 'success' | 'danger' | 'muted' {

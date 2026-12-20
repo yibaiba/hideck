@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { debugCollector } from '../debug/collector'
 import { copyToClipboard } from '../utils/clipboard'
 import { deviceNow, formatDeviceDateTime } from '../utils/deviceTime'
+import { t } from '../i18n'
 
 const props = defineProps<{
   modelValue: boolean
@@ -40,7 +41,7 @@ function fmtTs(ts: number) {
 }
 
 async function copySnapshot() {
-  await copyToClipboard(JSON.stringify(debugCollector.sanitizedSnapshot(), null, 2), '已复制诊断信息')
+  await copyToClipboard(JSON.stringify(debugCollector.sanitizedSnapshot(), null, 2), t('shell.debug.copied'))
 }
 
 function downloadSnapshot() {
@@ -55,39 +56,39 @@ function downloadSnapshot() {
     a.click()
     a.remove()
     URL.revokeObjectURL(url)
-    ElMessage.success('已下载诊断文件')
+    ElMessage.success(t('shell.debug.downloaded'))
   } catch {
-    ElMessage.error('导出失败')
+    ElMessage.error(t('shell.debug.exportFailed'))
   }
 }
 
 function clearAll() {
   debugCollector.clearAll()
-  ElMessage.success('已清空')
+  ElMessage.success(t('shell.debug.cleared'))
 }
 </script>
 
 <template>
-  <el-drawer v-model="open" direction="rtl" size="520px" title="诊断面板">
+  <el-drawer v-model="open" direction="rtl" size="520px" :title="t('shell.debug.title')">
     <div class="flex items-center justify-between gap-2 mb-4">
       <div class="text-xs text-[var(--ui-muted)] font-mono truncate">
         {{ currentHref }}
       </div>
       <div class="flex items-center gap-2">
         <div class="flex items-center gap-2 px-2">
-          <div class="text-xs text-[var(--ui-muted)]">错误自动弹出</div>
+          <div class="text-xs text-[var(--ui-muted)]">{{ t('shell.debug.autoOpen') }}</div>
           <el-switch v-model="autoOpen" />
         </div>
-        <el-button @click="clearAll" class="!border-0 !bg-white/70 dark:!bg-white/5">清空</el-button>
-        <el-button @click="downloadSnapshot" class="!border-0 !bg-white/70 dark:!bg-white/5">导出</el-button>
-        <el-button type="primary" @click="copySnapshot" class="!border-0">复制</el-button>
+        <el-button @click="clearAll" class="!border-0 !bg-white/70 dark:!bg-white/5">{{ t('shell.debug.clear') }}</el-button>
+        <el-button @click="downloadSnapshot" class="!border-0 !bg-white/70 dark:!bg-white/5">{{ t('shell.debug.export') }}</el-button>
+        <el-button type="primary" @click="copySnapshot" class="!border-0">{{ t('shell.debug.copy') }}</el-button>
       </div>
     </div>
 
     <div class="space-y-6">
       <div class="ui-panel-muted p-4">
-        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">最近路由</div>
-        <div v-if="debugCollector.routes.value.length === 0" class="text-xs text-[var(--ui-muted)]">暂无记录</div>
+        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">{{ t('shell.debug.recentRoutes') }}</div>
+        <div v-if="debugCollector.routes.value.length === 0" class="text-xs text-[var(--ui-muted)]">{{ t('shell.debug.noRecords') }}</div>
         <div v-else class="space-y-2 max-h-[220px] overflow-auto">
           <div v-for="r in debugCollector.routes.value.slice().reverse()" :key="r.ts" class="text-xs font-mono">
             <div class="text-[var(--ui-muted)]">{{ fmtTs(r.ts) }}</div>
@@ -99,8 +100,8 @@ function clearAll() {
       </div>
 
       <div class="ui-panel-muted p-4">
-        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">最近 API 错误</div>
-        <div v-if="debugCollector.apiErrors.value.length === 0" class="text-xs text-[var(--ui-muted)]">暂无记录</div>
+        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">{{ t('shell.debug.recentApiErrors') }}</div>
+        <div v-if="debugCollector.apiErrors.value.length === 0" class="text-xs text-[var(--ui-muted)]">{{ t('shell.debug.noRecords') }}</div>
         <div v-else class="space-y-2 max-h-[260px] overflow-auto">
           <div v-for="a in debugCollector.apiErrors.value.slice().reverse()" :key="a.ts" class="text-xs font-mono">
             <div class="text-[var(--ui-muted)]">{{ fmtTs(a.ts) }}</div>
@@ -115,8 +116,8 @@ function clearAll() {
       </div>
 
       <div class="ui-panel-muted p-4">
-        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">最近前端错误</div>
-        <div v-if="debugCollector.jsErrors.value.length === 0" class="text-xs text-[var(--ui-muted)]">暂无记录</div>
+        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">{{ t('shell.debug.recentJsErrors') }}</div>
+        <div v-if="debugCollector.jsErrors.value.length === 0" class="text-xs text-[var(--ui-muted)]">{{ t('shell.debug.noRecords') }}</div>
         <div v-else class="space-y-2 max-h-[260px] overflow-auto">
           <div v-for="j in debugCollector.jsErrors.value.slice().reverse()" :key="j.ts" class="text-xs font-mono">
             <div class="text-[var(--ui-muted)]">{{ fmtTs(j.ts) }} <span v-if="j.source" class="text-[var(--ui-muted)]">· {{ j.source }}</span></div>
@@ -127,8 +128,8 @@ function clearAll() {
       </div>
 
       <div class="ui-panel-muted p-4">
-        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">鉴权事件</div>
-        <div v-if="debugCollector.authEvents.value.length === 0" class="text-xs text-[var(--ui-muted)]">暂无记录</div>
+        <div class="text-sm font-extrabold text-[var(--ui-text)] mb-2">{{ t('shell.debug.authEvents') }}</div>
+        <div v-if="debugCollector.authEvents.value.length === 0" class="text-xs text-[var(--ui-muted)]">{{ t('shell.debug.noRecords') }}</div>
         <div v-else class="space-y-2 max-h-[160px] overflow-auto">
           <div v-for="e in debugCollector.authEvents.value.slice().reverse()" :key="e.ts" class="text-xs font-mono">
             <div class="text-[var(--ui-muted)]">{{ fmtTs(e.ts) }}</div>

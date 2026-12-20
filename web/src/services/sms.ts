@@ -4,6 +4,7 @@ import type { ServiceResult } from '../types/domain'
 import type { DeviceMgmtListItem } from '../types/api'
 import type { SMSContactDTO, SMSMessageDTO, SmsThreadVM } from '../types/view-model'
 import { normalizeSmsUnreadCount } from '../utils/smsPresentation'
+import { t } from '../i18n'
 
 export type SmsThreadQueryParams = {
   peer: string
@@ -127,7 +128,7 @@ export const smsService = {
       return {
         partsTotal: Number(res.data?.parts_total || 0),
         destination: res.data.destination,
-        submissionWarning: uncertain ? (message || '短信提交未完全确认，请勿重发整条') : ''
+        submissionWarning: uncertain ? (message || t('messaging.service.submissionUnconfirmed')) : ''
       }
     })
   },

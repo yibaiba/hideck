@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -47,7 +48,7 @@ async function hangup() {
   try {
     await phone.hangup(call.value)
   } catch (error) {
-    phone.error = phoneErrorMessage(error, '挂断失败')
+    phone.error = phoneErrorMessage(error, t('calls.callBar.hangupFailed'))
     ElMessage.error(phone.error)
   } finally {
     ending.value = false
@@ -58,7 +59,7 @@ async function toggleHold() {
   try {
     await phone.toggleHold()
   } catch (error) {
-    phone.error = phoneErrorMessage(error, '保持失败')
+    phone.error = phoneErrorMessage(error, t('calls.callBar.holdFailed'))
     ElMessage.error(phone.error)
   }
 }
@@ -73,21 +74,21 @@ async function sendDigit(digit: string) {
     await phone.sendDTMF(digit)
     lastDTMF.value = digit
   } catch (error) {
-    ElMessage.error(phoneErrorMessage(error, 'DTMF 发送失败'))
+    ElMessage.error(phoneErrorMessage(error, t('calls.shared.dtmfFailed')))
   }
 }
 </script>
 
 <template>
-  <aside v-if="call" class="call-bar-wrap" aria-live="polite" aria-label="当前电话">
+  <aside v-if="call" class="call-bar-wrap" aria-live="polite" :aria-label="t('calls.shared.currentCall')">
     <div class="call-bar">
       <button type="button" class="call-summary" @click="router.push('/phone')">
         <span class="call-pulse" aria-hidden="true" />
         <span class="call-copy">
           <strong>{{ identities.titleFor(call.peer, call.device_id) }}</strong>
-          <small>{{ identities.subtitleFor(call.peer, call.device_id) ? identities.subtitleFor(call.peer, call.device_id) + ' · ' : '' }}{{ phone.mediaMode === 'listen-only' ? '仅听 · ' : '' }}{{ phoneCallStatusLabel(call, callEnding) }} · {{ formatCallDuration(call, phone.now) }}{{ waitingCall ? ` · 第二路 ${identities.titleFor(waitingCall.peer, waitingCall.device_id)}` : '' }}</small>
+          <small>{{ identities.subtitleFor(call.peer, call.device_id) ? identities.subtitleFor(call.peer, call.device_id) + ' · ' : '' }}{{ phone.mediaMode === 'listen-only' ? t('calls.callBar.listenOnly') : '' }}{{ phoneCallStatusLabel(call, callEnding) }} · {{ formatCallDuration(call, phone.now) }}{{ waitingCall ? t('calls.callBar.secondCall', { name: identities.titleFor(waitingCall.peer, waitingCall.device_id) }) : '' }}</small>
         </span>
-        <span v-if="call.read_only" class="read-only-tag">只读</span>
+        <span v-if="call.read_only" class="read-only-tag">{{ t('calls.callBar.readOnly') }}</span>
       </button>
       <div class="call-actions">
         <button
@@ -95,7 +96,7 @@ async function sendDigit(digit: string) {
           type="button"
           class="call-action"
           :disabled="phone.mediaMode !== 'two-way'"
-          :aria-label="phone.mediaMode === 'listen-only' ? '仅听模式，对方听不到你' : phone.muted ? '取消静音' : '静音'"
+          :aria-label="phone.mediaMode === 'listen-only' ? t('calls.callBar.listenOnlyAria') : phone.muted ? t('calls.shared.unmute') : t('calls.shared.mute')"
           :aria-pressed="phone.muted"
           @click="phone.toggleMute"
         >
@@ -110,7 +111,7 @@ async function sendDigit(digit: string) {
           type="button"
           class="call-action"
           :disabled="!connected || callEnding"
-          :aria-label="call.held ? '恢复通话' : '保持通话'"
+          :aria-label="call.held ? t('calls.shared.resumeCall') : t('calls.callBar.holdCall')"
           :aria-pressed="!!call.held"
           @click="toggleHold"
         >
@@ -123,7 +124,7 @@ async function sendDigit(digit: string) {
           type="button"
           class="call-action"
           :disabled="!phone.canSendDTMF"
-          :aria-label="connected ? (keypadOpen ? '关闭拨号键盘' : '打开拨号键盘') : '接通后可发送拨号音'"
+          :aria-label="connected ? (keypadOpen ? t('calls.callBar.closeKeypad') : t('calls.callBar.openKeypad')) : t('calls.callBar.dtmfAfterConnect')"
           :aria-pressed="keypadOpen"
           @click="toggleKeypad"
         >
@@ -134,7 +135,7 @@ async function sendDigit(digit: string) {
           type="button"
           class="call-action is-danger"
           :disabled="ending || callEnding"
-          :aria-label="ending || callEnding ? '正在挂断电话' : '挂断电话'"
+          :aria-label="ending || callEnding ? t('calls.callBar.hangingUp') : t('calls.callBar.hangUpCall')"
           @click="hangup"
         >
           <el-icon><CallEnd24Regular /></el-icon>
@@ -142,7 +143,7 @@ async function sendDigit(digit: string) {
       </div>
     </div>
     <div v-if="keypadOpen && connected" class="call-bar-keypad">
-      <p aria-live="polite">发送 DTMF{{ lastDTMF ? `：${lastDTMF}` : '' }}</p>
+      <p aria-live="polite">{{ lastDTMF ? t('calls.shared.sentDtmf', { digit: lastDTMF }) : t('calls.shared.sendDtmf') }}</p>
       <PhoneDialPad :disabled="!phone.canSendDTMF" @digit="sendDigit" />
     </div>
   </aside>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed } from 'vue'
 import {
   Cellular4G24Regular,
@@ -21,9 +22,9 @@ const metrics = computed(() => presentation.value.metrics)
 const pathIsFlowing = computed(() => presentation.value.pathIsFlowing)
 
 function stageLabel(ready: boolean | undefined): string {
-  if (ready === true) return '已就绪'
-  if (ready === false) return '失败'
-  return '等待状态'
+  if (ready === true) return t('common.ready')
+  if (ready === false) return t('common.failed')
+  return t('dashboard.waitState')
 }
 </script>
 
@@ -31,7 +32,7 @@ function stageLabel(ready: boolean | undefined): string {
   <section
     class="overview-connection-stage"
     :class="presentation.tone"
-    aria-label="通话连接状态"
+    :aria-label="t('deviceOps.overviewConnectionStage.callConnectionStatus')"
   >
     <div class="overview-connection-main">
       <span class="overview-eyebrow">{{ presentation.eyebrow }}</span>
@@ -49,7 +50,7 @@ function stageLabel(ready: boolean | undefined): string {
         class="overview-service-path"
         :class="{ 'is-flowing': pathIsFlowing }"
         :style="{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }"
-        aria-label="通话服务链路"
+        :aria-label="t('deviceOps.overviewConnectionStage.callServicePath')"
       >
         <div class="overview-service-track" aria-hidden="true"><span /></div>
         <div
@@ -57,14 +58,14 @@ function stageLabel(ready: boolean | undefined): string {
           :key="stage.key"
           class="overview-service-step"
           :class="{ 'is-ready': stage.ready === true, 'is-failed': stage.ready === false }"
-          :aria-label="`${stage.key}：${stage.pending ? '待验证' : stageLabel(stage.ready)}`"
+          :aria-label="t('deviceOps.overviewConnectionStage.stageAria', { stage: stage.key, status: stage.pending ? t('deviceOps.overviewConnectionStage.pendingVerification2') : stageLabel(stage.ready) })"
         >
           <i aria-hidden="true">
             <Checkmark12Regular v-if="stage.ready === true" />
             <Dismiss12Regular v-else-if="stage.ready === false" />
             <Subtract12Regular v-else />
           </i>
-          <small>{{ stage.key }}<template v-if="stage.pending"> · 待验证</template></small>
+          <small>{{ stage.key }}<template v-if="stage.pending"> {{ t('deviceOps.overviewConnectionStage.pendingVerification') }}</template></small>
         </div>
       </div>
     </div>

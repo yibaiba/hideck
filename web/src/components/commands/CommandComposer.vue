@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, ref, watch, type Component } from 'vue'
 import type { CommandDefinition } from '../../types/commands'
 import { commandSuggestions, commandTemplate, retargetDeviceCommand } from '../../utils/commandInput'
@@ -77,14 +78,14 @@ function submit() {
 </script>
 
 <template>
-  <section class="composer" aria-label="命令输入">
-    <div class="quick-list" aria-label="后端可用快捷命令">
+  <section class="composer" :aria-label="t('commandCenter.composer.aria')">
+    <div class="quick-list" :aria-label="t('commandCenter.composer.quickAria')">
       <button
         v-for="definition in definitions"
         :key="definition.name"
         type="button"
         :class="{ dangerous: definition.dangerous }"
-        :aria-label="`${definition.summary}，命令 /${definition.name}`"
+        :aria-label="t('commandCenter.composer.quickItemAria', { summary: definition.summary, name: definition.name })"
         @click="choose(definition)"
       >
         <el-icon aria-hidden="true"><component :is="quickIcon(definition.name)" /></el-icon>
@@ -93,7 +94,7 @@ function submit() {
     </div>
 
     <Transition name="suggestions-pop">
-      <div v-if="suggestions.length" class="suggestions" role="listbox" aria-label="命令建议">
+      <div v-if="suggestions.length" class="suggestions" role="listbox" :aria-label="t('commandCenter.composer.suggestionsAria')">
         <button
           v-for="definition in suggestions"
           :key="definition.name"
@@ -111,11 +112,11 @@ function submit() {
       <el-input
         v-model="input"
         maxlength="4096"
-        placeholder="输入命令或点击上方快捷命令"
-        aria-label="输入斜杠命令"
+        :placeholder="t('commandCenter.composer.placeholder')"
+        :aria-label="t('commandCenter.composer.inputAria')"
         @keydown.enter.exact.prevent="submit"
       />
-      <el-tooltip content="执行命令" placement="top">
+      <el-tooltip :content="t('commandCenter.composer.execute')" placement="top">
         <el-button class="send-button" type="primary" :loading="busy" :disabled="!input.trim()" @click="submit">
           <el-icon><Send24Regular /></el-icon>
         </el-button>

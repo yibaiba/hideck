@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 defineProps<{ disabled?: boolean; allowPlus?: boolean; plusDisabled?: boolean }>()
 
 defineEmits<{ digit: [digit: string] }>()
@@ -13,14 +14,14 @@ const keys = [
 
 <template>
   <div class="dial-pad-group">
-    <div class="dial-pad" aria-label="电话拨号盘">
+    <div class="dial-pad" :aria-label="t('calls.dialPad.aria')">
       <button
         v-for="key in keys"
         :key="key.digit"
         type="button"
         class="dial-key"
         :disabled="disabled"
-        :aria-label="`按键 ${key.digit}${key.letters ? `，${key.letters}` : ''}`"
+        :aria-label="key.letters ? t('calls.dialPad.keyWithLetters', { digit: key.digit, letters: key.letters }) : t('calls.dialPad.key', { digit: key.digit })"
         @click="$emit('digit', key.digit)"
       >
         <span>{{ key.digit }}</span>
@@ -31,11 +32,11 @@ const keys = [
       v-if="allowPlus"
       type="button"
       class="dial-plus"
-      aria-label="输入加号，国际号码"
+      :aria-label="t('calls.dialPad.plusAria')"
       :disabled="disabled || plusDisabled"
       @click="$emit('digit', '+')"
     >
-      <span aria-hidden="true">+</span> 国际号码
+      <span aria-hidden="true">+</span> {{ t('calls.dialPad.international') }}
     </button>
   </div>
 </template>

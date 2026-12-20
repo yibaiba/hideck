@@ -7,6 +7,7 @@ import { formatDeviceTime } from '../../utils/deviceTime'
 import { smsPeerInitial, smsUnreadBadge } from '../../utils/smsPresentation'
 import EmptyState from '../EmptyState.vue'
 import ListSkeleton from '../ListSkeleton.vue'
+import { t } from '../../i18n'
 
 type SmsThreadListItem = SmsThreadVM & Readonly<{ unreadCount?: number }>
 
@@ -69,27 +70,27 @@ onUnmounted(clearLongPress)
 </script>
 
 <template>
-  <section class="sms-thread-list" aria-label="短信会话">
+  <section class="sms-thread-list" :aria-label="t('messaging.threadList.ariaLabel')">
     <header class="sms-thread-toolbar">
       <el-input
         :model-value="modelValue"
-        placeholder="搜索联系人/内容"
+        :placeholder="t('messaging.threadList.searchPlaceholder')"
         clearable
-        aria-label="搜索短信会话"
+        :aria-label="t('messaging.threadList.searchAria')"
         @update:model-value="updateSearch"
       >
         <template #prefix><el-icon><Search24Regular /></el-icon></template>
       </el-input>
-      <el-button class="sms-new-message" type="primary" aria-label="新建短信" @click="emit('newMessage')">
+      <el-button class="sms-new-message" type="primary" :aria-label="t('messaging.threadList.newMessage')" @click="emit('newMessage')">
         <el-icon><Add24Regular /></el-icon>
-        <span>新建</span>
+        <span>{{ t('messaging.threadList.new') }}</span>
       </el-button>
     </header>
 
     <ListSkeleton v-if="loading && items.length === 0" :rows="8" />
 
     <div v-else-if="items.length === 0" class="sms-thread-empty">
-      <EmptyState title="暂无会话" subtitle="等待设备收到短信或新建短信">
+      <EmptyState :title="t('messaging.threadList.emptyTitle')" :subtitle="t('messaging.threadList.emptySubtitle')">
         <template #icon><el-icon size="26"><Mail24Regular /></el-icon></template>
       </EmptyState>
     </div>
@@ -118,13 +119,13 @@ onUnmounted(clearLongPress)
           >
             <span class="sms-thread-avatar" aria-hidden="true">{{ smsPeerInitial(thread.peer) }}</span>
             <span class="sms-thread-copy">
-              <strong>{{ thread.peer || '未知联系人' }}</strong>
-              <small>{{ thread.lastMessage || '暂无短信内容' }}</small>
+              <strong>{{ thread.peer || t('messaging.threadList.unknownContact') }}</strong>
+              <small>{{ thread.lastMessage || t('messaging.threadList.noContent') }}</small>
             </span>
             <span class="sms-thread-meta">
-              <time>{{ formatDeviceTime(thread.lastTs, { fallback: '时间未知' }) }}</time>
-              <small>{{ thread.localPhone || thread.lastDeviceName || '设备未提供' }}</small>
-              <i v-if="smsUnreadBadge(thread.unreadCount || 0)" aria-label="未读消息">
+              <time>{{ formatDeviceTime(thread.lastTs, { fallback: t('messaging.threadList.unknownTime') }) }}</time>
+              <small>{{ thread.localPhone || thread.lastDeviceName || t('messaging.threadList.noDevice') }}</small>
+              <i v-if="smsUnreadBadge(thread.unreadCount || 0)" :aria-label="t('messaging.threadList.unread')">
                 {{ Math.min(smsUnreadBadge(thread.unreadCount || 0), 99) }}
               </i>
             </span>
@@ -134,8 +135,8 @@ onUnmounted(clearLongPress)
             class="sms-thread-delete"
             :class="{ 'is-loading': deletingKey === thread.key }"
             :disabled="deletingKey === thread.key"
-            :aria-label="`删除与 ${thread.peer} 的对话`"
-            title="删除对话"
+            :aria-label="t('messaging.threadList.deleteThreadAria', { peer: thread.peer })"
+            :title="t('messaging.threadList.deleteThread')"
             @click.stop="emit('delete', thread)"
           >
             <el-icon><Delete24Regular /></el-icon>

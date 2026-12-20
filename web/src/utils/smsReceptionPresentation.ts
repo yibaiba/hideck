@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { VoWiFiRuntimeState } from '../types/api'
 
 // Port-s closed or timed out while registration is up; the P-CSCF reopens it
@@ -15,14 +16,14 @@ export function smsReceptionPending(runtime?: VoWiFiRuntimeState): boolean {
 
 export function smsReceptionDetail(runtime?: VoWiFiRuntimeState): string {
   if (smsReceptionPending(runtime)) {
-    return portSAwaitingPeer(runtime) ? '端口已断，等运营商连入' : 'IMS 已注册，短信接收待验证'
+    return portSAwaitingPeer(runtime) ? t('messaging.reception.portClosedAwaiting') : t('messaging.reception.imsRegisteredPending')
   }
   if (runtime?.sms_ready && runtime.sms_ready_reason === 'IMS SMS receiver verified on registered TCP flow') {
-    return '短信接收已验证，复用注册连接'
+    return t('messaging.reception.verified')
   }
   if (runtime?.sms_ready && (runtime.sms_ready_reason === 'IMS SMS receiver ready; port-s timed out, P-CSCF reconnects on demand' ||
     runtime.sms_ready_reason === 'IMS SMS receiver ready; port-s timed out, REGISTER probing the P-CSCF')) {
-    return '端口已断，等运营商按需连入'
+    return t('messaging.reception.portClosedOnDemand')
   }
   return ''
 }
