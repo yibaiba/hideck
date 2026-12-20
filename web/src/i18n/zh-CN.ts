@@ -259,7 +259,9 @@ export const zhCN = {
     uninstalling: '正在退出并清理软件...',
     uninstalled: '软件已被卸载 / 服务已终止',
     timeFailed: '设备时间同步失败',
-    disclaimerFailed: '免责声明状态加载失败'
+    disclaimerFailed: '免责声明状态加载失败',
+    phraseMismatch: '确认文字不匹配',
+    invalidRequest: '参数错误'
   },
   health: {
     title: 'WiFi Calling 健康度',

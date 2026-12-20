@@ -7,6 +7,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -70,6 +73,59 @@ func TestAcceptDisclaimerRequiresExactConfirmationAndPersists(t *testing.T) {
 	})
 	if valid.Code != http.StatusOK || !store.accepted || store.acceptedAt.IsZero() {
 		t.Fatalf("valid status=%d accepted=%v acceptedAt=%v", valid.Code, store.accepted, store.acceptedAt)
+	}
+}
+
+func TestAcceptDisclaimerAcceptsEveryUILocalePhrase(t *testing.T) {
+	for _, phrase := range []string{"我同意并确认", "I agree and confirm"} {
+		store := &disclaimerStoreStub{}
+		server := &Server{disclaimerAcceptances: store}
+		recorder := requestDisclaimer(t, server, http.MethodPut, map[string]string{"confirmation": phrase})
+		if recorder.Code != http.StatusOK || !store.accepted {
+			t.Fatalf("phrase=%q status=%d body=%s", phrase, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestAcceptDisclaimerRejectsMismatchWithStableCode(t *testing.T) {
+	store := &disclaimerStoreStub{}
+	server := &Server{disclaimerAcceptances: store}
+	for _, body := range []map[string]string{{"confirmation": "i agree and confirm"}, {"confirmation": ""}} {
+		recorder := requestDisclaimer(t, server, http.MethodPut, body)
+		var payload map[string]string
+		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if recorder.Code != http.StatusBadRequest || payload["code"] != disclaimerConfirmationMismatchCode || store.accepted {
+			t.Fatalf("body=%v status=%d payload=%v", body, recorder.Code, payload)
+		}
+	}
+}
+
+// The accepted phrases must stay in sync with the phrase each web locale asks for.
+func TestDisclaimerPhrasesMatchWebCatalogs(t *testing.T) {
+	phrase := regexp.MustCompile(`(?s)disclaimer: \{.*?\bphrase: '([^']+)'`)
+	files, err := filepath.Glob(filepath.Join("..", "..", "web", "src", "i18n", "*.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, file := range files {
+		source, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		match := phrase.FindSubmatch(source)
+		if match == nil {
+			continue
+		}
+		checked++
+		if !isDisclaimerConfirmation(string(match[1])) {
+			t.Errorf("%s asks for %q, which the server rejects", filepath.Base(file), match[1])
+		}
+	}
+	if checked < 2 {
+		t.Fatalf("found disclaimer phrases in %d catalogs, want every locale", checked)
 	}
 }
 
