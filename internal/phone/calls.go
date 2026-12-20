@@ -27,6 +27,12 @@ func (s *Service) StartCall(request StartCallRequest) (CallView, error) {
 	if err != nil {
 		return CallView{}, err
 	}
+	return s.beginOutboundCall(request, media, reservation)
+}
+
+// beginOutboundCall dials with media the caller has already reserved and
+// releases that reservation before returning.
+func (s *Service) beginOutboundCall(request StartCallRequest, media *MediaSession, reservation *mediaReservation) (CallView, error) {
 	defer s.releaseMediaReservation(reservation)
 	request.MediaID = reservation.mediaID
 	if err := s.reserveDevice(request.DeviceID); err != nil {
@@ -94,6 +100,7 @@ func (s *Service) newOutboundCall(
 	return &activeCall{
 		view: view, record: record, owner: request.Owner, lease: request.Lease,
 		mediaID: request.MediaID, recordingBase: s.captureBase(request.DeviceID, startedAt),
+		announcement: request.announcement,
 		terminalDone: make(chan struct{}), finalizedDone: make(chan struct{}),
 	}
 }

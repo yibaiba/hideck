@@ -223,6 +223,7 @@ func (s *Service) updateAnswered(event voicehost.CallEvent) {
 	if direction == "outbound" {
 		if media := s.attachOutboundMedia(event.CallID, deviceID, mediaID); media != nil {
 			s.startMixedRecording(call, media)
+			s.startAnnouncement(call, media)
 		}
 	}
 	s.mu.RLock()
@@ -300,6 +301,10 @@ func (s *Service) finishCall(event voicehost.CallEvent) {
 	if call.autoAnswerTimer != nil {
 		call.autoAnswerTimer.Stop()
 		call.autoAnswerTimer = nil
+	}
+	if call.announcementTimer != nil {
+		call.announcementTimer.Stop()
+		call.announcementTimer = nil
 	}
 	if s.deviceCalls[call.view.DeviceID] == call.view.CallID {
 		delete(s.deviceCalls, call.view.DeviceID)
