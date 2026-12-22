@@ -129,6 +129,7 @@ declare module 'vue' {
     StatusLight: typeof import('./components/StatusLight.vue')['default']
     SwitchDark: typeof import('./components/SwitchDark.vue')['default']
     SwitchLocale: typeof import('./components/SwitchLocale.vue')['default']
+    TelegramCallSettings: typeof import('./components/settings/TelegramCallSettings.vue')['default']
     TelegramNotificationTab: typeof import('./components/settings/TelegramNotificationTab.vue')['default']
     TrafficAnalysisPanel: typeof import('./components/TrafficAnalysisPanel.vue')['default']
     WebDAVArchiveSettings: typeof import('./components/settings/WebDAVArchiveSettings.vue')['default']

@@ -1,3 +1,4 @@
+import * as telegramCall from './telegramCall'
 import * as deviceOps from './deviceOps'
 import * as esimOps from './esimOps'
 import * as calls from './calls'
@@ -11,7 +12,7 @@ import * as shell from './shell'
 
 type Catalog = Record<string, unknown>
 
-const groups = [deviceOps, esimOps, calls, settingsPage, voiceOps, commandCenter, automation, messaging, proxyOps, shell]
+const groups = [telegramCall, deviceOps, esimOps, calls, settingsPage, voiceOps, commandCenter, automation, messaging, proxyOps, shell]
 
 // Each feature group owns exactly one top-level namespace. Merging throws on a
 // collision so a group can never silently shadow another group's keys.

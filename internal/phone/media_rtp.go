@@ -88,6 +88,7 @@ func (s *MediaSession) forwardIMSRTP() {
 			}
 		case <-ticker.C:
 			packet, gap := buffer.pop()
+			var played []byte
 			switch {
 			case gap:
 				s.lost.Add(1)
@@ -95,8 +96,9 @@ func (s *MediaSession) forwardIMSRTP() {
 			case packet == nil:
 				clock.idle()
 			default:
-				s.writeBrowserRTP(packet, &clock)
+				played = s.writeBrowserRTP(packet, &clock)
 			}
+			s.deliverHeadlessFrame(played)
 		case <-s.closed:
 			return
 		}
@@ -197,10 +199,12 @@ func (c *browserRTPClock) idle() {
 	}
 }
 
-func (s *MediaSession) writeBrowserRTP(packet *rtp.Packet, clock *browserRTPClock) {
+// writeBrowserRTP plays one far-end packet. It returns the frame as PCMU when
+// it was decoded, so a headless session can hand it to its PCM consumer.
+func (s *MediaSession) writeBrowserRTP(packet *rtp.Packet, clock *browserRTPClock) []byte {
 	endpoint, codec, ok := s.endpoint()
 	if !ok {
-		return
+		return nil
 	}
 	payloadBytes := len(packet.Payload)
 	payload, err := imsPayloadForBrowser(packet.Payload, endpoint, codec)
@@ -210,13 +214,13 @@ func (s *MediaSession) writeBrowserRTP(packet *rtp.Packet, clock *browserRTPCloc
 		}
 		s.lost.Add(1)
 		clock.skip()
-		return
+		return nil
 	}
 	packet.Payload = payload
 	s.recordMixedFrame(mixFromIMS, payload)
 	if s.track == nil {
 		s.fromIMS.Add(1)
-		return
+		return payload
 	}
 	packet.PayloadType = pcmPayloadType
 	packet.Timestamp = scaleTimestamp(packet.Timestamp, endpoint.ClockRate, browserClockRate)
@@ -224,6 +228,7 @@ func (s *MediaSession) writeBrowserRTP(packet *rtp.Packet, clock *browserRTPCloc
 	if err := s.track.WriteRTP(packet); err == nil {
 		s.fromIMS.Add(1)
 	}
+	return payload
 }
 
 func (s *MediaSession) recordMixedFrame(direction mixDirection, payload []byte) {

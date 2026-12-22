@@ -14,10 +14,17 @@ repository or on unavailable upstream release binaries.
 | `third_party/qqbot` | `https://github.com/iniwex5/qqbot` | module cache `v1.0.1` | MIT |
 | `third_party/quectel-qmi-go` | `https://github.com/iniwex5/quectel-qmi-go` | `aaada14395c19ee4c8b4b15a373f41bd2ed14cf0` (`v0.6.0`) | MIT |
 | `third_party/vowifi-go` | `https://github.com/boa-z/vowifi-go` | `23459976796fb43b024c479b19b6edf8baf379d4` | AGPL-3.0 |
+| `internal/tgcall/calls` | `https://github.com/gotd/td` (`telegram/calls`) | module cache `v0.180.0` | MIT |
 
 The PC/SC reader backend dynamically loads `github.com/ebitengine/purego`
 (`v0.10.2`, Apache-2.0) to call the platform WinSCard/PCSC-Lite API without
 requiring CGO.
+
+Call forwarding to Telegram uses `github.com/gotd/td` (`v0.180.0`, MIT) as its
+MTProto client and `github.com/pion/opus` (`v0.2.0`, MIT) as its Opus codec.
+`internal/tgcall/calls` keeps the gotd license in
+`internal/tgcall/calls/LICENSE.gotd`; its package documentation lists what was
+changed.
 
 The original `github.com/iniwex5/vowifi-go v1.1.2` module was not publicly
 accessible at the time this integration tree was assembled. The replacement
