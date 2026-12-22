@@ -39,11 +39,11 @@ const simservsRequest = createLatestRequestGate()
 const pageError = computed(() => listError.value || loadError.value)
 const canSave = computed(() => !!deviceId.value && !!doc.value && !loading.value && !saving.value)
 const identityLabel = computed(() => maskUtIdentity(doc.value?.xui))
-const documentVersion = computed(() => doc.value?.etag || '无')
-const emptyTitle = computed(() => managedCount.value ? '没有使用 WiFi calling 的设备' : '暂无设备')
+const documentVersion = computed(() => doc.value?.etag || t('common.none'))
+const emptyTitle = computed(() => managedCount.value ? t('voiceOps.ut.emptyNoWifiCalling') : t('voiceOps.ut.emptyNoDevices'))
 const emptySubtitle = computed(() => managedCount.value
-  ? '呼叫设置只对已开启 WiFi calling 的设备有效，未开启的不会出现在这里'
-  : '接入模组并开启 WiFi calling 后才能读取网络上的呼叫设置')
+  ? t('voiceOps.ut.emptyNoWifiCallingHint')
+  : t('voiceOps.ut.emptyNoDevicesHint'))
 
 onMounted(() => {
   void loadDevices()
@@ -107,9 +107,9 @@ async function loadSimservs() {
 
 function maskUtIdentity(xui?: string) {
   const value = (xui || '').trim()
-  if (!value) return '未注册'
+  if (!value) return t('voiceOps.ut.unregistered')
   const at = value.lastIndexOf('@')
-  if (at <= 4) return '已注册'
+  if (at <= 4) return t('voiceOps.ut.registered')
   return value.slice(0, 4) + '***' + value.slice(at)
 }
 
@@ -133,7 +133,7 @@ async function save(kind: string, payload: Record<string, unknown>) {
     return
   }
   applyDoc(result.data)
-  ElMessage.success('已按网络返回更新')
+  ElMessage.success(t('voiceOps.ut.updated'))
 }
 </script>
 
@@ -143,7 +143,7 @@ async function save(kind: string, payload: Record<string, unknown>) {
       <template #actions>
         <el-button :loading="loading" :disabled="loading" @click="retry">
           <el-icon v-if="!loading"><ArrowClockwise24Regular /></el-icon>
-          刷新
+          {{ t('common.refresh') }}
         </el-button>
       </template>
     </PageHeader>
@@ -151,15 +151,15 @@ async function save(kind: string, payload: Record<string, unknown>) {
     <section class="ut-workspace ui-card ui-workspace-glow">
       <header class="ut-toolbar">
         <div class="ut-device">
-          <label for="ut-device">设备</label>
+          <label for="ut-device">{{ t('voiceOps.ut.device') }}</label>
           <el-select
             id="ut-device"
             v-model="deviceId"
-            aria-label="呼叫设置设备"
-            placeholder="选择设备"
+            :aria-label="t('voiceOps.ut.deviceAria')"
+            :placeholder="t('voiceOps.ut.selectDevice')"
             :disabled="!devices.length || loading"
           >
-            <el-option v-if="!devices.length" label="无可用设备" value="" />
+            <el-option v-if="!devices.length" :label="t('voiceOps.ut.noDevices')" value="" />
             <el-option
               v-for="device in devices"
               :key="device.id"
@@ -169,20 +169,20 @@ async function save(kind: string, payload: Record<string, unknown>) {
           </el-select>
         </div>
         <div class="ut-facts">
-          <span class="ut-fact">IMS 身份 <strong>{{ identityLabel }}</strong></span>
-          <span class="ut-fact">文档版本 <strong>{{ documentVersion }}</strong></span>
+          <span class="ut-fact">{{ t('voiceOps.ut.imsIdentity') }} <strong>{{ identityLabel }}</strong></span>
+          <span class="ut-fact">{{ t('voiceOps.ut.documentVersion') }} <strong>{{ documentVersion }}</strong></span>
         </div>
       </header>
 
       <ErrorState
         v-if="pageError"
         class="ut-alert"
-        title="呼叫设置不可用"
+        :title="t('voiceOps.ut.unavailable')"
         :message="pageError.message"
         :status-code="pageError.status"
         :request-method="pageError.method"
         :request-url="pageError.url"
-        retry-text="重试"
+        :retry-text="t('common.retry')"
         @retry="retry"
       />
 
@@ -197,7 +197,7 @@ async function save(kind: string, payload: Record<string, unknown>) {
         </template>
       </EmptyState>
 
-      <p v-else-if="loading && !doc" class="ut-loading">正在读取网络上的呼叫设置…</p>
+      <p v-else-if="loading && !doc" class="ut-loading">{{ t('voiceOps.ut.loading') }}</p>
 
       <div v-show="devices.length" class="ut-panels">
         <section class="ut-panel" aria-labelledby="ut-cdiv-title">
@@ -206,22 +206,22 @@ async function save(kind: string, payload: Record<string, unknown>) {
               <el-icon size="22"><CallForward24Regular /></el-icon>
             </div>
             <div>
-              <h2 id="ut-cdiv-title">呼叫前转</h2>
-              <p>把来电转到指定号码</p>
+              <h2 id="ut-cdiv-title">{{ t('voiceOps.ut.forwarding.title') }}</h2>
+              <p>{{ t('voiceOps.ut.forwarding.description') }}</p>
             </div>
           </header>
           <div class="ut-setting-list">
             <div class="ut-setting-row" :class="{ 'is-active': diversionActive }">
               <span>
-                <strong>无条件前转</strong>
-                <small>所有来电都转到下面的号码</small>
+                <strong>{{ t('voiceOps.ut.forwarding.unconditional') }}</strong>
+                <small>{{ t('voiceOps.ut.forwarding.unconditionalHint') }}</small>
               </span>
-              <el-switch v-model="diversionActive" :disabled="!canSave" aria-label="无条件前转" />
+              <el-switch v-model="diversionActive" :disabled="!canSave" :aria-label="t('voiceOps.ut.forwarding.unconditional')" />
             </div>
             <div class="ut-setting-row">
               <span>
-                <strong>前转号码</strong>
-                <small>使用 tel:+ 国际格式</small>
+                <strong>{{ t('voiceOps.ut.forwarding.target') }}</strong>
+                <small>{{ t('voiceOps.ut.forwarding.targetHint') }}</small>
               </span>
               <div class="ut-field-control">
                 <el-input
@@ -234,10 +234,10 @@ async function save(kind: string, payload: Record<string, unknown>) {
             </div>
           </div>
           <footer class="ut-panel-footer">
-            <small>保存后由运营商网络生效</small>
+            <small>{{ t('voiceOps.ut.forwarding.footer') }}</small>
             <el-button type="primary" class="!border-0" :loading="saving === 'cdiv'" :disabled="!canSave" @click="save('cdiv', { communication_diversion: { active: diversionActive, target: diversionTarget } })">
               <el-icon v-if="saving !== 'cdiv'"><Save24Regular /></el-icon>
-              {{ saving === 'cdiv' ? '保存中…' : '保存前转' }}
+              {{ saving === 'cdiv' ? t('voiceOps.ut.saving') : t('voiceOps.ut.forwarding.save') }}
             </el-button>
           </footer>
         </section>
@@ -248,31 +248,31 @@ async function save(kind: string, payload: Record<string, unknown>) {
               <el-icon size="22"><EyeOff24Regular /></el-icon>
             </div>
             <div>
-              <h2 id="ut-oir-title">主叫号码显示</h2>
-              <p>对方是否看到你的号码</p>
+              <h2 id="ut-oir-title">{{ t('voiceOps.ut.callerId.title') }}</h2>
+              <p>{{ t('voiceOps.ut.callerId.description') }}</p>
             </div>
           </header>
           <div class="ut-setting-list">
             <div class="ut-setting-row" :class="{ 'is-active': restrictionActive }">
               <span>
-                <strong>启用主叫限制</strong>
-                <small>打开后可隐藏主叫号码</small>
+                <strong>{{ t('voiceOps.ut.callerId.enable') }}</strong>
+                <small>{{ t('voiceOps.ut.callerId.enableHint') }}</small>
               </span>
-              <el-switch v-model="restrictionActive" :disabled="!canSave" aria-label="启用主叫限制" />
+              <el-switch v-model="restrictionActive" :disabled="!canSave" :aria-label="t('voiceOps.ut.callerId.enable')" />
             </div>
             <div class="ut-setting-row" :class="{ 'is-active': restrictionOn }">
               <span>
-                <strong>默认隐藏号码</strong>
-                <small>限制呈现时对端看不到来电号码</small>
+                <strong>{{ t('voiceOps.ut.callerId.hideByDefault') }}</strong>
+                <small>{{ t('voiceOps.ut.callerId.hideByDefaultHint') }}</small>
               </span>
-              <el-switch v-model="restrictionOn" :disabled="!canSave" aria-label="默认隐藏号码" />
+              <el-switch v-model="restrictionOn" :disabled="!canSave" :aria-label="t('voiceOps.ut.callerId.hideByDefault')" />
             </div>
           </div>
           <footer class="ut-panel-footer">
-            <small>一次只改这一项</small>
+            <small>{{ t('voiceOps.ut.callerId.footer') }}</small>
             <el-button type="primary" class="!border-0" :loading="saving === 'oir'" :disabled="!canSave" @click="save('oir', { identity_restriction: { active: restrictionActive, restricted: restrictionOn } })">
               <el-icon v-if="saving !== 'oir'"><Save24Regular /></el-icon>
-              {{ saving === 'oir' ? '保存中…' : '保存号码显示' }}
+              {{ saving === 'oir' ? t('voiceOps.ut.saving') : t('voiceOps.ut.callerId.save') }}
             </el-button>
           </footer>
         </section>
@@ -283,32 +283,32 @@ async function save(kind: string, payload: Record<string, unknown>) {
               <el-icon size="22"><CallProhibited24Regular /></el-icon>
             </div>
             <div>
-              <h2 id="ut-barring-title">呼叫限制</h2>
-              <p>分别限制呼入或呼出</p>
+              <h2 id="ut-barring-title">{{ t('voiceOps.ut.barring.title') }}</h2>
+              <p>{{ t('voiceOps.ut.barring.description') }}</p>
             </div>
           </header>
           <div class="ut-setting-list">
             <div class="ut-setting-row" :class="{ 'is-active': incomingBarring }">
               <span>
-                <strong>限制呼入</strong>
-                <small>打开后不再接通来电</small>
+                <strong>{{ t('voiceOps.ut.barring.incoming') }}</strong>
+                <small>{{ t('voiceOps.ut.barring.incomingHint') }}</small>
               </span>
               <div class="ut-inline-action">
-                <el-switch v-model="incomingBarring" :disabled="!canSave" aria-label="限制呼入" />
+                <el-switch v-model="incomingBarring" :disabled="!canSave" :aria-label="t('voiceOps.ut.barring.incoming')" />
                 <el-button type="primary" class="!border-0" :loading="saving === 'icb'" :disabled="!canSave" @click="save('icb', { incoming_barring: { active: incomingBarring } })">
-                  {{ saving === 'icb' ? '保存中…' : '保存呼入' }}
+                  {{ saving === 'icb' ? t('voiceOps.ut.saving') : t('voiceOps.ut.barring.saveIncoming') }}
                 </el-button>
               </div>
             </div>
             <div class="ut-setting-row" :class="{ 'is-active': outgoingBarring }">
               <span>
-                <strong>限制呼出</strong>
-                <small>打开后不能再拨出电话</small>
+                <strong>{{ t('voiceOps.ut.barring.outgoing') }}</strong>
+                <small>{{ t('voiceOps.ut.barring.outgoingHint') }}</small>
               </span>
               <div class="ut-inline-action">
-                <el-switch v-model="outgoingBarring" :disabled="!canSave" aria-label="限制呼出" />
+                <el-switch v-model="outgoingBarring" :disabled="!canSave" :aria-label="t('voiceOps.ut.barring.outgoing')" />
                 <el-button type="primary" class="!border-0" :loading="saving === 'ocb'" :disabled="!canSave" @click="save('ocb', { outgoing_barring: { active: outgoingBarring } })">
-                  {{ saving === 'ocb' ? '保存中…' : '保存呼出' }}
+                  {{ saving === 'ocb' ? t('voiceOps.ut.saving') : t('voiceOps.ut.barring.saveOutgoing') }}
                 </el-button>
               </div>
             </div>

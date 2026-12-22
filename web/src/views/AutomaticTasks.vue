@@ -47,7 +47,7 @@ async function loadTasks(silent = false): Promise<boolean> {
   const result = await automationService.list()
   if (!silent) loading.value = false
   if (!result.ok) {
-    tasksError.value = result.error.message || '自动任务加载失败'
+    tasksError.value = result.error.message || t('automation.page.loadFailed')
     if (!silent) ElMessage.error(tasksError.value)
     return false
   }
@@ -61,7 +61,7 @@ async function loadTasks(silent = false): Promise<boolean> {
 async function loadDevices() {
   const result = await devicesService.listManaged()
   if (!result.ok) {
-    ElMessage.error(result.error.message || '设备列表加载失败')
+    ElMessage.error(result.error.message || t('automation.page.devicesLoadFailed'))
     return
   }
   devices.value = result.data.devices
@@ -106,12 +106,12 @@ async function saveTask(input: AutomaticTaskInput) {
     : await automationService.create(input)
   saving.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '自动任务保存失败')
+    ElMessage.error(result.error.message || t('automation.page.saveFailed'))
     return
   }
   dialogOpen.value = false
   selectedTaskId.value = result.data.id
-  ElMessage.success(updatingTask ? '自动任务已更新' : '自动任务已创建')
+  ElMessage.success(updatingTask ? t('automation.page.updated') : t('automation.page.created'))
   await loadTasks(true)
 }
 
@@ -121,7 +121,7 @@ async function toggleTask(task: AutomaticTask, enabled: boolean) {
   const result = await automationService.update(task.id, taskToInput(task, { enabled }))
   togglingTaskId.value = null
   if (!result.ok) {
-    ElMessage.error(result.error.message || '任务状态更新失败')
+    ElMessage.error(result.error.message || t('automation.page.toggleFailed'))
     return
   }
   Object.assign(task, result.data)
@@ -133,29 +133,29 @@ async function runNow(task: AutomaticTask) {
   const result = await automationService.runNow(task.id)
   runningTaskId.value = null
   if (!result.ok) {
-    ElMessage.error(result.error.message || '任务排队失败')
+    ElMessage.error(result.error.message || t('automation.page.queueFailed'))
     return
   }
-  ElMessage.success('任务已进入设备执行队列')
+  ElMessage.success(t('automation.page.queued'))
   openHistory(task)
 }
 
 async function removeTask(task: AutomaticTask) {
   if (rowBusy(task.id)) return
-  const confirmed = await ElMessageBox.confirm(`删除自动任务“${task.name}”？运行记录也会一并删除。`, '删除自动任务', {
-    confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning'
+  const confirmed = await ElMessageBox.confirm(t('automation.page.deleteConfirm', { name: task.name }), t('automation.page.deleteTitle'), {
+    confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning'
   }).then(() => true).catch(() => false)
   if (!confirmed) return
   deletingTaskId.value = task.id
   const result = await automationService.remove(task.id)
   deletingTaskId.value = null
   if (!result.ok) {
-    ElMessage.error(result.error.message || '自动任务删除失败')
+    ElMessage.error(result.error.message || t('automation.page.deleteFailed'))
     return
   }
   tasks.value = tasks.value.filter((item) => item.id !== task.id)
   syncSelection()
-  ElMessage.success('自动任务已删除')
+  ElMessage.success(t('automation.page.deleted'))
 }
 
 function openHistory(task: AutomaticTask) {
@@ -185,16 +185,16 @@ function taskToInput(task: AutomaticTask, overrides: Partial<AutomaticTaskInput>
   <div class="app-page automation-page">
     <header class="page-heading">
       <div>
-        <span>HIDECK / AUTOMATION</span>
+        <span>{{ t('automation.display.page') }}</span>
         <h1>{{ t('tasks.title') }}</h1>
-        <p>定时执行短信、通话与公网 IP 任务</p>
+        <p>{{ t('automation.page.subtitle') }}</p>
       </div>
       <div class="heading-actions">
         <el-button :loading="loading" :disabled="loading" @click="loadTasks()">
-          <el-icon v-if="!loading"><ArrowClockwise24Regular /></el-icon>刷新
+          <el-icon v-if="!loading"><ArrowClockwise24Regular /></el-icon>{{ t('common.refresh') }}
         </el-button>
         <el-button type="primary" @click="openCreate">
-          <el-icon><Add24Regular /></el-icon>新建任务
+          <el-icon><Add24Regular /></el-icon>{{ t('automation.page.newTask') }}
         </el-button>
       </div>
     </header>

@@ -1,3 +1,7 @@
+<script setup lang="ts">
+import { t } from '../i18n'
+</script>
+
 <template>
   <div class="ui-card p-6 overflow-hidden relative">
     <div class="shimmer-mask"></div>
@@ -33,7 +37,7 @@
       </div>
     </div>
 
-    <div class="mt-5 text-xs text-[var(--ui-muted)] tracking-wide">正在加载设备...</div>
+    <div class="mt-5 text-xs text-[var(--ui-muted)] tracking-wide">{{ t('deviceOps.deviceDetailLoading.loadingDevice') }}</div>
   </div>
 </template>
 

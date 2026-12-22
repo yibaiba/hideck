@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, watch } from 'vue'
 import type { DeviceConfigDTO, DiscoveredDevice } from '../types/api'
 import { isWwanQmiControlPath } from '../utils/deviceBackend'
@@ -95,15 +96,15 @@ watch(
   <el-dialog
     :model-value="modelValue"
     @update:model-value="handleDialogModelUpdate"
-    title="添加设备配置"
+    :title="t('deviceOps.addDialog.addDeviceConfiguration')"
     width="min(720px, 92vw)"
     class="glass-modal add-device-dialog"
   >
-    <p class="add-device-hint">选择一个未配置设备，系统会填入 ID、端口和识别信息。</p>
+    <p class="add-device-hint">{{ t('deviceOps.addDialog.selectAnUnconfiguredDeviceTo') }}</p>
     <div class="add-device-list">
       <div v-if="discovering" class="add-device-empty">
         <el-icon class="is-loading" size="28"><ArrowSync24Regular /></el-icon>
-        <span>正在探测设备...</span>
+        <span>{{ t('deviceOps.addDialog.discoveringDevices') }}</span>
       </div>
       <template v-else>
         <button
@@ -124,18 +125,18 @@ watch(
           </div>
           <div class="add-device-option-meta">
             <template v-if="d.hardware_kind === 'pcsc'">
-              卡片: {{ d.card_present ? '已插入' : '未插入' }} · ATR: {{ d.atr || '--' }} · USB: {{ d.usb_path || '--' }}
+              {{ t('deviceOps.addDialog.card') }} {{ d.card_present ? t('deviceOps.addDialog.inserted') : t('deviceOps.addDialog.notInserted') }} · ATR: {{ d.atr || '--' }} · USB: {{ d.usb_path || '--' }}
             </template>
             <template v-else>
               {{ d.control_path }} · AT: {{ d.at_port || '--' }} · IMEI: {{ d.imei || '--' }} · USB: {{ d.usb_path || '--' }}
             </template>
           </div>
           <div v-if="d.degraded" class="add-device-option-warn">
-            {{ d.hardware_kind === 'pcsc' ? '读卡器内没有可用卡片，暂不可添加。' : '无法读取 IMEI（控制口可能挂死），请稍后重试。' }}
+            {{ d.hardware_kind === 'pcsc' ? t('deviceOps.addDialog.noUsableCardInThe') : t('deviceOps.addDialog.couldNotReadTheImei') }}
           </div>
         </button>
         <div v-if="unconfiguredDiscovered.length === 0" class="add-device-empty">
-          暂无可添加设备
+          {{ t('deviceOps.addDialog.noDevicesAvailableToAdd') }}
         </div>
       </template>
     </div>
@@ -143,44 +144,44 @@ watch(
     <div class="add-device-grid">
       <label class="add-device-field">
         <span>ID</span>
-        <el-input v-model="addConfig.id" placeholder="例如 wwan0" />
+        <el-input v-model="addConfig.id" :placeholder="t('deviceOps.addDialog.forExampleWwan0')" />
       </label>
       <label v-if="isPCSCBackendOnly" class="add-device-field">
-        <span>SIM PIN 环境变量名</span>
-        <el-input v-model="addConfig.sim_pin_env" placeholder="例如 HIDECK_SIM_PIN_READER1" />
+        <span>{{ t('deviceOps.addDialog.simPinEnvironmentVariableName') }}</span>
+        <el-input v-model="addConfig.sim_pin_env" :placeholder="t('deviceOps.addDialog.forExampleHideckSimPin')" />
       </label>
       <label class="add-device-field">
-        <span>名称</span>
-        <el-input v-model="addConfig.name" placeholder="显示名称（可选）" />
+        <span>{{ t('deviceOps.addDialog.name') }}</span>
+        <el-input v-model="addConfig.name" :placeholder="t('deviceOps.addDialog.displayNameOptional')" />
       </label>
       <label v-if="!isPCSCBackendOnly" class="add-device-field">
-        <span>IMEI 绑定</span>
-        <el-input v-model="addConfig.modem_imei" disabled placeholder="选中设备后自动填入" />
+        <span>{{ t('deviceOps.addDialog.imeiBinding') }}</span>
+        <el-input v-model="addConfig.modem_imei" disabled :placeholder="t('deviceOps.addDialog.filledInWhenYouSelect')" />
       </label>
       <label class="add-device-field">
-        <span>USB 路径</span>
+        <span>{{ t('deviceOps.addDialog.usbPath') }}</span>
         <el-input v-model="addConfig.usb_path" disabled />
       </label>
       <label v-if="!isPCSCBackendOnly" class="add-device-field">
-        <span>网卡接口</span>
+        <span>{{ t('deviceOps.addDialog.networkInterface') }}</span>
         <el-input v-model="addConfig.interface" disabled />
       </label>
       <label v-if="!isPCSCBackendOnly" class="add-device-field">
-        <span>AT 端口</span>
+        <span>{{ t('deviceOps.addDialog.atPort') }}</span>
         <el-input v-model="addConfig.at_port" disabled />
       </label>
       <label class="add-device-field">
-        <span>控制设备</span>
+        <span>{{ t('deviceOps.addDialog.controlDevice') }}</span>
         <el-input v-model="addConfig.control_device" disabled />
       </label>
       <div class="add-device-field add-device-backend">
-        <span>设备后端模式</span>
+        <span>{{ t('deviceOps.addDialog.deviceBackendMode') }}</span>
         <div class="add-device-backend-row">
           <small>
-            {{ isPCSCBackendOnly ? '固定 PC/SC，无蜂窝射频'
-               : (isQMIBackendOnly ? '固定 QMI，AT 口仅用于终端'
-               : (isMBIMBackendOnly ? '固定 MBIM，AT 口仅用于终端'
-               : 'AT=串口 / QMI=纯 QMI')) }}
+            {{ isPCSCBackendOnly ? t('deviceOps.addDialog.pcScOnlyNoCellular')
+               : (isQMIBackendOnly ? t('deviceOps.addDialog.qmiOnlyTheAtPort')
+               : (isMBIMBackendOnly ? t('deviceOps.addDialog.mbimOnlyTheAtPort')
+               : t('deviceOps.addDialog.atSerialQmiQmiOnly'))) }}
           </small>
           <el-select
             v-model="addConfig.device_backend"
@@ -199,10 +200,10 @@ watch(
 
     <template #footer>
       <div class="add-device-footer">
-        <el-button @click="closeDialog" class="ui-button-plain">取消</el-button>
+        <el-button @click="closeDialog" class="ui-button-plain">{{ t('common.cancel') }}</el-button>
         <el-button type="primary" :loading="addSaving" @click="emit('save')" class="!border-0">
           <el-icon><Save24Regular /></el-icon>
-          保存
+          {{ t('common.save') }}
         </el-button>
       </div>
     </template>

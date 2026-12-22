@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { NotificationQRSession } from '../services/notification-onboarding'
 
 export type NotificationQRTone = 'neutral' | 'active' | 'success' | 'warning' | 'danger'
@@ -12,14 +13,14 @@ export function notificationQRPresentation(
   connected: boolean
 ): NotificationQRPresentation {
   if (!session) {
-    return connected ? { label: '已配置', tone: 'success' } : { label: '未连接', tone: 'neutral' }
+    return connected ? { label: t('settingsPage.qr.configured'), tone: 'success' } : { label: t('settingsPage.qr.disconnected'), tone: 'neutral' }
   }
-  if (session.status === 'wait') return { label: '等待扫码', tone: 'active' }
-  if (session.status === 'scaned') return { label: '已扫码，等待确认', tone: 'active' }
-  if (session.status === 'expired') return { label: '二维码已过期', tone: 'warning' }
-  if (session.status === 'error') return { label: '连接失败', tone: 'danger' }
-  if (session.applied) return { label: '已连接', tone: 'success' }
-  return { label: '凭证待应用', tone: 'warning' }
+  if (session.status === 'wait') return { label: t('settingsPage.qr.awaitingScan'), tone: 'active' }
+  if (session.status === 'scaned') return { label: t('settingsPage.qr.awaitingConfirmation'), tone: 'active' }
+  if (session.status === 'expired') return { label: t('settingsPage.qr.expired'), tone: 'warning' }
+  if (session.status === 'error') return { label: t('settingsPage.qr.failed'), tone: 'danger' }
+  if (session.applied) return { label: t('common.connected'), tone: 'success' }
+  return { label: t('settingsPage.qr.pendingCredentials'), tone: 'warning' }
 }
 
 export function shouldShowQRActivateHint(

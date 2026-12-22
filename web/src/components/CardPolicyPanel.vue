@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onMounted, toRef } from 'vue'
 import { Sim24Regular } from '@vicons/fluent'
 import { Loading } from '@element-plus/icons-vue'
@@ -43,7 +44,7 @@ const mirror = computed<PolicyMirror | null>(() =>
 
 const { ipVersion, apn, vowifiUpstreamProxyID, localPhoneOverride, mwiMode, pending: fieldPending, error: fieldError, errorCode: fieldErrorCode, errorField, saveIPVersion, saveAPN, saveVowifiUpstreamProxy, saveLocalPhoneOverride, saveMWIMode, redetectMWI } =
   useCardPolicyFields(toRef(props, 'policy'), async (patch) => {
-    if (!props.iccid) return { ok: false, error: { message: 'SIM 身份未就绪' } }
+    if (!props.iccid) return { ok: false, error: { message: t('esimOps.cardPolicyPanel.simIdentityNotReady') } }
     const r = await cardsService.putPolicy(props.iccid, patch)
     // A proxy change or MWI redetect answers 202 while WiFi calling reconnects;
     // a saved-but-not-applied error is told here too, as the reload that
@@ -135,37 +136,37 @@ const {
 
 const sourceLabel = computed(() => {
   if (!props.policy) return ''
-  return props.policy.source === 'user' ? '手动设置' : '自动默认'
+  return props.policy.source === 'user' ? t('esimOps.cardPolicyPanel.manualSetting') : t('esimOps.cardPolicyPanel.automaticDefault')
 })
 
 const policyStatus = computed(() => {
   if (fieldError.value || networkFailed.value || vowifiFailed.value || airplaneFailed.value) {
-    return { tone: 'is-error', label: '部分设置未生效' }
+    return { tone: 'is-error', label: t('esimOps.cardPolicyPanel.someSettingsWereNotApplied') }
   }
   if (fieldPending.value || networkPending.value || vowifiPending.value || airplanePending.value) {
-    return { tone: 'is-pending', label: '正在同步' }
+    return { tone: 'is-pending', label: t('esimOps.cardPolicyPanel.syncing') }
   }
-  return { tone: 'is-saved', label: props.policy ? '已同步' : '等待策略' }
+  return { tone: 'is-saved', label: props.policy ? t('esimOps.cardPolicyPanel.synced') : t('esimOps.cardPolicyPanel.waitingForPolicy') }
 })
 
 const policyProjection = computed(() => [
-  `飞行 ${radioMode.value === 'airplane' ? '开启' : '关闭'}`,
-  `网络 ${local.value.network_enabled ? '开启' : '关闭'}`,
-  `通话 ${phoneModeLabel(local.value.phone_mode)}${local.value.vowifi_enabled ? '开启' : '关闭'}`,
+  t('esimOps.cardPolicyPanel.airplaneMode2', { state: radioMode.value === 'airplane' ? t('esimOps.cardPolicyPanel.on') : t('esimOps.cardPolicyPanel.off') }),
+  t('esimOps.cardPolicyPanel.network2', { state: local.value.network_enabled ? t('esimOps.cardPolicyPanel.on') : t('esimOps.cardPolicyPanel.off') }),
+  t('esimOps.cardPolicyPanel.calling', { mode: phoneModeLabel(local.value.phone_mode), service: local.value.vowifi_enabled ? t('esimOps.cardPolicyPanel.on') : t('esimOps.cardPolicyPanel.off') }),
   `IP ${ipVersion.value.toUpperCase()}`
 ].join(' · '))
 
 const airplaneHint = computed(() => {
   if (rfLocked.value) {
-    return '这张 Lebara UK 分享卡不能关飞行或开网络，驻国内网会切到 20404，WiFi calling 会废'
+    return t('esimOps.cardPolicyPanel.thisSharedLebaraUkSim')
   }
   if (wifiCallingLocksRadio.value) {
-    return 'WiFi calling 占用射频，飞行已锁定。改成蜂窝/VoLTE或关掉电话后才能注册运营商'
+    return t('esimOps.cardPolicyPanel.wifiCallingIsUsingThe')
   }
   if (radioMode.value === 'airplane') {
-    return '开启后关射频和流量，不再注册运营商'
+    return t('esimOps.cardPolicyPanel.turningThisOnDisablesThe')
   }
-  return '关闭后会注册运营商；网络开关只控制流量'
+  return t('esimOps.cardPolicyPanel.turningThisOffRegistersWith')
 })
 </script>
 
@@ -176,22 +177,22 @@ const airplaneHint = computed(() => {
         <el-icon><Sim24Regular /></el-icon>
       </div>
       <div>
-        <span>SIM POLICY</span>
-        <h2>卡策略</h2>
-        <p>网络和 VoWiFi 设置跟随当前 SIM 卡，修改后通过真实设备与策略接口生效</p>
+        <span>{{ t('esimOps.cardPolicyPanel.policyEyebrow') }}</span>
+        <h2>{{ t('devices.policy') }}</h2>
+        <p>{{ t('esimOps.cardPolicyPanel.networkAndVoWiFiSettingsFollow') }}</p>
       </div>
     </header>
 
     <!-- 无 ICCID 提示 -->
     <div v-show="!iccid" class="policy-empty-state ui-panel-muted">
       <el-icon><Sim24Regular /></el-icon>
-      <strong>SIM 身份未就绪</strong>
-      <span>设备尚未识别到 ICCID，策略不可操作</span>
+      <strong>{{ t('esimOps.cardPolicyPanel.simIdentityNotReady') }}</strong>
+      <span>{{ t('esimOps.cardPolicyPanel.noIccidHasBeenDetected') }}</span>
     </div>
 
     <!-- 离线提示（有 ICCID 但设备离线） -->
     <div v-show="iccid && !deviceOnline" class="mb-3 px-3 py-2 rounded-[var(--ui-radius-lg)] bg-yellow-50 dark:bg-yellow-900/20 text-xs text-yellow-700 dark:text-yellow-300">
-      设备离线，运行模式开关已禁用；IP 版本和 APN 仍可保存
+      {{ t('esimOps.cardPolicyPanel.deviceOfflineRuntimeSwitchesAre') }}
     </div>
 
     <!-- 用 v-show 让 el-switch 始终挂载，避免 element-plus 2.13 在挂载前访问未就绪 input 而崩溃 -->
@@ -199,7 +200,7 @@ const airplaneHint = computed(() => {
       <!-- ICCID + 来源 -->
       <div class="policy-card-status">
         <div>
-          <span>当前卡 ICCID</span>
+          <span>{{ t('esimOps.cardPolicyPanel.currentSimIccid') }}</span>
           <strong>{{ iccid }}</strong>
         </div>
         <div class="policy-status-meta">
@@ -210,7 +211,7 @@ const airplaneHint = computed(() => {
 
       <div class="policy-setting-list">
         <div class="policy-setting-row">
-          <span><strong>IP 版本</strong><small>修改后自动保存，下次开启网络时生效</small></span>
+          <span><strong>{{ t('esimOps.cardPolicyPanel.ipVersion') }}</strong><small>{{ t('esimOps.cardPolicyPanel.savedAutomaticallyAndAppliedThe') }}</small></span>
           <div class="policy-field-control">
           <el-select
             v-model="ipVersion"
@@ -220,58 +221,58 @@ const airplaneHint = computed(() => {
           >
             <el-option label="IPv4" value="v4" />
             <el-option label="IPv6" value="v6" />
-            <el-option label="IPv4 + IPv6（双栈）" value="v4v6" />
+            <el-option :label="t('esimOps.cardPolicyPanel.ipv4IPv6DualStack')" value="v4v6" />
           </el-select>
-          <small v-if="fieldPending === 'ip_version'">正在保存...</small>
+          <small v-if="fieldPending === 'ip_version'">{{ t('esimOps.cardPolicyPanel.saving') }}</small>
           <div v-if="fieldError && errorField === 'ip_version'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-            {{ fieldError }}，请重试
+            {{ fieldError }}{{ t('esimOps.cardPolicyPanel.tryAgain') }}
           </div>
           </div>
         </div>
 
         <div class="policy-setting-row">
-          <span><strong>APN</strong><small>留空时继续使用自动识别结果</small></span>
+          <span><strong>APN</strong><small>{{ t('esimOps.cardPolicyPanel.leaveBlankToKeepThe') }}</small></span>
           <div class="policy-field-control">
           <el-input
             v-model="apn"
-            placeholder="留空自动识别"
+            :placeholder="t('esimOps.cardPolicyPanel.leaveBlankToDetectAutomatically')"
             :disabled="!canEditPolicy || fieldPending !== null"
             @blur="saveAPN"
             @keyup.enter="onAPNEnter"
           />
-          <small v-if="fieldPending === 'apn'">正在保存...</small>
+          <small v-if="fieldPending === 'apn'">{{ t('esimOps.cardPolicyPanel.saving') }}</small>
           <div v-if="fieldError && errorField === 'apn'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-            {{ fieldError }}，请重试
+            {{ fieldError }}{{ t('esimOps.cardPolicyPanel.tryAgain') }}
           </div>
           </div>
         </div>
 
         <div class="policy-setting-row">
           <span>
-            <strong>本机号码</strong>
-            <small>用于通知、设备总览、短信和命令；留空使用自动识别</small>
+            <strong>{{ t('devices.localNumber') }}</strong>
+            <small>{{ t('esimOps.cardPolicyPanel.usedForNotificationsDeviceOverview') }}</small>
           </span>
           <div class="policy-field-control">
           <el-input
             v-model="localPhoneOverride"
-            placeholder="例如 +447700900123"
+            :placeholder="t('esimOps.cardPolicyPanel.forExample447700900123')"
             maxlength="16"
             clearable
             :disabled="!canEditPolicy || fieldPending !== null"
             @blur="saveLocalPhoneOverride"
             @keyup.enter="onLocalPhoneEnter"
           />
-          <small v-if="fieldPending === 'local_phone_override'">正在保存...</small>
+          <small v-if="fieldPending === 'local_phone_override'">{{ t('esimOps.cardPolicyPanel.saving') }}</small>
           <div v-if="fieldError && errorField === 'local_phone_override'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-            {{ fieldError }}，请重试
+            {{ fieldError }}{{ t('esimOps.cardPolicyPanel.tryAgain') }}
           </div>
           </div>
         </div>
 
         <div class="policy-setting-row">
           <span>
-            <strong>前置代理</strong>
-            <small>指定这张卡走哪条。不指定就按国家，多条时优先选 UDP 正常的；改完会自动重连</small>
+            <strong>{{ t('esimOps.cardPolicyPanel.upstreamProxy') }}</strong>
+            <small>{{ t('esimOps.cardPolicyPanel.chooseARouteForThis') }}</small>
           </span>
           <div class="policy-field-control">
             <el-select
@@ -280,8 +281,8 @@ const airplaneHint = computed(() => {
               :disabled="!canEditPolicy || fieldPending !== null"
               @change="saveVowifiUpstreamProxy"
             >
-              <el-option label="按国家规则" value="" />
-              <el-option label="直连" value="direct" />
+              <el-option :label="t('esimOps.cardPolicyPanel.useCountryRules')" value="" />
+              <el-option :label="t('esimOps.cardPolicyPanel.directConnection')" value="direct" />
               <el-option
                 v-for="proxy in upstreamOptions"
                 :key="proxy.id"
@@ -289,18 +290,18 @@ const airplaneHint = computed(() => {
                 :value="proxy.id"
               />
             </el-select>
-            <small v-if="fieldPending === 'vowifi_upstream_proxy_id'">{{ local.vowifi_enabled ? '正在保存并重连…' : '正在保存...' }}</small>
+            <small v-if="fieldPending === 'vowifi_upstream_proxy_id'">{{ local.vowifi_enabled ? t('esimOps.cardPolicyPanel.savingAndReconnecting') : t('esimOps.cardPolicyPanel.saving') }}</small>
             <div v-if="fieldError && errorField === 'vowifi_upstream_proxy_id'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">{{ t('esimOps.cardPolicyPanel.tryAgain') }}</template>
             </div>
           </div>
         </div>
 
         <div class="policy-setting-row">
           <span>
-            <strong>语音信箱提示</strong>
-            <small>自动按运营商默认，Vodafone DE 默认不订阅。更改在下次注册或订阅刷新时生效；</small>
-            <small>选开启且清除了不支持记录，或点「重新检测」时，会立即重启 VoWiFi，短信和通话中断片刻</small>
+            <strong>{{ t('esimOps.cardPolicyPanel.voicemailIndicator') }}</strong>
+            <small>{{ t('esimOps.cardPolicyPanel.autoUsesTheCarrierDefault') }}</small>
+            <small>{{ t('esimOps.cardPolicyPanel.enablingAfterClearingAnUnsupported') }}</small>
           </span>
           <div class="policy-field-control">
             <div class="flex items-center gap-3">
@@ -310,30 +311,30 @@ const airplaneHint = computed(() => {
                 :disabled="!canEditPolicy || fieldPending !== null"
                 @change="saveMWIMode"
               >
-                <el-option label="自动" value="auto" />
-                <el-option label="开启" value="on" />
-                <el-option label="关闭" value="off" />
+                <el-option :label="t('esimOps.cardPolicyPanel.automatic')" value="auto" />
+                <el-option :label="t('esimOps.cardPolicyPanel.on')" value="on" />
+                <el-option :label="t('esimOps.cardPolicyPanel.off')" value="off" />
               </el-select>
               <el-button
                 v-if="mwiMode === 'on'"
                 :disabled="!canEditPolicy || fieldPending !== null"
                 @click="redetectMWI"
-              >重新检测</el-button>
+              >{{ t('esimOps.cardPolicyPanel.checkAgain') }}</el-button>
             </div>
-            <small v-if="fieldPending === 'mwi_mode'">正在保存...</small>
+            <small v-if="fieldPending === 'mwi_mode'">{{ t('esimOps.cardPolicyPanel.saving') }}</small>
             <div v-if="fieldError && errorField === 'mwi_mode'" role="alert" class="text-xs text-red-600 dark:text-red-400">
-              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">，请重试</template>
+              {{ fieldError }}<template v-if="!savedButNotApplied(fieldErrorCode)">{{ t('esimOps.cardPolicyPanel.tryAgain') }}</template>
             </div>
           </div>
         </div>
 
         <div class="policy-setting-row" :class="{ 'is-active': radioMode === 'airplane' }">
           <span>
-            <strong>飞行模式</strong>
+            <strong>{{ t('esimOps.cardPolicyPanel.airplaneMode') }}</strong>
             <small>{{ airplaneHint }}</small>
           </span>
           <div class="flex items-center gap-2">
-            <span v-if="airplaneFailed" class="text-xs text-orange-500 dark:text-orange-400">未生效</span>
+            <span v-if="airplaneFailed" class="text-xs text-orange-500 dark:text-orange-400">{{ t('esimOps.cardPolicyPanel.notApplied') }}</span>
             <el-icon v-if="airplanePending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
             <el-switch
               :model-value="radioMode === 'airplane'"
@@ -347,9 +348,9 @@ const airplaneHint = computed(() => {
           class="policy-setting-row"
           :class="{ 'is-active': local.network_enabled }"
         >
-          <span><strong>网络</strong><small>只开数据流量。飞行开启或 WiFi calling 占用射频时不可用</small></span>
+          <span><strong>{{ t('esimOps.cardPolicyPanel.network') }}</strong><small>{{ t('esimOps.cardPolicyPanel.controlsCellularDataOnlyUnavailable') }}</small></span>
             <div class="flex items-center gap-2">
-              <span v-if="networkFailed" class="text-xs text-orange-500 dark:text-orange-400">未生效</span>
+              <span v-if="networkFailed" class="text-xs text-orange-500 dark:text-orange-400">{{ t('esimOps.cardPolicyPanel.notApplied') }}</span>
               <el-icon v-if="networkPending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
               <el-switch
                 v-model="local.network_enabled"
@@ -360,7 +361,7 @@ const airplaneHint = computed(() => {
         </div>
 
         <div class="policy-setting-row" :class="{ 'is-active': local.phone_mode === 'cellular' || local.phone_mode === 'volte' }">
-          <span><strong>通话方式</strong><small>WiFi calling 使用飞行模式；其他方式需要驻网。模组直拨使用设备的通话和 USB 音频能力。</small></span>
+          <span><strong>{{ t('esimOps.cardPolicyPanel.callingMode') }}</strong><small>{{ t('esimOps.cardPolicyPanel.wifiCallingUsesAirplaneMode') }}</small></span>
           <div class="policy-field-control">
             <el-select
               :model-value="local.phone_mode ?? 'wifi'"
@@ -369,12 +370,12 @@ const airplaneHint = computed(() => {
               @change="onPhoneModeChange"
             >
               <el-option label="WiFi calling" value="wifi" />
-              <el-option label="蜂窝数据" value="cellular" :disabled="rfLocked" />
+              <el-option :label="t('esimOps.cardPolicyPanel.cellularData')" value="cellular" :disabled="rfLocked" />
               <el-option label="VoLTE" value="volte" :disabled="rfLocked" />
-              <el-option label="模组直拨" value="modem_voice" :disabled="rfLocked" />
+              <el-option :label="t('esimOps.cardPolicyPanel.directModemCalling')" value="modem_voice" :disabled="rfLocked" />
             </el-select>
-            <small v-if="phoneModePending">正在切换...</small>
-            <div v-if="phoneModeFailed" class="text-xs text-orange-500 dark:text-orange-400">切换未生效</div>
+            <small v-if="phoneModePending">{{ t('esimOps.cardPolicyPanel.switching') }}</small>
+            <div v-if="phoneModeFailed" class="text-xs text-orange-500 dark:text-orange-400">{{ t('esimOps.cardPolicyPanel.switchWasNotApplied') }}</div>
           </div>
         </div>
 
@@ -383,25 +384,25 @@ const airplaneHint = computed(() => {
           :class="{ 'is-active': local.vowifi_enabled }"
         >
           <span>
-            <strong>{{ (local.phone_mode ?? 'wifi') === 'wifi' ? '启动' : '电话服务' }}</strong>
+            <strong>{{ (local.phone_mode ?? 'wifi') === 'wifi' ? t('esimOps.cardPolicyPanel.start') : t('esimOps.cardPolicyPanel.phoneService') }}</strong>
             <small>{{ (local.phone_mode ?? 'wifi') === 'wifi'
-              ? '打开后开始注册。关掉只停服务，仍是 WiFi calling'
-              : '开启后可拨号。关掉只停服务，通话方式不变' }}</small>
+              ? t('esimOps.cardPolicyPanel.turningThisOnStartsRegistration')
+              : t('esimOps.cardPolicyPanel.turnOnToMakeCalls') }}</small>
           </span>
             <div class="flex items-center gap-2">
-              <span v-if="vowifiFailed" class="text-xs text-orange-500 dark:text-orange-400">未生效</span>
+              <span v-if="vowifiFailed" class="text-xs text-orange-500 dark:text-orange-400">{{ t('esimOps.cardPolicyPanel.notApplied') }}</span>
               <el-icon v-if="vowifiPending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
               <el-switch
                 v-model="local.vowifi_enabled"
                 :disabled="!canToggle || vowifiPending"
-                aria-label="启动 WiFi calling"
+                :aria-label="t('esimOps.cardPolicyPanel.startWiFiCalling')"
                 @change="onVoWiFiToggle"
               />
           </div>
         </div>
 
         <div v-if="(local.phone_mode ?? 'wifi') === 'cellular'" class="policy-setting-row">
-          <span><strong>蜂窝数据策略</strong><small>只影响流量。仅打电话时开：挂断后关数据，待机不能被叫</small></span>
+          <span><strong>{{ t('esimOps.cardPolicyPanel.cellularDataPolicy') }}</strong><small>{{ t('esimOps.cardPolicyPanel.controlsDataOnlyInCall') }}</small></span>
           <div class="policy-field-control">
             <el-select
               :model-value="local.data_strategy ?? 'on_demand'"
@@ -409,16 +410,16 @@ const airplaneHint = computed(() => {
               :disabled="!canToggle || phoneModePending || radioMode === 'airplane'"
               @change="onDataStrategyChange"
             >
-              <el-option label="仅打电话时开启" value="on_demand" />
-              <el-option label="长时间开启" value="always" />
+              <el-option :label="t('esimOps.cardPolicyPanel.onDuringCallsOnly')" value="on_demand" />
+              <el-option :label="t('esimOps.cardPolicyPanel.keepOn')" value="always" />
             </el-select>
           </div>
         </div>
       </div>
 
       <footer class="policy-projection">
-        <div><span>策略投影</span><strong>{{ policyProjection }}</strong></div>
-        <small>开关即时应用；文本字段变更后自动保存</small>
+        <div><span>{{ t('esimOps.cardPolicyPanel.policyPreview') }}</span><strong>{{ policyProjection }}</strong></div>
+        <small>{{ t('esimOps.cardPolicyPanel.switchesApplyImmediatelyTextFields') }}</small>
       </footer>
     </div>
   </section>

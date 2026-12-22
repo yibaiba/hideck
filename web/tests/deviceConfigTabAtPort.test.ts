@@ -7,17 +7,12 @@ const source = await readFile(
   'utf8'
 )
 
-test('AT 端口 field is read-only (no manual write to editConfig.at_port)', () => {
-  // 不应再有把输入写回 editConfig.at_port 的处理器
+test('AT port field is read-only (no manual write to editConfig.at_port)', () => {
   assert.doesNotMatch(source, /editConfig\.at_port\s*=/)
 })
 
-test('AT 端口 input is disabled like other auto-probed path fields', () => {
-  // 截取 <label>AT 端口</label> 之后的输入块,断言其 disabled
-  const idx = source.indexOf('>AT 端口<')
-  assert.ok(idx >= 0, 'AT 端口 label not found in template')
-  const after = source.slice(idx, idx + 200)
-  assert.match(after, /disabled/)
+test('AT port input is disabled like other auto-probed path fields', () => {
+  assert.match(source, /<label>\{\{ t\('deviceOps\.configTab\.atPort'\) \}\}<\/label>\s*<el-input :model-value="activeATPort \|\| ''" disabled\b/)
 })
 
 test('activeATPort prefers runtime deviceStatus value', () => {

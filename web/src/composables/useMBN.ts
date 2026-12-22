@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { computed, onUnmounted, ref, watch, type Ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { mbnService, mbnRunning, type MBNSnapshot, type MBNOperation, type MBNRequest, type MBNAsset } from '../services/mbn'
@@ -50,7 +51,7 @@ export function useMBN(deviceID: Ref<string>) {
     const payload = { ...request, candidates: request.candidates?.slice() }
     submitting.value = true
     try {
-      await ElMessageBox.confirm(message, '确认 MBN 操作', { type: 'warning', confirmButtonText: '确认执行', cancelButtonText: '取消' })
+      await ElMessageBox.confirm(message, t('esimOps.useMBN.confirmMbnOperation'), { type: 'warning', confirmButtonText: t('esimOps.useMBN.confirmOperation'), cancelButtonText: t('common.cancel') })
       if (epoch !== generation) return
       const bytes = crypto.getRandomValues(new Uint8Array(16))
       const requestID = Array.from(bytes, value => value.toString(16).padStart(2, '0')).join('')
@@ -77,13 +78,13 @@ export function useMBN(deviceID: Ref<string>) {
     if (!current) return
     const epoch = generation, id = deviceID.value
     const profile = current.profiles.find(item => item.selected && item.activated)
-    if (!current.autosel && !profile) { error.value = '尚未确认生效配置，请刷新配置后再绑定。'; return }
+    if (!current.autosel && !profile) { error.value = t('esimOps.useMBN.theActiveProfileIsUnconfirmed'); return }
     try {
-      await ElMessageBox.confirm('记住当前配置，下次使用这张卡时自动应用。仅绑定此卡；型号或固件不匹配时不会应用。', '绑定当前配置', { type: 'warning' })
+      await ElMessageBox.confirm(t('esimOps.useMBN.rememberTheCurrentProfileAnd'), t('esimOps.useMBN.bindCurrentProfile'), { type: 'warning' })
       if (epoch !== generation) return
       await mbnService.savePolicy(id, { key: `sim:${current.owner.iccid}`, mode: current.autosel ? 'autosel' : 'fixed', model: current.owner.model, firmware: current.owner.firmware, profile: profile?.name || '', version: profile?.version || '', asset_id: '', allow_import: false })
       if (epoch !== generation) return
-      ElMessage.success('当前配置已绑定到此卡')
+      ElMessage.success(t('esimOps.useMBN.currentProfileBoundToThis'))
     } catch (err) { if (err !== 'cancel' && err !== 'close' && epoch === generation) report(err) }
   }
   watch(deviceID, () => {

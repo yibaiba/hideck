@@ -4,7 +4,7 @@ import { nextLocale } from '../utils/locale'
 import { t, useLocale } from '../i18n'
 
 const { locale, setLocale } = useLocale()
-const label = computed(() => (locale.value === 'en' ? '中' : 'EN'))
+const label = computed(() => (locale.value === 'en' ? t('shell.localeSwitch.zhMark') : 'EN'))
 const hint = computed(() => (locale.value === 'en' ? t('locale.switchToZh') : t('locale.switchToEn')))
 
 function onToggle() {

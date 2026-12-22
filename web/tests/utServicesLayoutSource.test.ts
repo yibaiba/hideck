@@ -25,7 +25,7 @@ test('Ut services uses the shared workspace, Element Plus controls, and error su
   assert.match(utServices, /<PageHeader :title="t\('ut.title'\)"/)
   assert.match(utServices, /class="ut-workspace ui-card ui-workspace-glow"/)
   assert.match(utServices, /<ErrorState/)
-  assert.match(utServices, /title="呼叫设置不可用"/)
+  assert.match(utServices, /:title="t\('voiceOps\.ut\.unavailable'\)"/)
   assert.match(utServices, /<el-select/)
   assert.match(utServices, /<el-switch/)
   assert.match(utServices, /<el-input/)
@@ -43,7 +43,7 @@ test('sidebar hides 呼叫设置 until Ut/XCAP is reachable', () => {
 
 test('Ut services only lists software IMS WiFi calling devices', () => {
   assert.match(utServices, /deviceSupportsUt/)
-  assert.match(utServices, /没有使用 WiFi calling 的设备/)
+  assert.match(utServices, /t\('voiceOps\.ut\.emptyNoWifiCalling'\)/)
   assert.match(utServices, /all\.filter\(deviceSupportsUt\)/)
 })
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { locale } from '../src/i18n'
 import { prepareManualBalanceInput } from '../src/utils/manualBalance'
 import { createDeviceRequestScope } from '../src/utils/deviceRequestScope'
 
@@ -11,10 +12,15 @@ const dialog = await readFile(new URL('../src/components/commands/ManualBalanceD
 const timeline = await readFile(new URL('../src/components/commands/CommandTimeline.vue', import.meta.url), 'utf8')
 const balanceMessage = await readFile(new URL('../src/components/commands/BalanceMessage.vue', import.meta.url), 'utf8')
 
-test('manual balance input normalizes amount and currency without inventing defaults', () => {
+test('manual balance input normalizes amount and currency without inventing defaults', (context) => {
+  const previousLocale = locale.value
+  context.after(() => { locale.value = previousLocale })
   assert.deepEqual(prepareManualBalanceInput(' 12,89 ', ' gbp '), { amount: '12.89', currency: 'GBP' })
   assert.deepEqual(prepareManualBalanceInput('-1', ''), { amount: '-1', currency: '' })
-  assert.throws(() => prepareManualBalanceInput('unknown', 'GBP'), /金额必须是数字/)
+  locale.value = 'zh-CN'
+  assert.throws(() => prepareManualBalanceInput('unknown', 'GBP'), { message: '金额必须是数字' })
+  locale.value = 'en'
+  assert.throws(() => prepareManualBalanceInput('unknown', 'GBP'), { message: 'Amount must be a number' })
 })
 
 test('manual balance UI uses real save and clear endpoints and labels its source', () => {
@@ -22,9 +28,9 @@ test('manual balance UI uses real save and clear endpoints and labels its source
   assert.match(service, /api\.delete\(`\/devices\/\$\{encodeURIComponent\(deviceId\)\}\/manual-balance`\)/)
   assert.match(commands, /commandService\.setManualBalance/)
   assert.match(commands, /commandService\.clearManualBalance/)
-  assert.match(panel, /编辑手动余额/)
-  assert.match(dialog, /来源会明确显示为“手动录入”/)
-  assert.match(dialog, /清除手动值/)
+  assert.match(panel, /manualQuery \? t\('commandCenter\.balance\.editManual'\) : t\('commandCenter\.balance\.setManual'\)/)
+  assert.match(dialog, /<p>\{\{ t\('commandCenter\.manualBalance\.sourceNote'\) \}\}<\/p>/)
+  assert.match(dialog, /@click="emit\('clear'\)">\s*\{\{ t\('commandCenter\.manualBalance\.clear'\) \}\}/)
 })
 
 test('manual balance remains independently addressable and visually distinct', () => {

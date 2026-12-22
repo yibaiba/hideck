@@ -1,41 +1,42 @@
+import { t, intlLocale } from '../i18n'
 import type { PhoneCall, PhoneRecord } from '../services/phone'
 
 const DIAL_NUMBER_PATTERN = /^\+?[0-9]{1,32}$/
 
 export function dialNumberError(number: string, region?: string): string {
   if (!number) return ''
-  if (!DIAL_NUMBER_PATTERN.test(number)) return '号码只能包含可选的前导 + 和 1–32 位数字'
+  if (!DIAL_NUMBER_PATTERN.test(number)) return t('calls.status.invalidDialNumber')
   if (region === 'GB' && number.startsWith('+440')) {
-    return '英国国际号码需去掉本地号码开头的 0，例如 079… 应填写 +4479…'
+    return t('calls.status.invalidUkNumber')
   }
   return ''
 }
 
-export const phoneStatusLabels: Record<string, string> = {
-  calling: '呼叫中',
-  ringing: '响铃中',
-  connected: '通话中',
-  completed: '已结束',
-  missed: '未接',
-  rejected: '已拒接',
-  busy: '忙线',
-  failed: '失败',
-  waiting: '呼叫等待'
-}
+const phoneStatusLabels = new Map<string, () => string>([
+  ['calling', () => t('calls.status.calling')],
+  ['ringing', () => t('calls.status.ringing')],
+  ['connected', () => t('calls.status.connected')],
+  ['completed', () => t('calls.status.completed')],
+  ['missed', () => t('calls.status.missed')],
+  ['rejected', () => t('calls.status.rejected')],
+  ['busy', () => t('calls.status.busy')],
+  ['failed', () => t('calls.status.failed')],
+  ['waiting', () => t('calls.status.waiting')]
+])
 
 export function phoneStatusLabel(status: string) {
-  return phoneStatusLabels[status] || status
+  return phoneStatusLabels.get(status)?.() || status
 }
 
 export function phoneCallStatusLabel(call: Readonly<PhoneCall>, ending = false) {
-  if (ending) return '挂断中'
-  if (call.status === 'connected' && call.held) return '保持中'
+  if (ending) return t('calls.status.hangingUp')
+  if (call.status === 'connected' && call.held) return t('calls.status.held')
   return phoneStatusLabel(call.status)
 }
 
 export function phoneRecordStatusLabel(record: Readonly<PhoneRecord>) {
-  if (record.end_reason === 'local_hangup') return '已挂断'
-  if (record.end_reason === 'remote_bye') return '对方已挂断'
+  if (record.end_reason === 'local_hangup') return t('calls.status.localHangup')
+  if (record.end_reason === 'remote_bye') return t('calls.status.remoteHangup')
   return phoneStatusLabel(record.status)
 }
 
@@ -53,7 +54,7 @@ export function formatRecordDuration(record: PhoneRecord) {
 export function formatCallTime(value: string) {
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
-  return new Intl.DateTimeFormat('zh-CN', {
+  return new Intl.DateTimeFormat(intlLocale(), {
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -79,7 +80,7 @@ export function phoneErrorMessage(error: unknown, fallback: string) {
 }
 
 function localizeHoldError(message: string) {
-  if (message.includes('hold is not aligned')) return '保持未对齐，暂不可用'
+  if (message.includes('hold is not aligned')) return t('calls.status.holdUnavailable')
   return message
 }
 

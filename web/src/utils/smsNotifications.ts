@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { SMSMessage } from '../types/api'
 
 export type SmsNotificationSnapshot = {
@@ -13,11 +14,11 @@ export function parseSmsNotificationSnapshot(value: unknown): SmsNotificationSna
   const data = value as Partial<SmsNotificationSnapshot> | null
   const validCount = (count: unknown) => typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
   if (!data || !validCount(data.cursor) || !validCount(data.unread_count) || !validCount(data.new_count)) {
-    throw new Error('短信提醒返回了无效的数量或游标')
+    throw new Error(t('messaging.notifications.invalidCount'))
   }
   if (data.new_count! > 0 && (!data.latest || !validCount(data.latest.id) || data.latest.type !== 1 ||
     typeof data.latest.content !== 'string' || typeof data.latest.sender !== 'string')) {
-    throw new Error('短信提醒返回了无效的来信内容')
+    throw new Error(t('messaging.notifications.invalidLatest'))
   }
   return data as SmsNotificationSnapshot
 }

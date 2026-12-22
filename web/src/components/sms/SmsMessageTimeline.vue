@@ -4,6 +4,7 @@ import { Delete24Regular } from '@vicons/fluent'
 import type { SMSMessage } from '../../types/api'
 import { formatDeviceDateTime } from '../../utils/deviceTime'
 import EmptyState from '../EmptyState.vue'
+import { t } from '../../i18n'
 
 defineProps<{
   groups: readonly Readonly<{ date: string; items: SMSMessage[] }>[]
@@ -52,10 +53,10 @@ function moveLongPress(event: PointerEvent) {
 }
 
 function deliveryLabel(message: SMSMessage): string {
-  if (message.type !== 2) return '已接收'
-  if (message.status === 2) return '已提交'
-  if (message.status === 3) return '发送失败'
-  return '发送状态未确认'
+  if (message.type !== 2) return t('messaging.timeline.received')
+  if (message.status === 2) return t('messaging.timeline.submitted')
+  if (message.status === 3) return t('messaging.timeline.failed')
+  return t('messaging.timeline.unconfirmed')
 }
 
 function deliveryTone(message: SMSMessage): string {
@@ -70,16 +71,16 @@ onUnmounted(clearLongPress)
 
 <template>
   <div class="sms-timeline">
-    <div v-if="loading && groups.length === 0" class="sms-timeline-notice" role="status">正在加载短信历史…</div>
+    <div v-if="loading && groups.length === 0" class="sms-timeline-notice" role="status">{{ t('messaging.timeline.loading') }}</div>
     <EmptyState
       v-else-if="groups.length === 0"
       class="sms-timeline-empty"
-      title="暂无短信记录"
-      subtitle="当前接口未返回此会话的历史短信"
+      :title="t('messaging.timeline.emptyTitle')"
+      :subtitle="t('messaging.timeline.emptySubtitle')"
     />
 
     <div v-if="canLoadMore" class="sms-load-more">
-      <el-button text type="primary" :loading="loadingMore" @click="emit('loadMore')">加载更多</el-button>
+      <el-button text type="primary" :loading="loadingMore" @click="emit('loadMore')">{{ t('messaging.timeline.loadMore') }}</el-button>
     </div>
 
     <section v-for="group in groups" :key="group.date" class="sms-day-group">
@@ -95,15 +96,15 @@ onUnmounted(clearLongPress)
         @pointercancel="clearLongPress"
       >
         <div class="sms-message-meta">
-          <strong>{{ message.type === 1 ? (message.sender || '接收') : (message.device_name || '发送') }}</strong>
+          <strong>{{ message.type === 1 ? (message.sender || t('messaging.timeline.receiver')) : (message.device_name || t('messaging.timeline.sender')) }}</strong>
           <time>{{ formatDeviceDateTime(message.timestamp) }}</time>
           <span :class="deliveryTone(message)">{{ deliveryLabel(message) }}</span>
           <button
             type="button"
             class="sms-message-delete"
             :disabled="deletingId === message.id"
-            :aria-label="`删除短信 ${message.id}`"
-            title="删除短信"
+            :aria-label="t('messaging.timeline.deleteMessageAria', { id: message.id })"
+            :title="t('messaging.timeline.deleteMessage')"
             @click="emit('delete', message)"
           >
             <el-icon><Delete24Regular /></el-icon>

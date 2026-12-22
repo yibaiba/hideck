@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale, t } from '../../i18n'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Delete20Regular, Save24Regular, Server24Regular } from '@vicons/fluent'
@@ -73,7 +74,7 @@ async function loadSettings() {
   const result = await systemService.getArchiveSettings()
   loading.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '归档设置加载失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.loadFailed'))
     return
   }
   applySettings(result.data)
@@ -81,19 +82,19 @@ async function loadSettings() {
 
 async function saveSettings() {
   if (!contentSelected.value) {
-    ElMessage.warning('请至少选择一种归档内容')
+    ElMessage.warning(t('settingsPage.webdav.selectContent'))
     return
   }
   saving.value = true
   const result = await systemService.saveArchiveSettings({ ...form })
   saving.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '归档设置保存失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.saveFailed'))
     return
   }
   applySettings(result.data)
   cleanupPreview.value = null
-  ElMessage.success('归档设置已保存')
+  ElMessage.success(t('settingsPage.webdav.saved'))
 }
 
 async function testConnection() {
@@ -101,10 +102,10 @@ async function testConnection() {
   const result = await systemService.testArchiveSettings({ ...form })
   testing.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || 'WebDAV 连接失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.connectionFailed'))
     return
   }
-  ElMessage.success('WebDAV 连接正常')
+  ElMessage.success(t('settingsPage.webdav.connectionPassed'))
 }
 
 async function runArchive() {
@@ -112,10 +113,10 @@ async function runArchive() {
   const result = await systemService.runArchive()
   running.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '归档失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.archiveFailed'))
     return
   }
-  ElMessage.success(`归档完成：上传 ${result.data.uploaded} 项，跳过 ${result.data.skipped} 项`)
+  ElMessage.success(t('settingsPage.webdav.archiveFinished', { uploaded: result.data.uploaded, skipped: result.data.skipped }))
   await loadSettings()
 }
 
@@ -124,7 +125,7 @@ async function previewCleanup() {
   const result = await systemService.previewArchiveCleanup()
   previewing.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '清理预览失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.previewFailed'))
     return
   }
   cleanupPreview.value = result.data
@@ -135,9 +136,9 @@ async function confirmCleanup() {
   if (!preview) return
   try {
     await ElMessageBox.confirm(
-      `将删除 ${preview.sms_count} 条短信、${preview.call_count} 条通话记录和 ${preview.recording_count} 个录音。仅删除已成功归档且超过保留期的数据。`,
-      '确认清理本地数据',
-      { confirmButtonText: '确认清理', cancelButtonText: '取消', type: 'warning' },
+      t('settingsPage.webdav.confirmMessage', { sms: preview.sms_count, calls: preview.call_count, recordings: preview.recording_count }),
+      t('settingsPage.webdav.confirmTitle'),
+      { confirmButtonText: t('settingsPage.webdav.confirmCleanup'), cancelButtonText: t('common.cancel'), type: 'warning' },
     )
   } catch {
     return
@@ -147,11 +148,11 @@ async function confirmCleanup() {
   cleaning.value = false
   if (!result.ok) {
     cleanupPreview.value = null
-    ElMessage.error(result.error.message || '清理失败')
+    ElMessage.error(result.error.message || t('settingsPage.webdav.cleanupFailed'))
     return
   }
   cleanupPreview.value = null
-  ElMessage.success('本地已归档数据清理完成')
+  ElMessage.success(t('settingsPage.webdav.cleanupFinished'))
 }
 
 function formatBytes(bytes: number) {
@@ -161,8 +162,8 @@ function formatBytes(bytes: number) {
 }
 
 function formatDate(value?: string) {
-  if (!value) return '尚未运行'
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+  if (!value) return t('settingsPage.webdav.notRun')
+  return new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
 }
 
 onMounted(loadSettings)
@@ -174,26 +175,26 @@ onMounted(loadSettings)
       <div class="flex min-w-0 items-center gap-3">
         <div class="archive-icon"><el-icon size="24"><Server24Regular /></el-icon></div>
         <div class="min-w-0">
-          <h3 id="webdav-archive-title" class="text-lg font-bold text-[var(--ui-text)]">WebDAV 归档</h3>
-          <p class="text-xs text-[var(--ui-muted)]">备份短信、通话记录和录音，并清理已安全归档的本地数据</p>
+          <h3 id="webdav-archive-title" class="text-lg font-bold text-[var(--ui-text)]">{{ t('settingsPage.webdav.title') }}</h3>
+          <p class="text-xs text-[var(--ui-muted)]">{{ t('settingsPage.webdav.hint') }}</p>
         </div>
       </div>
-      <el-switch v-model="form.enabled" :disabled="loading || busy" active-text="定时归档" />
+      <el-switch v-model="form.enabled" :disabled="loading || busy" :active-text="t('settingsPage.webdav.schedule')" />
     </div>
 
-    <div v-if="loading" class="mt-6 text-sm text-[var(--ui-muted)]">正在加载归档设置…</div>
+    <div v-if="loading" class="mt-6 text-sm text-[var(--ui-muted)]">{{ t('settingsPage.webdav.loading') }}</div>
     <div v-else class="mt-6 grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.6fr)]">
       <div class="grid min-w-0 gap-4 sm:grid-cols-2">
         <label class="archive-field sm:col-span-2">
-          <span>WebDAV 地址</span>
+          <span>{{ t('settingsPage.webdav.address') }}</span>
           <el-input v-model="form.endpoint" size="large" placeholder="https://dav.example.com/remote.php/dav/files/user" />
         </label>
         <label class="archive-field">
-          <span>用户名</span>
+          <span>{{ t('login.username') }}</span>
           <el-input v-model="form.username" size="large" autocomplete="username" />
         </label>
         <div class="archive-field">
-          <label for="archive-webdav-password">密码</label>
+          <label for="archive-webdav-password">{{ t('login.password') }}</label>
           <el-input
             id="archive-webdav-password"
             v-model="form.password"
@@ -202,71 +203,71 @@ onMounted(loadSettings)
             show-password
             autocomplete="new-password"
             :disabled="form.clear_password"
-            :placeholder="passwordSet ? '留空保留现有密码' : '输入 WebDAV 密码'"
+            :placeholder="passwordSet ? t('settingsPage.webdav.keepPassword') : t('settingsPage.webdav.enterPassword')"
           />
-          <el-checkbox v-if="passwordSet" v-model="form.clear_password">清除已保存的密码</el-checkbox>
+          <el-checkbox v-if="passwordSet" v-model="form.clear_password">{{ t('settingsPage.webdav.clearPassword') }}</el-checkbox>
         </div>
         <label class="archive-field sm:col-span-2">
-          <span>远端目录</span>
+          <span>{{ t('settingsPage.webdav.directory') }}</span>
           <el-input v-model="form.base_path" size="large" placeholder="hideck" />
         </label>
         <label class="archive-field">
-          <span>归档周期（小时）</span>
+          <span>{{ t('settingsPage.webdav.interval') }}</span>
           <el-input-number v-model="form.interval_hours" :min="1" :max="720" controls-position="right" class="!w-full" size="large" />
         </label>
         <label class="archive-field">
-          <span>本地保留（天）</span>
+          <span>{{ t('settingsPage.webdav.retention') }}</span>
           <el-input-number v-model="form.retention_days" :min="1" :max="3650" controls-position="right" class="!w-full" size="large" />
         </label>
 
         <fieldset class="archive-options sm:col-span-2">
-          <legend>归档内容</legend>
-          <el-checkbox v-model="form.include_sms">短信</el-checkbox>
-          <el-checkbox v-model="form.include_calls">通话记录</el-checkbox>
-          <el-checkbox v-model="form.include_recordings">通话录音</el-checkbox>
+          <legend>{{ t('settingsPage.webdav.content') }}</legend>
+          <el-checkbox v-model="form.include_sms">{{ t('settingsPage.webdav.sms') }}</el-checkbox>
+          <el-checkbox v-model="form.include_calls">{{ t('settingsPage.webdav.calls') }}</el-checkbox>
+          <el-checkbox v-model="form.include_recordings">{{ t('settingsPage.webdav.recordings') }}</el-checkbox>
         </fieldset>
 
         <div class="archive-actions sm:col-span-2">
-          <el-button size="large" :loading="testing" :disabled="busy || !form.endpoint" @click="testConnection">测试连接</el-button>
+          <el-button size="large" :loading="testing" :disabled="busy || !form.endpoint" @click="testConnection">{{ t('settingsPage.webdav.testConnection') }}</el-button>
           <el-button size="large" type="primary" :loading="saving" :disabled="busy || !contentSelected" @click="saveSettings">
-            <el-icon><Save24Regular /></el-icon>保存设置
+            <el-icon><Save24Regular /></el-icon>{{ t('settingsPage.webdav.saveSettings') }}
           </el-button>
-          <el-button size="large" :loading="running" :disabled="busy || !form.endpoint || hasUnsavedChanges" @click="runArchive">立即归档</el-button>
-          <p v-if="hasUnsavedChanges" class="w-full text-xs text-[var(--ui-muted)]">保存当前设置后才能归档或预览清理。</p>
+          <el-button size="large" :loading="running" :disabled="busy || !form.endpoint || hasUnsavedChanges" @click="runArchive">{{ t('settingsPage.webdav.run') }}</el-button>
+          <p v-if="hasUnsavedChanges" class="w-full text-xs text-[var(--ui-muted)]">{{ t('settingsPage.webdav.saveFirst') }}</p>
         </div>
       </div>
 
       <aside class="archive-side">
         <div class="archive-status" :class="{ 'archive-status-error': status.last_error }">
           <div class="flex items-center justify-between gap-3">
-            <strong>{{ status.running ? '正在归档' : '最近一次归档' }}</strong>
+            <strong>{{ status.running ? t('settingsPage.webdav.running') : t('settingsPage.webdav.lastRun') }}</strong>
             <span>{{ formatDate(status.last_completed_at) }}</span>
           </div>
           <p v-if="status.last_error" class="mt-2 break-words text-red-600 dark:text-red-300">{{ status.last_error }}</p>
           <p v-else class="mt-2 text-[var(--ui-muted)]">
-            上传 {{ status.last_summary.uploaded }} 项，跳过 {{ status.last_summary.skipped }} 项，{{ formatBytes(status.last_summary.bytes) }}
+            {{ t('settingsPage.webdav.summary', { uploaded: status.last_summary.uploaded, skipped: status.last_summary.skipped, bytes: formatBytes(status.last_summary.bytes) }) }}
           </p>
         </div>
 
         <div class="archive-cleanup">
           <div class="flex items-start justify-between gap-4">
             <div>
-              <strong class="text-sm text-[var(--ui-text)]">本地清理</strong>
-              <p class="mt-1 text-xs leading-5 text-[var(--ui-muted)]">只清理超过保留期且内容哈希已归档的数据。</p>
+              <strong class="text-sm text-[var(--ui-text)]">{{ t('settingsPage.webdav.cleanup') }}</strong>
+              <p class="mt-1 text-xs leading-5 text-[var(--ui-muted)]">{{ t('settingsPage.webdav.cleanupHint') }}</p>
             </div>
             <label class="flex shrink-0 items-center gap-2 text-xs text-[var(--ui-muted)]">
-              <span>归档后自动清理</span>
-              <el-switch v-model="form.auto_cleanup" :disabled="busy" aria-label="归档成功后自动清理" />
+              <span>{{ t('settingsPage.webdav.autoCleanup') }}</span>
+              <el-switch v-model="form.auto_cleanup" :disabled="busy" :aria-label="t('settingsPage.webdav.autoCleanupAria')" />
             </label>
           </div>
-          <el-button class="mt-4 !min-h-11 w-full" :loading="previewing" :disabled="busy || hasUnsavedChanges" @click="previewCleanup">预览清理范围</el-button>
+          <el-button class="mt-4 !min-h-11 w-full" :loading="previewing" :disabled="busy || hasUnsavedChanges" @click="previewCleanup">{{ t('settingsPage.webdav.preview') }}</el-button>
 
           <div v-if="cleanupPreview" class="cleanup-preview" aria-live="polite">
             <dl>
-              <div><dt>短信</dt><dd>{{ cleanupPreview.sms_count }}</dd></div>
-              <div><dt>通话</dt><dd>{{ cleanupPreview.call_count }}</dd></div>
-              <div><dt>录音</dt><dd>{{ cleanupPreview.recording_count }}</dd></div>
-              <div><dt>录音空间</dt><dd>{{ formatBytes(cleanupPreview.recording_bytes) }}</dd></div>
+              <div><dt>{{ t('settingsPage.webdav.sms') }}</dt><dd>{{ cleanupPreview.sms_count }}</dd></div>
+              <div><dt>{{ t('settingsPage.webdav.callCount') }}</dt><dd>{{ cleanupPreview.call_count }}</dd></div>
+              <div><dt>{{ t('settingsPage.webdav.recordingCount') }}</dt><dd>{{ cleanupPreview.recording_count }}</dd></div>
+              <div><dt>{{ t('settingsPage.webdav.recordingSize') }}</dt><dd>{{ formatBytes(cleanupPreview.recording_bytes) }}</dd></div>
             </dl>
             <el-button
               type="danger"
@@ -276,7 +277,7 @@ onMounted(loadSettings)
               :disabled="busy || hasUnsavedChanges"
               @click="confirmCleanup"
             >
-              <el-icon><Delete20Regular /></el-icon>确认清理
+              <el-icon><Delete20Regular /></el-icon>{{ t('settingsPage.webdav.confirmCleanup') }}
             </el-button>
           </div>
         </div>

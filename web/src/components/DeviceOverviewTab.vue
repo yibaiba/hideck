@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { ref, computed } from 'vue'
 import type { DeviceOverviewItem } from '../types/api'
 import { isControlOnline, isRadioRegistered, isRecoveryPhase, lifecycleStatusLabel } from '../utils/deviceLifecycle'
@@ -32,8 +33,8 @@ const showOperatorSelection = ref(false)
 
 const trafficStateLabel = computed(() => {
   const status = props.device?.traffic_meta?.status
-  if (status === 'waiting_sample') return '等待采样'
-  if (status === 'stale') return '采样中断'
+  if (status === 'waiting_sample') return t('deviceOps.overviewTab.waitingForSamples')
+  if (status === 'stale') return t('deviceOps.overviewTab.samplingInterrupted')
   return ''
 })
 
@@ -110,21 +111,21 @@ const cellularStatusTone = computed<StatusLightTone>(() => {
 const cellularStatusText = computed(() => {
   const phaseText = lifecycleStatusLabel(props.device?.lifecycle_phase)
   if (phaseText && props.device?.lifecycle_phase !== 'online' && props.device?.lifecycle_phase !== 'offline') return phaseText
-  if (!controlOnline.value) return props.device?.running ? '控制面恢复中' : '离线'
+  if (!controlOnline.value) return props.device?.running ? t('devices.recoveringControl') : t('common.offline')
   if (isRegistered.value) return ''
-  if (props.device?.registration_state_label === 'searching') return '搜索网络中'
-  if (props.device?.registration_state_label === 'denied') return '驻网被拒'
-  return '未驻网'
+  if (props.device?.registration_state_label === 'searching') return t('devices.searchingNetwork')
+  if (props.device?.registration_state_label === 'denied') return t('devices.denied')
+  return t('devices.notCamped')
 })
 
 const isWifiPath = computed(() => !phoneModeCampsOnCell(props.device?.phone_mode))
 
 const networkPanelMessage = computed(() => {
   if (isWifiPath.value) {
-    return props.device?.vowifi_enabled ? 'WiFi calling 不使用蜂窝数据地址' : 'WiFi calling 未开启，不走蜂窝数据'
+    return props.device?.vowifi_enabled ? t('deviceOps.overviewTab.wifiCallingDoesNotUse') : t('deviceOps.overviewTab.wifiCallingIsOffAnd')
   }
-  if (!props.device?.network_enabled) return '数据未开启（仍可驻网）'
-  if (!props.device?.network_connected) return '数据网络未连接'
+  if (!props.device?.network_enabled) return t('deviceOps.overviewTab.cellularDataIsOffRegistration')
+  if (!props.device?.network_connected) return t('devices.dataDisconnected')
   return ''
 })
 
@@ -144,7 +145,7 @@ const networkPanelMessage = computed(() => {
 
     <!-- ===== 蜂窝运行状态面板；VoWiFi 诊断已合并到主舞台 ===== -->
     <section v-if="!isWifiPath" class="overview-fact-panel ui-panel-muted p-4">
-      <div class="overview-panel-title">蜂窝运行时</div>
+      <div class="overview-panel-title">{{ t('deviceOps.overviewTab.cellularStatus') }}</div>
         <!-- 运营商 hero（与 VoWiFi pill 统一样式） -->
         <div class="flex items-center gap-2.5 rounded-[var(--ui-radius-lg)] px-3.5 py-2.5 mb-3 border"
           :class="isRegistered
@@ -171,14 +172,14 @@ const networkPanelMessage = computed(() => {
               </template>
             </div>
           </div>
-          <button @click="showOperatorSelection = true" class="p-1 rounded hover:bg-[var(--ui-selected)] transition-colors" title="网络选择设置">
+          <button @click="showOperatorSelection = true" class="p-1 rounded hover:bg-[var(--ui-selected)] transition-colors" :title="t('deviceOps.overviewTab.networkSelectionSettings')">
             <Settings24Regular class="w-5 h-5 text-[var(--ui-muted)]" />
           </button>
         </div>
 
         <!-- 信号大字 -->
         <div class="rounded-[var(--ui-radius-lg)] border border-[var(--ui-border)] px-3.5 py-3 mb-3">
-          <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider mb-1.5">信号强度</div>
+          <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider mb-1.5">{{ t('deviceOps.overviewTab.signalStrength') }}</div>
           <div class="flex items-center gap-3">
             <div>
               <div class="flex items-baseline gap-1">
@@ -211,10 +212,10 @@ const networkPanelMessage = computed(() => {
 
         <!-- 次要字段 -->
         <div class="space-y-1.5 text-sm text-[var(--ui-text)]">
-          <FieldRow label="网络模式"  :value="[device?.modem?.network_duplex, device?.modem?.network_mode].filter(Boolean).join(' ') || '--'" monospace />
-          <FieldRow label="频段"  :value="device?.modem?.radio_band || '--'" monospace />
-          <FieldRow label="信道"  :value="device?.modem?.radio_channel ? String(device.modem.radio_channel) : '--'" monospace />
-          <FieldRow label="注册状态"  :value="device?.modem?.reg_status_text || '--'" monospace />
+          <FieldRow :label="t('deviceOps.overviewTab.networkMode')"  :value="[device?.modem?.network_duplex, device?.modem?.network_mode].filter(Boolean).join(' ') || '--'" monospace />
+          <FieldRow :label="t('deviceOps.overviewTab.band')"  :value="device?.modem?.radio_band || '--'" monospace />
+          <FieldRow :label="t('deviceOps.overviewTab.channel')"  :value="device?.modem?.radio_channel ? String(device.modem.radio_channel) : '--'" monospace />
+          <FieldRow :label="t('deviceOps.overviewTab.registrationStatus')"  :value="device?.modem?.reg_status_text || '--'" monospace />
         </div>
     </section>
 
@@ -229,19 +230,19 @@ const networkPanelMessage = computed(() => {
 
     <!-- ===== 流量面板（不变）===== -->
     <section class="overview-fact-panel overview-network-panel ui-panel-muted p-4">
-      <div class="overview-panel-title mb-2">地址与实时网络</div>
+      <div class="overview-panel-title mb-2">{{ t('deviceOps.overviewTab.addressesAndLiveNetworkActivity') }}</div>
       <div v-if="networkPanelMessage" class="flex items-center justify-center p-6 text-sm text-[var(--ui-muted)]">
         {{ networkPanelMessage }}
       </div>
       <div v-else class="text-sm space-y-1.5 text-[var(--ui-text)]">
-        <FieldRow label="内网 IPv4"     :value="device?.private_ip"           monospace copyable />
-        <FieldRow label="内网 IPv6"   :value="device?.private_ipv6"         monospace copyable wrap />
-        <FieldRow label="外网 IPv4"     :value="device?.public_ip"            monospace copyable />
-        <FieldRow label="外网 IPv6"   :value="device?.public_ipv6"          monospace copyable wrap />
-        <FieldRow label="近1分钟上传" :value="trafficTxDisplay"             monospace />
-        <FieldRow label="近1分钟下载" :value="trafficRxDisplay"             monospace />
-        <FieldRow label="实时下载速率"    :value="trafficDownloadRateDisplay"   monospace />
-        <FieldRow label="实时上传速率"    :value="trafficUploadRateDisplay"     monospace />
+        <FieldRow :label="t('deviceOps.overviewTab.privateIPv4')"     :value="device?.private_ip"           monospace copyable />
+        <FieldRow :label="t('deviceOps.overviewTab.privateIPv6')"   :value="device?.private_ipv6"         monospace copyable wrap />
+        <FieldRow :label="t('deviceOps.overviewTab.publicIPv4')"     :value="device?.public_ip"            monospace copyable />
+        <FieldRow :label="t('deviceOps.overviewTab.publicIPv6')"   :value="device?.public_ipv6"          monospace copyable wrap />
+        <FieldRow :label="t('deviceOps.overviewTab.uploadInTheLastMinute')" :value="trafficTxDisplay"             monospace />
+        <FieldRow :label="t('deviceOps.overviewTab.downloadInTheLastMinute')" :value="trafficRxDisplay"             monospace />
+        <FieldRow :label="t('deviceOps.overviewTab.liveDownloadRate')"    :value="trafficDownloadRateDisplay"   monospace />
+        <FieldRow :label="t('deviceOps.overviewTab.liveUploadRate')"    :value="trafficUploadRateDisplay"     monospace />
       </div>
     </section>
     </div>

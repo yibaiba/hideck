@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
+import { locale, setLocale } from '../src/i18n'
 import { normalizeThread, resolveSmsThreadKey, smsService } from '../src/services/sms.ts'
 import { api } from '../src/stores/auth.ts'
 
@@ -31,8 +32,8 @@ test('legacy IMSI thread keys resolve only when the ICCID thread is unique', () 
 test('SMS view does not override persistent unread state with browser localStorage', () => {
   const source = fs.readFileSync(new URL('../src/views/Sms.vue', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /sms_thread_last_seen|localStorage/)
-  assert.match(source, /smsStore\.send\(\{ iccid: t\.iccid, phone: t\.peer, message: text \}\)/)
-  assert.doesNotMatch(source, /smsStore\.send\(\{ imsi: t\.imsi/)
+  assert.match(source, /smsStore\.send\(\{ iccid: current\.iccid, phone: current\.peer, message: text \}\)/)
+  assert.doesNotMatch(source, /smsStore\.send\(\{ imsi:/)
   assert.match(source, /const payload = \{ iccid: thread\.iccid, peer: thread\.peer \}/)
 })
 
@@ -74,5 +75,36 @@ test('deleteThread sends ICCID as the exact conversation identity', async () => 
     ]])
   } finally {
     api.delete = originalDelete
+  }
+})
+
+test('uncertain SMS submission localizes only the frontend fallback', async () => {
+  const originalPost = api.post
+  const previousLocale = locale.value
+  let message: string | undefined
+  api.post = (async () => ({
+    status: 202,
+    data: { delivery_state: 'partial_ack', destination: 'recipient', message }
+  })) as typeof api.post
+  const payload = { phone: 'recipient', message: 'test' }
+
+  try {
+    setLocale('en')
+    const english = await smsService.send(payload)
+    if (english.ok === false) throw new Error(english.error.message)
+    assert.equal(english.data.submissionWarning, 'SMS submission not fully confirmed; do not resend the whole message')
+
+    setLocale('zh-CN')
+    const chinese = await smsService.send(payload)
+    if (chinese.ok === false) throw new Error(chinese.error.message)
+    assert.equal(chinese.data.submissionWarning, '短信提交未完全确认，请勿重发整条')
+
+    message = 'Backend warning'
+    const backend = await smsService.send(payload)
+    if (backend.ok === false) throw new Error(backend.error.message)
+    assert.equal(backend.data.submissionWarning, message)
+  } finally {
+    api.post = originalPost
+    setLocale(previousLocale)
   }
 })

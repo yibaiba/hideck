@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useNotificationBindingPoll } from '../../composables/useNotificationBindingPoll'
@@ -45,13 +46,13 @@ function start() {
 <template>
   <div class="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
     <NotificationQrConnect
-      title="个人微信扫码"
+      :title="t('settingsPage.weixin.qrTitle')"
       :connected="weixinForm.enabled"
       :session="qr.session.value"
       :busy="qr.loading.value"
       :polling="qr.polling.value"
       :error="qr.error.value"
-      activate-hint="扫码后，记得在微信里给机器人发句话。收到你的第一条消息后，它才能把通知发给你。"
+      :activate-hint="t('settingsPage.weixin.activate')"
       @start="start"
       @cancel="qr.cancel()"
     />
@@ -60,36 +61,36 @@ function start() {
       <div class="mb-5 flex items-center justify-between gap-4">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2">
-            <h4 id="weixin-manual-title" class="text-base font-semibold text-[var(--ui-text)]">个人微信 iLink</h4>
+            <h4 id="weixin-manual-title" class="text-base font-semibold text-[var(--ui-text)]">{{ t('settingsPage.weixin.title') }}</h4>
             <span class="rounded-[var(--ui-radius-sm)] border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs font-semibold leading-none text-amber-700 dark:text-amber-300">
-              会话型通知渠道
+              {{ t('settingsPage.weixin.conversationChannel') }}
             </span>
           </div>
           <p class="mt-2 max-w-2xl text-sm leading-6 text-[var(--ui-muted)]" role="note">
-            个人微信通知依赖最近一次聊天。太久没互动时，微信可能会暂停推送；给机器人发条消息就能恢复。
+            {{ t('settingsPage.weixin.conversationHint') }}
           </p>
         </div>
-        <el-switch v-model="weixinForm.enabled" aria-label="启用个人微信" />
+        <el-switch v-model="weixinForm.enabled" :aria-label="t('settingsPage.weixin.enable')" />
       </div>
       <div class="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-3 text-sm text-[var(--ui-text)]" aria-live="polite">
         <span class="min-w-0 break-all">
-          {{ boundUsers.length ? `通知会发给 ${boundUsers.join(', ')}` : '还没绑定接收人。扫码后给机器人发条消息，这里就会自动显示你的用户 ID。' }}
+          {{ boundUsers.length ? t('settingsPage.weixin.bound', { targets: boundUsers.join(', ') }) : t('settingsPage.weixin.unbound') }}
         </span>
         <RefreshButton :loading="refreshingBinding" @click="refreshBinding" />
       </div>
       <div class="space-y-4">
         <div class="space-y-1">
-          <label class="text-xs font-semibold text-[var(--ui-muted)]">iLink 服务地址</label>
+          <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.weixin.serviceUrl') }}</label>
           <el-input v-model="weixinForm.base_url" placeholder="https://ilinkai.weixin.qq.com" />
         </div>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">允许私聊用户 ID</label>
-            <el-input v-model="weixinForm.allowed_user_ids" placeholder="多个使用英文逗号分隔" />
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.allowedUsers') }}</label>
+            <el-input v-model="weixinForm.allowed_user_ids" :placeholder="t('settingsPage.common.commaSeparated')" />
           </div>
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-[var(--ui-muted)]">允许群聊 ID</label>
-            <el-input v-model="weixinForm.allowed_group_ids" placeholder="多个使用英文逗号分隔" />
+            <label class="text-xs font-semibold text-[var(--ui-muted)]">{{ t('settingsPage.common.allowedGroups') }}</label>
+            <el-input v-model="weixinForm.allowed_group_ids" :placeholder="t('settingsPage.common.commaSeparated')" />
           </div>
         </div>
       </div>

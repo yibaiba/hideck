@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Add20Regular, ArrowUpload24Regular, Subtract20Regular } from '@vicons/fluent'
@@ -61,12 +62,12 @@ async function load() {
   ])
   loading.value = false
   if (!phoneResult.ok) {
-    loadError.value = phoneResult.error.message || '自动接听设置加载失败'
+    loadError.value = phoneResult.error.message || t('settingsPage.autoAnswer.loadFailed')
     ElMessage.error(loadError.value)
     return
   }
   if (!devicesResult.ok) {
-    loadError.value = devicesResult.error.message || '设备列表加载失败'
+    loadError.value = devicesResult.error.message || t('settingsPage.autoAnswer.devicesLoadFailed')
     ElMessage.error(loadError.value)
     return
   }
@@ -107,16 +108,18 @@ async function saveAll() {
   const failures: Array<{ name: string; message: string }> = []
   for (const item of results) {
     if (item.result.ok) nextSaved.set(item.row.device_id, item.payload)
-    else failures.push({ name: item.row.name, message: item.result.error.message || '保存失败' })
+    else failures.push({ name: item.row.name, message: item.result.error.message || t('settingsPage.autoAnswer.saveFailed') })
   }
   savedDevices.value = nextSaved
   if (failures.length) {
     const first = failures[0]
-    const prefix = failures.length > 1 ? `${failures.length} 台设备保存失败；第一项` : ''
-    ElMessage.error(`${prefix}${first.name}：${first.message}`)
+    const detail = { name: first.name, message: first.message }
+    ElMessage.error(failures.length > 1
+      ? t('settingsPage.autoAnswer.multipleSaveErrors', { ...detail, count: failures.length })
+      : t('settingsPage.autoAnswer.saveError', detail))
     return
   }
-  ElMessage.success(`已保存 ${results.length} 台设备的自动接听设置`)
+  ElMessage.success(t('settingsPage.autoAnswer.saved', { count: results.length }))
 }
 
 async function toggleDevice(row: DeviceRow, value: string | number | boolean) {
@@ -124,14 +127,14 @@ async function toggleDevice(row: DeviceRow, value: string | number | boolean) {
   if (!enabled) return
   if (!settings.value.audio_ready) {
     row.enabled = false
-    ElMessage.warning('请先上传自动接听录音')
+    ElMessage.warning(t('settingsPage.autoAnswer.uploadFirst'))
     return
   }
   try {
     await ElMessageBox.confirm(
-      `${row.name} 来电持续 ${row.delay_seconds} 秒无人接听时，HiDeck 将自动接听、播放录音、保存对方语音，并发送到 QQ、飞书、Telegram、微信或企业微信机器人。保存修改后生效。`,
-      '启用自动接听',
-      { type: 'warning', confirmButtonText: '继续', cancelButtonText: '取消' }
+      t('settingsPage.autoAnswer.enableConfirm', { name: row.name, seconds: row.delay_seconds }),
+      t('settingsPage.autoAnswer.enable'),
+      { type: 'warning', confirmButtonText: t('settingsPage.autoAnswer.continue'), cancelButtonText: t('common.cancel') }
     )
   } catch {
     row.enabled = false
@@ -148,7 +151,7 @@ async function upload(event: Event) {
   uploading.value = false
   input.value = ''
   if (!result.ok) {
-    ElMessage.error(result.error.message || '自动接听录音上传失败')
+    ElMessage.error(result.error.message || t('settingsPage.autoAnswer.uploadFailed'))
     return
   }
   settings.value = {
@@ -156,7 +159,7 @@ async function upload(event: Event) {
     audio_ready: result.data.audio_ready,
     audio_name: result.data.audio_name
   }
-  ElMessage.success('自动接听录音已更新')
+  ElMessage.success(t('settingsPage.autoAnswer.recordingUpdated'))
 }
 
 onMounted(load)
@@ -166,24 +169,24 @@ onMounted(load)
   <div class="auto-answer-settings" :aria-busy="busy">
     <div class="auto-answer-heading">
       <div>
-        <div class="text-sm font-bold text-[var(--ui-text)]">未接来电自动应答</div>
+        <div class="text-sm font-bold text-[var(--ui-text)]">{{ t('settingsPage.autoAnswer.title') }}</div>
         <div class="text-xs leading-relaxed text-[var(--ui-muted)]">
-          每台设备独立设置等待时间；默认关闭，不依赖浏览器保持在线。通话结束后，录音会发送到支持附件的 Bot 渠道。
+          {{ t('settingsPage.autoAnswer.hint') }}
         </div>
       </div>
     </div>
 
     <div class="auto-answer-audio">
       <div class="auto-answer-audio-copy">
-        <strong>共用播放录音</strong>
-        <p>支持 WAV / AMR / AMR-WB / MP3，最大 16 MiB；上传后自动转换为单声道 PCM16 WAV（8 kHz），最长 30 秒，超出自动截断。</p>
+        <strong>{{ t('settingsPage.autoAnswer.sharedRecording') }}</strong>
+        <p>{{ t('settingsPage.autoAnswer.recordingFormats') }}</p>
         <span :class="settings.audio_ready ? 'is-ready' : 'is-missing'" aria-live="polite">
-          {{ settings.audio_ready ? `已就绪：${settings.audio_name}` : '尚未上传录音' }}
+          {{ settings.audio_ready ? t('settingsPage.autoAnswer.audioReady', { name: settings.audio_name }) : t('settingsPage.autoAnswer.noAudio') }}
         </span>
       </div>
       <el-button :loading="uploading" :disabled="!loaded || busy" @click="fileInput?.click()">
         <el-icon><ArrowUpload24Regular /></el-icon>
-        {{ uploading ? '正在上传' : '选择音频' }}
+        {{ uploading ? t('settingsPage.autoAnswer.uploading') : t('settingsPage.autoAnswer.chooseAudio') }}
       </el-button>
       <input
         ref="fileInput"
@@ -195,18 +198,18 @@ onMounted(load)
       >
     </div>
 
-    <div v-if="loading" class="auto-answer-state" role="status">正在加载设备设置…</div>
+    <div v-if="loading" class="auto-answer-state" role="status">{{ t('settingsPage.autoAnswer.loadingDevices') }}</div>
     <div v-else-if="loadError" class="auto-answer-state is-error" role="alert">
       <span>{{ loadError }}</span>
-      <el-button :disabled="busy" @click="load">重新加载</el-button>
+      <el-button :disabled="busy" @click="load">{{ t('settingsPage.autoAnswer.reload') }}</el-button>
     </div>
     <section v-else-if="loaded && rows.length" class="auto-answer-device-panel" aria-labelledby="auto-answer-device-title">
       <div class="auto-answer-device-toolbar">
         <div class="auto-answer-device-summary">
-          <strong id="auto-answer-device-title">按设备设置</strong>
+          <strong id="auto-answer-device-title">{{ t('settingsPage.autoAnswer.perDevice') }}</strong>
           <span>
-            共 {{ rows.length }} 台，已启用 {{ enabledCount }} 台
-            <template v-if="dirtyRows.length"> · {{ dirtyRows.length }} 项未保存</template>
+            {{ t('settingsPage.autoAnswer.deviceCounts', { count: rows.length, enabled: enabledCount }) }}
+            <template v-if="dirtyRows.length">{{ t('settingsPage.autoAnswer.unsaved', { count: dirtyRows.length }) }}</template>
           </span>
         </div>
         <div class="auto-answer-device-actions">
@@ -214,19 +217,19 @@ onMounted(load)
             v-if="rows.length >= DEVICE_SEARCH_THRESHOLD"
             v-model="searchQuery"
             clearable
-            aria-label="搜索自动接听设备"
-            placeholder="搜索设备"
+            :aria-label="t('settingsPage.autoAnswer.searchAria')"
+            :placeholder="t('settingsPage.autoAnswer.searchPlaceholder')"
           />
           <el-button type="primary" :loading="savingDevices.size > 0" :disabled="busy || !dirtyRows.length" @click="saveAll">
-            保存修改
+            {{ t('settingsPage.autoAnswer.save') }}
           </el-button>
         </div>
       </div>
 
       <div class="auto-answer-list-header" aria-hidden="true">
-        <span>设备</span>
-        <span>自动接听</span>
-        <span>无人接听后</span>
+        <span>{{ t('settingsPage.autoAnswer.device') }}</span>
+        <span>{{ t('settingsPage.autoAnswer.autoAnswer') }}</span>
+        <span>{{ t('settingsPage.autoAnswer.delay') }}</span>
       </div>
       <div v-if="filteredRows.length" class="auto-answer-device-list" role="list">
         <div
@@ -241,22 +244,22 @@ onMounted(load)
             <span>{{ row.device_id }}</span>
           </div>
           <div class="auto-answer-device-toggle">
-            <span class="auto-answer-field-label">自动接听</span>
+            <span class="auto-answer-field-label">{{ t('settingsPage.autoAnswer.autoAnswer') }}</span>
             <el-switch
               v-model="row.enabled"
               :disabled="busy"
-              :aria-label="`${row.name} 自动接听`"
+              :aria-label="t('settingsPage.autoAnswer.answerAria', { name: row.name })"
               @change="toggleDevice(row, $event)"
             />
           </div>
           <div class="auto-answer-delay-field">
-            <span class="auto-answer-field-label">无人接听后</span>
-            <div class="auto-answer-delay-stepper" role="group" :aria-label="`${row.name} 无人接听等待时间`">
+            <span class="auto-answer-field-label">{{ t('settingsPage.autoAnswer.delay') }}</span>
+            <div class="auto-answer-delay-stepper" role="group" :aria-label="t('settingsPage.autoAnswer.delayAria', { name: row.name })">
               <el-button
                 text
                 class="auto-answer-stepper-button"
                 :disabled="busy || row.delay_seconds <= 1"
-                :aria-label="`${row.name} 减少等待时间`"
+                :aria-label="t('settingsPage.autoAnswer.decreaseDelay', { name: row.name })"
                 @click="adjustDelay(row, -1)"
               >
                 <el-icon><Subtract20Regular /></el-icon>
@@ -270,15 +273,15 @@ onMounted(load)
                   :step="1"
                   :disabled="busy"
                   :controls="false"
-                  :aria-label="`${row.name} 无人接听等待秒数`"
+                  :aria-label="t('settingsPage.autoAnswer.delaySecondsAria', { name: row.name })"
                 />
-                <span class="auto-answer-delay-unit">秒</span>
+                <span class="auto-answer-delay-unit">{{ t('settingsPage.autoAnswer.seconds') }}</span>
               </div>
               <el-button
                 text
                 class="auto-answer-stepper-button"
                 :disabled="busy"
-                :aria-label="`${row.name} 增加等待时间`"
+                :aria-label="t('settingsPage.autoAnswer.increaseDelay', { name: row.name })"
                 @click="adjustDelay(row, 1)"
               >
                 <el-icon><Add20Regular /></el-icon>
@@ -287,9 +290,9 @@ onMounted(load)
           </div>
         </div>
       </div>
-      <div v-else class="auto-answer-list-empty">未找到匹配设备</div>
+      <div v-else class="auto-answer-list-empty">{{ t('settingsPage.autoAnswer.noMatches') }}</div>
     </section>
-    <div v-else-if="loaded" class="auto-answer-empty">暂无可配置设备</div>
+    <div v-else-if="loaded" class="auto-answer-empty">{{ t('settingsPage.autoAnswer.noDevices') }}</div>
   </div>
 </template>
 

@@ -11,7 +11,7 @@ const [component, service, settings] = await Promise.all([
 test('WebDAV settings use production APIs and preserve stored credentials', () => {
   assert.match(service, /get<ArchiveSettings>\('\/settings\/archive'\)/)
   assert.match(service, /post\('\/settings\/archive\/test'/)
-  assert.match(component, /留空保留现有密码/)
+  assert.match(component, /:placeholder="passwordSet \? t\('settingsPage\.webdav\.keepPassword'\) : t\('settingsPage\.webdav\.enterPassword'\)"/)
   assert.match(component, /clear_password/)
   assert.doesNotMatch(component, /mock|fixture|demo/i)
 })

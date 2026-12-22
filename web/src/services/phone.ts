@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { api } from '../stores/auth'
 import { readPhoneEvents } from './phone-events'
 
@@ -177,7 +178,7 @@ export const phoneService = {
       signal
     })
     if (!response.ok || !response.body) {
-      throw new Error(`电话事件流连接失败（HTTP ${response.status}）`)
+      throw new Error(t('calls.events.connectFailedHttp', { status: response.status }))
     }
     await onOpen?.()
     await readPhoneEvents(response.body, onEvent)

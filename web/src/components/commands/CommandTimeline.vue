@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import BalanceMessage from './BalanceMessage.vue'
 import CommandAudioPlayer from './CommandAudioPlayer.vue'
@@ -165,16 +166,16 @@ function audioAttachments(event: CommandEvent) {
 </script>
 
 <template>
-  <section class="timeline" aria-label="命令执行记录">
+  <section class="timeline" :aria-label="t('commandCenter.timeline.aria')">
     <div ref="timelineScroll" class="timeline-scroll" aria-live="polite" @scroll.passive="handleTimelineScroll">
       <div v-if="loading && !timelineItems.length" class="empty-line">
         <span class="empty-icon" aria-hidden="true"><el-icon><Clock24Regular /></el-icon></span>
-        <strong>正在读取命令记录</strong>
+        <strong>{{ t('commandCenter.timeline.loading') }}</strong>
       </div>
       <div v-else-if="!timelineItems.length" class="empty-state">
         <span class="empty-icon" aria-hidden="true"><el-icon><Bot24Regular /></el-icon></span>
-        <strong>暂无命令记录</strong>
-        <span>选择下方真实命令后，执行过程会显示在这里</span>
+        <strong>{{ t('commandCenter.timeline.empty') }}</strong>
+        <span>{{ t('commandCenter.timeline.emptyHint') }}</span>
       </div>
       <div v-else class="timeline-track">
         <article
@@ -197,7 +198,7 @@ function audioAttachments(event: CommandEvent) {
           <div class="event-card">
             <header>
               <div class="event-heading">
-                <strong>{{ item.kind === 'balance' ? '运营商余额' : item.presentation.title }}</strong>
+                <strong>{{ item.kind === 'balance' ? t('commandCenter.timeline.carrierBalance') : item.presentation.title }}</strong>
                 <span v-if="item.kind === 'command'" class="event-source">
                   {{ commandSourceLabel(item.event.execution?.source) }}
                 </span>
@@ -227,7 +228,7 @@ function audioAttachments(event: CommandEvent) {
       round
       @click="scrollToLatest(preferredScrollBehavior())"
     >
-      {{ pendingRecordCount }} 条新记录 · 查看最新
+      {{ t('commandCenter.timeline.newRecords', { count: pendingRecordCount }) }}
     </el-button>
   </section>
 </template>

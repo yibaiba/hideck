@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { en as commandsEn, zhCN as commandsZhCN } from '../src/i18n/messages/commandCenter'
 
 async function source(path: string) {
   return readFile(new URL(path, import.meta.url), 'utf8')
@@ -35,7 +36,9 @@ test('production Vue surfaces present the HiDeck brand consistently', async () =
   assert.match(app, /<el-button[\s\S]*?rejectDisclaimer/)
   assert.doesNotMatch(app, /<input[\s\S]*?v-model="confirmText"/)
   assert.match(zhCN, /disclaimer:\s*\{[\s\S]*?title:\s*'HiDeck 最终用户许可与免责声明'/)
-  assert.match(commands, /HiDeck 命令会话/)
+  assert.match(commands, /<h2>\{\{ t\('commandCenter\.chat\.title'\) \}\}<\/h2>/)
+  assert.equal(commandsZhCN.commandCenter.chat.title, 'HiDeck 命令会话')
+  assert.equal(commandsEn.commandCenter.chat.title, 'HiDeck command session')
   assert.match(settings, /title="HiDeck Gateway"/)
 })
 

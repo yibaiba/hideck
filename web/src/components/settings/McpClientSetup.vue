@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, ref, useId } from 'vue'
-import { MCP_CLIENTS, buildMcpAgentInstructions, buildMcpClientConfig, getMcpClient, type McpClientId } from '../../services/mcp-clients'
+import { MCP_CLIENTS, MCP_TOKEN_PLACEHOLDER, buildMcpAgentInstructions, buildMcpClientConfig, getMcpClient, type McpClientId } from '../../services/mcp-clients'
 import { copyToClipboard } from '../../utils/clipboard'
 
 const props = defineProps<{ endpoint: string; token?: string }>()
@@ -10,26 +11,27 @@ const copyError = ref('')
 const client = computed(() => getMcpClient(selected.value))
 const config = computed(() => buildMcpClientConfig(selected.value, props))
 const instructions = computed(() => buildMcpAgentInstructions(selected.value, props))
+const tokenHint = computed(() => t('voiceOps.mcpClientSetup.replaceToken').split('{token}'))
 
 async function copy(value: string) {
   copyError.value = ''
-  if (!await copyToClipboard(value)) copyError.value = '自动复制未完成，请选择配置文本手动复制。'
+  if (!await copyToClipboard(value)) copyError.value = t('voiceOps.mcpClientSetup.copyFailed')
 }
 </script>
 
 <template>
   <div class="mcp-client-setup">
-    <label class="mcp-client-label" :for="selectorId">Agent / 客户端</label>
-    <el-select :id="selectorId" v-model="selected" aria-label="选择 MCP 客户端" class="mcp-client-select">
+    <label class="mcp-client-label" :for="selectorId">{{ t('voiceOps.mcpClientSetup.clientLabel') }}</label>
+    <el-select :id="selectorId" v-model="selected" :aria-label="t('voiceOps.mcpClientSetup.selectAria')" class="mcp-client-select">
       <el-option v-for="option in MCP_CLIENTS" :key="option.id" :label="option.name" :value="option.id" />
     </el-select>
-    <p class="mcp-client-path">配置文件：<code>{{ client.configPath }}</code></p>
-    <p class="mcp-client-hint">{{ client.hint }} <a :href="client.docsUrl" target="_blank" rel="noopener noreferrer">官方说明</a></p>
-    <p v-if="!token" class="mcp-client-hint">将 <code>&lt;MCP_TOKEN&gt;</code> 替换为令牌。</p>
-    <pre class="mcp-client-config" tabindex="0" :aria-label="`${client.name} ${client.format} 连接配置`">{{ config }}</pre>
+    <p class="mcp-client-path">{{ t('voiceOps.mcpClientSetup.configFile') }}<code>{{ client.configPath }}</code></p>
+    <p class="mcp-client-hint">{{ client.hint }} <a :href="client.docsUrl" target="_blank" rel="noopener noreferrer">{{ t('voiceOps.mcpClientSetup.docsLink') }}</a></p>
+    <p v-if="!token" class="mcp-client-hint">{{ tokenHint[0] }}<code>{{ MCP_TOKEN_PLACEHOLDER }}</code>{{ tokenHint[1] }}</p>
+    <pre class="mcp-client-config" tabindex="0" :aria-label="t('voiceOps.mcpClientSetup.configAria', { name: client.name, format: client.format })">{{ config }}</pre>
     <div class="mcp-client-actions">
-      <el-button @click="copy(config)">{{ token ? '复制连接配置' : '复制配置模板' }}</el-button>
-      <el-button type="primary" plain @click="copy(instructions)">复制给 Agent</el-button>
+      <el-button @click="copy(config)">{{ token ? t('voiceOps.mcpClientSetup.copyConfig') : t('voiceOps.mcpClientSetup.copyTemplate') }}</el-button>
+      <el-button type="primary" plain @click="copy(instructions)">{{ t('voiceOps.mcpClientSetup.copyToAgent') }}</el-button>
     </div>
     <p v-if="copyError" class="mcp-client-error" role="alert">{{ copyError }}</p>
   </div>

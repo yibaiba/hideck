@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import { computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import QrcodeVue from 'qrcode.vue'
@@ -67,7 +68,7 @@ watch(
             class="qr-status__polling"
             :class="{ 'is-visible': polling }"
             :aria-hidden="!polling"
-          >正在查询</span>
+          >{{ t('settingsPage.qr.checking') }}</span>
         </div>
       </div>
       <div class="qr-connect__actions">
@@ -75,15 +76,15 @@ watch(
           v-if="session && (session.status === 'wait' || session.status === 'scaned')"
           plain
           :disabled="busy"
-          aria-label="取消扫码"
+          :aria-label="t('settingsPage.qr.cancelScan')"
           @click="$emit('cancel')"
         >
           <el-icon><Dismiss20Regular /></el-icon>
-          取消
+          {{ t('common.cancel') }}
         </el-button>
         <el-button type="primary" :loading="busy" @click="$emit('start')">
           <el-icon><QrCode24Regular /></el-icon>
-          {{ session ? '重新扫码' : '扫码连接' }}
+          {{ session ? t('settingsPage.qr.scanAgain') : t('settingsPage.qr.startScan') }}
         </el-button>
       </div>
     </div>
@@ -96,14 +97,14 @@ watch(
       </div>
       <div v-else class="qr-connect__empty">
         <el-icon size="34"><QrCode24Regular /></el-icon>
-        <span>尚未创建扫码会话</span>
+        <span>{{ t('settingsPage.qr.noSession') }}</span>
       </div>
     </div>
 
     <div v-if="openURL" class="qr-connect__open">
       <el-button tag="a" :href="openURL" target="_blank" rel="noopener noreferrer" plain>
         <el-icon><Open20Regular /></el-icon>
-        在新窗口打开
+        {{ t('settingsPage.qr.openWindow') }}
       </el-button>
     </div>
 

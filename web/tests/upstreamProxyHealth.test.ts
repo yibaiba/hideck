@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { locale, setLocale } from '../src/i18n/index.ts'
 import { fail, ok, type ServiceResult } from '../src/types/domain.ts'
 import type {
   UpstreamProxy,
@@ -141,6 +142,33 @@ test('exit changes remain visible across subsequent polls and failures', async (
   assert.equal(snapshot['route-1']?.egress, undefined)
   assert.equal(snapshot['route-1']?.lastKnownEgress?.country_code, 'DE')
   assert.equal(snapshot['route-1']?.egressChange, change)
+
+  const previous = locale.value
+  try {
+    setLocale('en')
+    assert.match(snapshot['route-1']?.egressChange || '', /GB 203\.0\.113\.1 → DE 203\.0\.113\.2 \(/)
+    assert.equal(snapshot['route-1']?.detail, '代理未提供可用节点')
+  } finally {
+    setLocale(previous)
+  }
+})
+
+test('cached health fallback follows locale changes without another probe', async () => {
+  let snapshot: UpstreamProxyHealthMap = {}
+  const runner = createUpstreamProbeRunner({
+    probe: async () => fail({ message: '' }),
+    publish: value => { snapshot = value }
+  })
+  const previous = locale.value
+  try {
+    setLocale('zh-CN')
+    await runner.run([enabledProxy])
+    assert.equal(snapshot['route-1']?.detail, '健康探测失败')
+    setLocale('en')
+    assert.equal(snapshot['route-1']?.detail, 'Health probe failed')
+  } finally {
+    setLocale(previous)
+  }
 })
 
 test('configuration change discards the old exit observation', async () => {

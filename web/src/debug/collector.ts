@@ -1,5 +1,6 @@
 import { ref } from 'vue'
 import { toAppError } from '../services/http'
+import { t } from '../i18n'
 
 export type DebugRouteEvent = {
   ts: number
@@ -61,7 +62,7 @@ function recordApiError(err: unknown) {
     status: parsed.status,
     method: parsed.method,
     url: parsed.url,
-    message: String(parsed.message || 'API 请求失败')
+    message: String(parsed.message || t('shell.debug.apiRequestFailed'))
   })
 }
 

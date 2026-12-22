@@ -86,7 +86,7 @@ const secondaryStatus = (d: DeviceMgmtListItem) => {
   <aside class="device-list-panel ui-card">
     <header class="device-rail-header">
       <div>
-        <span>DEVICE RAIL</span>
+        <span>{{ t('deviceOps.deviceListPanel.railEyebrow') }}</span>
         <h2>{{ t('devices.railTitle') }}</h2>
       </div>
       <strong>{{ filteredDevices.length }}<small> / {{ deviceCount }}</small></strong>
@@ -97,17 +97,17 @@ const secondaryStatus = (d: DeviceMgmtListItem) => {
     </div>
 
     <div class="device-rail-filters">
-      <el-select v-model="modelStatusFilter" size="small" placeholder="在线">
+      <el-select v-model="modelStatusFilter" size="small" :placeholder="t('common.online')">
         <el-option :label="t('devices.allStatus')" value="all" />
         <el-option :label="t('devices.onlineOnly')" value="online" />
         <el-option :label="t('devices.offlineOnly')" value="offline" />
       </el-select>
 
-      <el-select v-model="modelSortKey" size="small" placeholder="排序">
+      <el-select v-model="modelSortKey" size="small" :placeholder="t('deviceOps.deviceListPanel.sort')">
         <el-option :label="t('devices.sortName')" value="name" />
         <el-option :label="t('devices.sortSignal')" value="signal" />
       </el-select>
-      <el-select v-model="modelSortDir" size="small" placeholder="方向" class="device-sort-direction">
+      <el-select v-model="modelSortDir" size="small" :placeholder="t('deviceOps.deviceListPanel.direction')" class="device-sort-direction">
         <el-option :label="t('devices.sortAsc')" value="asc" />
         <el-option :label="t('devices.sortDesc')" value="desc" />
       </el-select>

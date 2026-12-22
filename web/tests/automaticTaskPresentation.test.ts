@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { locale, setLocale } from '../src/i18n'
 import type { AutomaticTask, AutomaticTaskRun } from '../src/types/automation'
 import {
   automaticTaskEnvironmentLabel,
@@ -44,6 +45,24 @@ test('presents every automatic task state without success fallback', () => {
   assert.deepEqual(automaticTaskStatus('success'), { label: '成功', tone: 'success' })
   assert.deepEqual(automaticTaskStatus('failed'), { label: '失败', tone: 'danger' })
   assert.deepEqual(automaticTaskStatus('unexpected'), { label: '状态不可用', tone: 'neutral' })
+})
+
+test('task labels and date formatting follow the active locale', () => {
+  const previousLocale = locale.value
+  const timestamp = '2026-08-15T08:00:00Z'
+  const source = task({ task_type: 'call', payload: { hold_seconds: 15 } })
+  try {
+    setLocale('en')
+    assert.deepEqual(automaticTaskStatus('queued'), { label: 'Queued', tone: 'info' })
+    assert.equal(automaticTaskTypeLabel(source), 'Call 15 s')
+    assert.equal(formatAutomaticTaskDate(timestamp), new Date(timestamp).toLocaleString('en-US'))
+    setLocale('zh-CN')
+    assert.deepEqual(automaticTaskStatus('queued'), { label: '排队中', tone: 'info' })
+    assert.equal(automaticTaskTypeLabel(source), '通话 15 秒')
+    assert.equal(formatAutomaticTaskDate(timestamp), new Date(timestamp).toLocaleString('zh-CN'))
+  } finally {
+    setLocale(previousLocale)
+  }
 })
 
 test('derives type environment schedule and payload only from API fields', () => {

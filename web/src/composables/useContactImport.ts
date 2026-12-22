@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { phoneContactsService } from '../services/phone-contacts'
@@ -17,7 +18,6 @@ type ImportTotals = {
 }
 
 const MESSAGE_Z_INDEX = 5100
-const INVALID_FILE_MESSAGE = '请拖入 vcf 或 csv（iOS、Google、三星、小米、华为、OPPO、vivo 通讯录导出）'
 
 function errorMessage(error: unknown, fallback: string) {
   const responseMessage = (error as { response?: { data?: { message?: unknown } } })
@@ -27,9 +27,9 @@ function errorMessage(error: unknown, fallback: string) {
 }
 
 function successMessage(totals: ImportTotals) {
-  return `已导入 ${totals.imported} 个号码`
-    + (totals.skipped ? `，跳过 ${totals.skipped} 条` : '')
-    + (totals.failed ? `，${totals.failed} 个文件失败` : '')
+  return t('calls.contactImport.imported', { count: totals.imported })
+    + (totals.skipped ? t('calls.contactImport.skipped', { count: totals.skipped }) : '')
+    + (totals.failed ? t('calls.contactImport.filesFailed', { count: totals.failed }) : '')
 }
 
 export function useContactImport(options: ContactImportOptions) {
@@ -81,13 +81,13 @@ export function useContactImport(options: ContactImportOptions) {
       totals.skipped += result.skipped
     } catch (error) {
       totals.failed += 1
-      totals.lastError = errorMessage(error, '导入失败')
+      totals.lastError = errorMessage(error, t('calls.contactImport.failed'))
     }
   }
 
   async function finishImport(totals: ImportTotals) {
     if (!totals.imported && !totals.skipped) {
-      ElMessage.error({ message: totals.lastError || '文件里没有识别到联系人。请导出 vcf 或 csv', zIndex: MESSAGE_Z_INDEX })
+      ElMessage.error({ message: totals.lastError || t('calls.contactImport.noContacts'), zIndex: MESSAGE_Z_INDEX })
       return
     }
     options.onComplete?.()
@@ -95,7 +95,7 @@ export function useContactImport(options: ContactImportOptions) {
       await options.reloadContacts({ fresh: true })
     } catch (error) {
       ElMessage.error({
-        message: `${successMessage(totals)}，但列表刷新失败：${errorMessage(error, '请重新加载联系人')}`,
+        message: t('calls.contactImport.refreshFailed', { summary: successMessage(totals), error: errorMessage(error, t('calls.contactImport.reload')) }),
         zIndex: MESSAGE_Z_INDEX
       })
       return
@@ -108,7 +108,7 @@ export function useContactImport(options: ContactImportOptions) {
     resetDropState()
     const files = contactImportFilesFromDataTransfer(event.dataTransfer)
     if (!files.length) {
-      ElMessage.error({ message: INVALID_FILE_MESSAGE, zIndex: MESSAGE_Z_INDEX })
+      ElMessage.error({ message: t('calls.contactImport.invalidFile'), zIndex: MESSAGE_Z_INDEX })
       return
     }
     await importFiles(files)

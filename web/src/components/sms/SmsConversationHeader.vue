@@ -6,6 +6,7 @@ import {
   Delete24Regular
 } from '@vicons/fluent'
 import type { SmsConversationContext } from '../../utils/smsPresentation'
+import { t } from '../../i18n'
 
 defineProps<{
   peer: string
@@ -25,28 +26,28 @@ const emit = defineEmits<{
 <template>
   <header class="sms-conversation-header">
     <div class="sms-conversation-identity">
-      <button v-if="showBack" type="button" class="sms-header-icon sms-back" aria-label="返回会话列表" @click="emit('back')">
+      <button v-if="showBack" type="button" class="sms-header-icon sms-back" :aria-label="t('messaging.header.back')" @click="emit('back')">
         <el-icon><ArrowLeft24Regular /></el-icon>
       </button>
       <div class="sms-conversation-copy">
-        <strong>{{ peer || '请选择会话' }}</strong>
+        <strong>{{ peer || t('messaging.header.selectThread') }}</strong>
         <span>{{ context.deviceLabel }} · {{ context.operatorLabel }}</span>
       </div>
     </div>
 
     <div v-if="peer" class="sms-context-and-actions">
-      <div class="sms-runtime-facts" aria-label="短信运行状态">
+      <div class="sms-runtime-facts" :aria-label="t('messaging.header.runtimeStatus')">
         <span :class="`is-${context.smsTone}`">{{ context.smsLabel }}</span>
         <span :class="`is-${context.imsTone}`">{{ context.imsLabel }}</span>
       </div>
-      <nav aria-label="会话操作">
-        <button type="button" class="sms-header-icon" :disabled="loading" aria-label="刷新会话" title="刷新" @click="emit('refresh')">
+      <nav :aria-label="t('messaging.header.actions')">
+        <button type="button" class="sms-header-icon" :disabled="loading" :aria-label="t('messaging.header.refresh')" :title="t('common.refresh')" @click="emit('refresh')">
           <el-icon :class="{ 'is-loading': loading }"><ArrowSync24Regular /></el-icon>
         </button>
-        <button type="button" class="sms-header-icon" aria-label="跳到最新短信" title="最新" @click="emit('latest')">
+        <button type="button" class="sms-header-icon" :aria-label="t('messaging.header.latest')" :title="t('messaging.header.latestTitle')" @click="emit('latest')">
           <el-icon><ArrowDown24Regular /></el-icon>
         </button>
-        <button type="button" class="sms-header-icon is-danger" aria-label="删除当前对话" title="删除对话" @click="emit('delete')">
+        <button type="button" class="sms-header-icon is-danger" :aria-label="t('messaging.header.deleteThread')" :title="t('messaging.header.deleteThreadTitle')" @click="emit('delete')">
           <el-icon><Delete24Regular /></el-icon>
         </button>
       </nav>

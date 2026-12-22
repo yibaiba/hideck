@@ -23,6 +23,7 @@ import {
   validateAutomaticTaskInput
 } from '../utils/automaticTaskEditor'
 import type { AutomaticTaskProfileOption } from '../utils/automaticTaskEditor'
+import { t } from '../i18n'
 
 const props = defineProps<{
   modelValue: boolean
@@ -36,7 +37,12 @@ const emit = defineEmits<{
   submit: [value: AutomaticTaskInput]
 }>()
 
-const profileOptions = ref<AutomaticTaskProfileOption[]>([])
+const seedProfiles = ref<{ iccid: string; aid: string; nameKey: string }[]>([])
+const fetchedProfiles = ref<AutomaticTaskProfileOption[]>([])
+const profileOptions = computed(() => mergeAutomaticTaskProfiles(
+  seedProfiles.value.map(({ iccid, aid, nameKey }) => automaticTaskProfileOption(iccid, aid, t(nameKey))),
+  fetchedProfiles.value
+))
 const profilesLoading = ref(false)
 const deviceBackend = ref('')
 const configLoading = ref(false)
@@ -100,12 +106,12 @@ async function loadDeviceConfig(deviceID: string) {
   if (requestID !== configRequest) return
   configLoading.value = false
   if (!config.ok) {
-    configError.value = config.error.message || '设备配置读取失败'
+    configError.value = config.error.message || t('automation.editor.configLoadFailed')
     return
   }
   const backend = config.data?.device_backend
   if (!backend) {
-    configError.value = '设备配置未返回后端类型'
+    configError.value = t('automation.editor.configNoBackend')
     return
   }
   deviceBackend.value = backend
@@ -120,10 +126,10 @@ async function loadESIMProfiles() {
   if (requestID !== profileRequest) return
   profilesLoading.value = false
   if (!overview.ok) {
-    ElMessage.error(overview.error.message || 'eSIM profile 加载失败')
+    ElMessage.error(overview.error.message || t('automation.editor.profilesLoadFailed'))
     return
   }
-  profileOptions.value = mergeAutomaticTaskProfiles(profileOptions.value, flattenAutomaticTaskProfiles(overview.data.profiles))
+  fetchedProfiles.value = mergeAutomaticTaskProfiles(fetchedProfiles.value, flattenAutomaticTaskProfiles(overview.data.profiles))
   const current = automaticTaskProfileKey(form.profile_iccid, form.profile_aid || '')
   if (current && profileOptions.value.some((item) => item.key === current)) selectedProfile.value = current
 }
@@ -133,14 +139,15 @@ function resetProfileOptions(deviceID: string) {
   profilesLoading.value = false
   const current = props.devices.find((device) => device.id === deviceID)
   const iccid = currentAutomaticTaskICCID(current)
-  const options: AutomaticTaskProfileOption[] = []
-  if (iccid) options.push(automaticTaskProfileOption(iccid, '', '当前 SIM'))
-  if (form.profile_iccid) options.push(automaticTaskProfileOption(
-    form.profile_iccid,
-    form.profile_aid || '',
-    form.profile_aid ? '任务 eSIM' : '任务 SIM'
-  ))
-  profileOptions.value = mergeAutomaticTaskProfiles([], options)
+  const options: typeof seedProfiles.value = []
+  if (iccid) options.push({ iccid, aid: '', nameKey: 'automation.editor.currentSim' })
+  if (form.profile_iccid) options.push({
+    iccid: form.profile_iccid,
+    aid: form.profile_aid || '',
+    nameKey: form.profile_aid ? 'automation.editor.taskEsim' : 'automation.editor.taskSim'
+  })
+  seedProfiles.value = options
+  fetchedProfiles.value = []
   if (!form.profile_iccid && iccid) {
     form.profile_iccid = iccid
     form.profile_aid = ''
@@ -162,7 +169,7 @@ function setTaskType(value: string | number | boolean | undefined) {
 function submit() {
   if (props.saving) return
   if (deviceConfigUnavailable.value) {
-    formError.value = configError.value || '正在读取设备配置'
+    formError.value = configError.value || t('automation.editor.configLoading')
     return
   }
   const error = validateAutomaticTaskInput(form)
@@ -212,10 +219,10 @@ function focusNameInput() {
       <header class="editor-header">
         <span class="editor-icon" aria-hidden="true"><el-icon><CalendarClock24Regular /></el-icon></span>
         <div>
-          <span>TASK EDITOR</span>
-          <h2>{{ task ? '编辑自动任务' : '新建自动任务' }}</h2>
+          <span>{{ t('automation.display.editor') }}</span>
+          <h2>{{ task ? t('automation.editor.editTitle') : t('automation.editor.createTitle') }}</h2>
         </div>
-        <el-button circle text :disabled="saving" aria-label="关闭自动任务编辑器" @click="handleOpenChange(false)">
+        <el-button circle text :disabled="saving" :aria-label="t('automation.editor.closeAria')" @click="handleOpenChange(false)">
           <el-icon><Dismiss24Regular /></el-icon>
         </el-button>
       </header>
@@ -225,15 +232,15 @@ function focusNameInput() {
       <div v-if="formError" class="form-error" role="alert">{{ formError }}</div>
 
       <section class="form-section">
-        <header><el-icon><DeviceEq24Regular /></el-icon><div><h3>任务与设备</h3><span>选择执行设备和绑定的 SIM / eSIM 配置</span></div></header>
+        <header><el-icon><DeviceEq24Regular /></el-icon><div><h3>{{ t('automation.editor.sectionDevice') }}</h3><span>{{ t('automation.editor.sectionDeviceHint') }}</span></div></header>
         <div class="form-grid form-grid-identity">
-          <el-form-item label="任务名称">
+          <el-form-item :label="t('automation.editor.name')">
             <el-input ref="nameInput" v-model="form.name" maxlength="80" :disabled="saving" />
           </el-form-item>
-          <el-form-item label="状态">
-            <el-switch v-model="form.enabled" :disabled="saving" active-text="启用" inactive-text="停用" />
+          <el-form-item :label="t('automation.editor.status')">
+            <el-switch v-model="form.enabled" :disabled="saving" :active-text="t('automation.editor.enabled')" :inactive-text="t('automation.editor.disabled')" />
           </el-form-item>
-          <el-form-item label="设备">
+          <el-form-item :label="t('automation.editor.device')">
             <el-select v-model="form.device_id" filterable class="w-full" :disabled="saving" @change="changeDevice">
               <el-option v-for="device in devices" :key="device.id" :label="device.name || device.id" :value="device.id" />
             </el-select>
@@ -243,9 +250,9 @@ function focusNameInput() {
               <el-select v-model="selectedProfile" filterable class="w-full" :loading="profilesLoading" :disabled="saving" @change="applyProfile">
                 <el-option v-for="profile in profileOptions" :key="profile.key" :label="profile.label" :value="profile.key" />
               </el-select>
-              <el-tooltip content="读取 eSIM profiles">
-                <el-button :loading="profilesLoading" :disabled="saving || !form.device_id" aria-label="读取 eSIM profiles" @click="loadESIMProfiles">
-                  <el-icon v-if="!profilesLoading"><ArrowClockwise24Regular /></el-icon><span>读取</span>
+              <el-tooltip :content="t('automation.editor.loadProfiles')">
+                <el-button :loading="profilesLoading" :disabled="saving || !form.device_id" :aria-label="t('automation.editor.loadProfiles')" @click="loadESIMProfiles">
+                  <el-icon v-if="!profilesLoading"><ArrowClockwise24Regular /></el-icon><span>{{ t('automation.editor.read') }}</span>
                 </el-button>
               </el-tooltip>
             </div>
@@ -254,59 +261,59 @@ function focusNameInput() {
       </section>
 
       <section class="form-section">
-        <header><el-icon><Sim24Regular /></el-icon><div><h3>执行内容</h3><span>任务能力由当前设备后端和任务类型共同决定</span></div></header>
+        <header><el-icon><Sim24Regular /></el-icon><div><h3>{{ t('automation.editor.sectionPayload') }}</h3><span>{{ t('automation.editor.sectionPayloadHint') }}</span></div></header>
         <div v-if="configError" class="config-state config-error" role="alert">
           <span>{{ configError }}</span>
-          <el-button text :disabled="configLoading || saving" @click="loadDeviceConfig(form.device_id)">重新读取</el-button>
+          <el-button text :disabled="configLoading || saving" @click="loadDeviceConfig(form.device_id)">{{ t('automation.editor.reload') }}</el-button>
         </div>
-        <div v-else-if="configLoading" class="config-state" role="status">正在读取设备能力</div>
-        <el-form-item label="任务类型">
+        <div v-else-if="configLoading" class="config-state" role="status">{{ t('automation.editor.capabilitiesLoading') }}</div>
+        <el-form-item :label="t('automation.editor.taskType')">
           <el-radio-group :model-value="form.task_type" :disabled="taskControlsDisabled" @update:model-value="setTaskType">
-            <el-radio-button value="sms">短信</el-radio-button>
-            <el-radio-button value="call">通话</el-radio-button>
-            <el-radio-button value="public_ip" :disabled="isPCSC">公网 IP</el-radio-button>
+            <el-radio-button value="sms">{{ t('automation.type.sms') }}</el-radio-button>
+            <el-radio-button value="call">{{ t('automation.type.call') }}</el-radio-button>
+            <el-radio-button value="public_ip" :disabled="isPCSC">{{ t('automation.type.publicIp') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
-        <el-form-item v-if="form.task_type !== 'public_ip'" label="运行环境">
+        <el-form-item v-if="form.task_type !== 'public_ip'" :label="t('automation.editor.environment')">
           <el-radio-group v-model="form.environment" :disabled="taskControlsDisabled">
             <el-radio-button value="vowifi">VoWiFi</el-radio-button>
-            <el-radio-button value="cellular" :disabled="isPCSC">蜂窝</el-radio-button>
+            <el-radio-button value="cellular" :disabled="isPCSC">{{ t('automation.environment.cellular') }}</el-radio-button>
           </el-radio-group>
         </el-form-item>
 
         <div v-if="form.task_type === 'sms'" class="form-grid">
-          <el-form-item label="接收号码"><el-input v-model="form.payload.phone" maxlength="32" :disabled="taskControlsDisabled" /></el-form-item>
-          <el-form-item label="短信内容"><el-input v-model="form.payload.message" maxlength="1000" :disabled="taskControlsDisabled" /></el-form-item>
+          <el-form-item :label="t('automation.editor.smsPhone')"><el-input v-model="form.payload.phone" maxlength="32" :disabled="taskControlsDisabled" /></el-form-item>
+          <el-form-item :label="t('automation.editor.smsMessage')"><el-input v-model="form.payload.message" maxlength="1000" :disabled="taskControlsDisabled" /></el-form-item>
         </div>
         <div v-if="form.task_type === 'call'" class="form-grid">
-          <el-form-item label="呼叫号码"><el-input v-model="form.payload.phone" maxlength="32" :disabled="taskControlsDisabled" /></el-form-item>
-          <el-form-item label="保持时长（秒）"><el-input-number v-model="form.payload.hold_seconds" :min="1" :max="60" :disabled="taskControlsDisabled" class="w-full" /></el-form-item>
+          <el-form-item :label="t('automation.editor.callPhone')"><el-input v-model="form.payload.phone" maxlength="32" :disabled="taskControlsDisabled" /></el-form-item>
+          <el-form-item :label="t('automation.editor.holdSeconds')"><el-input-number v-model="form.payload.hold_seconds" :min="1" :max="60" :disabled="taskControlsDisabled" class="w-full" /></el-form-item>
         </div>
       </section>
 
       <section class="form-section">
-        <header><el-icon><CalendarClock24Regular /></el-icon><div><h3>运行计划</h3><span>按设备所在业务时区计算每次计划时间</span></div></header>
+        <header><el-icon><CalendarClock24Regular /></el-icon><div><h3>{{ t('automation.editor.sectionSchedule') }}</h3><span>{{ t('automation.editor.sectionScheduleHint') }}</span></div></header>
         <div class="form-grid form-grid-schedule">
-          <el-form-item label="起始日期"><el-date-picker v-model="form.start_date" type="date" value-format="YYYY-MM-DD" :disabled="saving" class="w-full" /></el-form-item>
-          <el-form-item label="执行时间"><el-time-picker v-model="form.run_time" format="HH:mm" value-format="HH:mm" :disabled="saving" class="w-full" /></el-form-item>
-          <el-form-item label="间隔天数"><el-input-number v-model="form.interval_days" :min="1" :max="365" :disabled="saving" class="w-full" /></el-form-item>
-          <el-form-item label="时区">
+          <el-form-item :label="t('automation.editor.startDate')"><el-date-picker v-model="form.start_date" type="date" value-format="YYYY-MM-DD" :disabled="saving" class="w-full" /></el-form-item>
+          <el-form-item :label="t('automation.editor.runTime')"><el-time-picker v-model="form.run_time" format="HH:mm" value-format="HH:mm" :disabled="saving" class="w-full" /></el-form-item>
+          <el-form-item :label="t('automation.editor.intervalDays')"><el-input-number v-model="form.interval_days" :min="1" :max="365" :disabled="saving" class="w-full" /></el-form-item>
+          <el-form-item :label="t('automation.editor.timezone')">
             <el-select v-model="form.timezone" filterable allow-create :disabled="saving" class="w-full">
               <el-option label="Asia/Shanghai" value="Asia/Shanghai" /><el-option label="Europe/London" value="Europe/London" /><el-option label="UTC" value="UTC" />
             </el-select>
           </el-form-item>
-          <el-form-item label="失败重试"><el-input-number v-model="form.retry_count" :min="0" :max="10" :disabled="saving" class="w-full" /></el-form-item>
-          <el-form-item label="完成通知"><el-switch v-model="form.notify" :disabled="saving" active-text="发送" inactive-text="关闭" /></el-form-item>
+          <el-form-item :label="t('automation.editor.retryCount')"><el-input-number v-model="form.retry_count" :min="0" :max="10" :disabled="saving" class="w-full" /></el-form-item>
+          <el-form-item :label="t('automation.editor.notify')"><el-switch v-model="form.notify" :disabled="saving" :active-text="t('automation.editor.notifyOn')" :inactive-text="t('automation.editor.notifyOff')" /></el-form-item>
         </div>
       </section>
     </el-form>
     <template #footer>
       <div class="editor-footer">
-        <span>{{ task ? '保存后更新现有计划' : '保存后创建新的自动任务' }}</span>
+        <span>{{ task ? t('automation.editor.footerEdit') : t('automation.editor.footerCreate') }}</span>
         <div>
-          <el-button :disabled="saving" @click="handleOpenChange(false)">取消</el-button>
-          <el-button type="primary" :loading="saving" :disabled="saving || deviceConfigUnavailable" @click="submit"><el-icon v-if="!saving"><Save24Regular /></el-icon>保存任务</el-button>
+          <el-button :disabled="saving" @click="handleOpenChange(false)">{{ t('common.cancel') }}</el-button>
+          <el-button type="primary" :loading="saving" :disabled="saving || deviceConfigUnavailable" @click="submit"><el-icon v-if="!saving"><Save24Regular /></el-icon>{{ t('automation.editor.saveTask') }}</el-button>
         </div>
       </div>
     </template>

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 // Results of a card policy action (a toggle, a phone mode, a policy field).
 //
 // A 409 whose policy was saved (a later operation took the start over, or the
@@ -26,13 +27,13 @@ export function policyActionOutcome(r: ServiceResult): PolicyActionOutcome {
     const data = r.data as { pending?: boolean; status?: string; message?: string } | undefined
     if (data && typeof data === 'object' && (data.pending || data.status === 'pending')) {
       // The server's message may say more (e.g. that MWI was not redetected).
-      const message = typeof data.message === 'string' && data.message ? data.message : '卡策略已保存，VoWiFi 正在连接，结果见连接状态'
+      const message = typeof data.message === 'string' && data.message ? data.message : t('esimOps.cardPolicyResult.cardPolicySavedVoWiFiIs')
       return { ok: true, notice: { level: 'info', message } }
     }
     return { ok: true }
   }
   if (savedButNotApplied(r.error?.code)) {
-    return { ok: true, resync: true, notice: { level: 'warning', message: r.error?.message || '卡策略已保存，运行时未应用' } }
+    return { ok: true, resync: true, notice: { level: 'warning', message: r.error?.message || t('esimOps.cardPolicyResult.cardPolicySavedButNot') } }
   }
   return { ok: false }
 }

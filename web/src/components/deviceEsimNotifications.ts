@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import type { EsimNotificationItem } from '../types/api'
 
 export type EsimNotificationDialogState = {
@@ -21,15 +22,15 @@ export function countEsimNotifications(items: EsimNotificationItem[]) {
 export function formatEsimNotificationEvent(event: string) {
   switch (event) {
     case 'install':
-      return '安装'
+      return t('esimOps.deviceEsimNotifications.install')
     case 'enable':
-      return '启用'
+      return t('esimOps.deviceEsimNotifications.enable')
     case 'disable':
-      return '禁用'
+      return t('esimOps.deviceEsimNotifications.disable')
     case 'delete':
-      return '删除'
+      return t('common.delete')
     case '':
-      return '未知'
+      return t('esimOps.deviceEsimNotifications.unknown')
     default:
       return event
   }

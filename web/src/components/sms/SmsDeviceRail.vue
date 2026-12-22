@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { DeviceEq24Regular, Grid24Regular } from '@vicons/fluent'
 import type { SmsDeviceChannelPresentation } from '../../utils/smsPresentation'
+import { t } from '../../i18n'
 
 defineProps<{
   items: readonly SmsDeviceChannelPresentation[]
@@ -13,10 +14,10 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <aside class="sms-device-rail" aria-label="短信设备通道">
+  <aside class="sms-device-rail" :aria-label="t('messaging.rail.ariaLabel')">
     <header>
-      <span>设备</span>
-      <strong>{{ items[0]?.statusLabel || '0/0 在线' }}</strong>
+      <span>{{ t('messaging.rail.devices') }}</span>
+      <strong>{{ items[0]?.statusLabel || t('messaging.presentation.onlineCount', { online: 0, total: 0 }) }}</strong>
     </header>
     <div class="sms-device-scroll">
       <button

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import CommandChat from '../components/commands/CommandChat.vue'
@@ -93,11 +94,11 @@ const stream = useEventStream<CommandEvent>({
 })
 const streamConnected = stream.connected
 const syncWarning = computed(() => [
-  stream.lastError.value ? `实时事件：${stream.lastError.value}` : '',
+  stream.lastError.value ? t('commandCenter.view.realtimeEvents', { error: stream.lastError.value }) : '',
   historyError.value,
   runtimeStatus.syncWarning.value,
-  manualBalanceError.value ? `手动余额：${manualBalanceError.value}` : ''
-].filter(Boolean).join('；'))
+  manualBalanceError.value ? t('commandCenter.view.manualBalance', { error: manualBalanceError.value }) : ''
+].filter(Boolean).join(t('commandCenter.common.listSeparator')))
 
 watch(devices, (nextDevices) => {
   if (nextDevices.some((device) => device.id === selectedDevice.value)) return
@@ -116,9 +117,9 @@ watch(runtimeStatus.lastSyncedAt, () => {
 })
 
 const dangerousTitle = computed(() => {
-  if (dangerousDefinition.value?.name === 'switch') return '切换 eSIM'
-  if (dangerousDefinition.value?.name === 'vocall') return 'VoWiFi 通话'
-  return '切换公网 IP'
+  if (dangerousDefinition.value?.name === 'switch') return t('commandCenter.view.dangerousSwitch')
+  if (dangerousDefinition.value?.name === 'vocall') return t('commandCenter.view.dangerousVocall')
+  return t('commandCenter.view.dangerousRotate')
 })
 
 onMounted(async () => {
@@ -141,16 +142,16 @@ onUnmounted(() => {
 async function loadCatalog() {
   const result = await commandService.catalog()
   if (result.ok) definitions.value = result.data
-  else ElMessage.error(result.error.message || '命令目录加载失败')
+  else ElMessage.error(result.error.message || t('commandCenter.view.catalogLoadFailed'))
 }
 
 async function loadEvents() {
   const latestBeforeRequest = events.value.at(-1)?.id || 0
   const result = await commandService.events({ beforeId: 0, limit: COMMAND_EVENT_PAGE_SIZE })
   if (!result.ok) {
-    const detail = `命令历史：${result.error.message || '加载失败'}`
-    historyError.value = streamStarted.value ? detail : `${detail}；实时连接已暂停以避免回放全部历史`
-    ElMessage.error(result.error.message || '命令历史加载失败')
+    const detail = t('commandCenter.view.historyDetail', { error: result.error.message || t('commandCenter.view.loadFailed') })
+    historyError.value = streamStarted.value ? detail : t('commandCenter.view.streamPaused', { detail })
+    ElMessage.error(result.error.message || t('commandCenter.view.historyLoadFailed'))
     return false
   }
   const liveEvents = events.value.filter((event) => event.id > latestBeforeRequest)
@@ -175,7 +176,7 @@ async function loadOlder() {
   const result = await commandService.events({ beforeId: firstID, limit: COMMAND_EVENT_PAGE_SIZE })
   loadingOlder.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '更早记录加载失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.olderLoadFailed'))
     return
   }
   const merged = mergeCommandEvents(events.value, result.data)
@@ -194,7 +195,7 @@ async function loadRules() {
   if (requestID !== rulesRequestID) return false
   rulesLoading.value = false
   if (!result.ok) {
-    rulesError.value = result.error.message || '运营商规则加载失败'
+    rulesError.value = result.error.message || t('commandCenter.view.rulesLoadFailed')
     ElMessage.error(rulesError.value)
     return false
   }
@@ -210,7 +211,7 @@ async function execute(input: string) {
   const result = await commandService.execute(input)
   executing.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '命令执行失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.executeFailed'))
     return
   }
   const latest = events.value.at(-1)?.id || 0
@@ -258,7 +259,7 @@ async function loadManualBalance(showError = false, deviceID = selectedDevice.va
   const result = await commandService.manualBalance(deviceID)
   if (!manualBalanceRequestScope.isCurrent(request, selectedDevice.value)) return false
   if (!result.ok) {
-    manualBalanceError.value = result.error.message || '手动余额读取失败'
+    manualBalanceError.value = result.error.message || t('commandCenter.view.manualBalanceLoadFailed')
     if (showError) ElMessage.error(manualBalanceError.value)
     return false
   }
@@ -268,17 +269,17 @@ async function loadManualBalance(showError = false, deviceID = selectedDevice.va
 }
 
 async function clearHistory() {
-  const confirmed = await ElMessageBox.confirm('只清除已完成和失败的记录，进行中的命令会保留。', '清除命令历史', {
-    confirmButtonText: '清除', cancelButtonText: '取消', type: 'warning'
+  const confirmed = await ElMessageBox.confirm(t('commandCenter.view.clearHistoryMessage'), t('commandCenter.view.clearHistoryTitle'), {
+    confirmButtonText: t('commandCenter.view.clear'), cancelButtonText: t('common.cancel'), type: 'warning'
   }).then(() => true).catch(() => false)
   if (!confirmed) return
   const result = await commandService.clearHistory()
   if (!result.ok) {
-    ElMessage.error(result.error.message || '清除失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.clearFailed'))
     return
   }
   events.value = events.value.filter((event) => event.execution?.state === 'running')
-  ElMessage.success(`已清除 ${result.data} 条执行记录`)
+  ElMessage.success(t('commandCenter.view.historyCleared', { count: result.data }))
 }
 
 async function startBalance() {
@@ -287,12 +288,12 @@ async function startBalance() {
   const result = await commandService.startBalance(selectedDevice.value)
   querying.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '余额查询失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.balanceFailed'))
     return
   }
   balances.value = [result.data, ...balances.value.filter((item) => item.id !== result.data.id)]
   balanceOpen.value = false
-  ElMessage.success(result.data.state === 'completed' ? '运营商已返回结果' : '查询已发送，正在等待运营商回复')
+  ElMessage.success(result.data.state === 'completed' ? t('commandCenter.view.balanceReturned') : t('commandCenter.view.balanceSent'))
 }
 
 async function saveManualBalance(input: ManualBalanceInput) {
@@ -302,7 +303,7 @@ async function saveManualBalance(input: ManualBalanceInput) {
   const result = await commandService.setManualBalance(operationDeviceID, input)
   manualBalanceSaving.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '手动余额保存失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.manualBalanceSaveFailed'))
     return
   }
   balances.value = [result.data, ...balances.value.filter((item) => item.id !== result.data.id)]
@@ -315,21 +316,21 @@ async function saveManualBalance(input: ManualBalanceInput) {
     manualBalanceDialogExisting.value = result.data
     manualBalanceOpen.value = false
   }
-  ElMessage.success('手动余额已保存')
+  ElMessage.success(t('commandCenter.view.manualBalanceSaved'))
 }
 
 async function clearManualBalance() {
   const operationDeviceID = manualBalanceDeviceID.value
   if (!operationDeviceID || manualBalanceClearing.value) return
-  const confirmed = await ElMessageBox.confirm(`清除 ${operationDeviceID} 的手动余额后，将恢复显示自动查询记录。`, '清除手动余额', {
-    confirmButtonText: '清除', cancelButtonText: '取消', type: 'warning'
+  const confirmed = await ElMessageBox.confirm(t('commandCenter.view.clearManualBalanceMessage', { device: operationDeviceID }), t('commandCenter.view.clearManualBalanceTitle'), {
+    confirmButtonText: t('commandCenter.view.clear'), cancelButtonText: t('common.cancel'), type: 'warning'
   }).then(() => true).catch(() => false)
   if (!confirmed || manualBalanceDeviceID.value !== operationDeviceID) return
   manualBalanceClearing.value = true
   const result = await commandService.clearManualBalance(operationDeviceID)
   manualBalanceClearing.value = false
   if (!result.ok) {
-    ElMessage.error(result.error.message || '手动余额清除失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.manualBalanceClearFailed'))
     return
   }
   balances.value = balances.value.filter((item) => (
@@ -344,7 +345,7 @@ async function clearManualBalance() {
     manualBalanceDialogExisting.value = null
     manualBalanceOpen.value = false
   }
-  ElMessage.success('手动余额已清除')
+  ElMessage.success(t('commandCenter.view.manualBalanceCleared'))
 }
 
 async function openManualBalance() {
@@ -374,11 +375,11 @@ async function confirmDangerous() {
   try {
     command = buildDangerousCommand({ name: definition.name, ...dangerForm })
   } catch (error) {
-    ElMessage.warning(error instanceof Error ? error.message : '快捷动作参数无效')
+    ElMessage.warning(error instanceof Error ? error.message : t('commandCenter.view.invalidQuickAction'))
     return
   }
-  const confirmed = await ElMessageBox.confirm(command, `确认${dangerousTitle.value}`, {
-    confirmButtonText: '执行', cancelButtonText: '取消', type: 'warning'
+  const confirmed = await ElMessageBox.confirm(command, t('commandCenter.view.confirmAction', { action: dangerousTitle.value }), {
+    confirmButtonText: t('commandCenter.view.execute'), cancelButtonText: t('common.cancel'), type: 'warning'
   }).then(() => true).catch(() => false)
   if (!confirmed) return
   dangerousDefinition.value = null
@@ -393,25 +394,25 @@ async function saveRule(rule: CarrierQueryRule, updating: boolean) {
     : await commandService.createRule(rule)
   if (!result.ok) {
     savingRule.value = false
-    ElMessage.error(result.error.message || '规则保存失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.ruleSaveFailed'))
     return
   }
   savingRule.value = false
   const refreshed = await loadRules()
-  if (refreshed) ElMessage.success(updating ? '自定义规则已更新' : '自定义规则已创建')
+  if (refreshed) ElMessage.success(updating ? t('commandCenter.view.ruleUpdated') : t('commandCenter.view.ruleCreated'))
 }
 
 async function deleteRule(id: string) {
   if (ruleOperationBlocked.value) return
-  const confirmed = await ElMessageBox.confirm(`删除自定义规则 ${id}？`, '删除规则', {
-    confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning'
+  const confirmed = await ElMessageBox.confirm(t('commandCenter.view.deleteRuleMessage', { id }), t('commandCenter.view.deleteRuleTitle'), {
+    confirmButtonText: t('common.delete'), cancelButtonText: t('common.cancel'), type: 'warning'
   }).then(() => true).catch(() => false)
   if (!confirmed) return
-  await removeRule(id, '自定义规则已删除')
+  await removeRule(id, t('commandCenter.view.ruleDeleted'))
 }
 
 async function restoreBuiltInRule(id: string) {
-  await removeRule(id, '已恢复服务端内置规则')
+  await removeRule(id, t('commandCenter.view.builtInRestored'))
 }
 
 async function removeRule(id: string, successMessage: string) {
@@ -420,7 +421,7 @@ async function removeRule(id: string, successMessage: string) {
   const result = await commandService.deleteRule(id)
   if (!result.ok) {
     deletingRuleID.value = ''
-    ElMessage.error(result.error.message || '规则删除失败')
+    ElMessage.error(result.error.message || t('commandCenter.view.ruleDeleteFailed'))
     return
   }
   deletingRuleID.value = ''
@@ -501,22 +502,22 @@ function updateRulesOpen(open: boolean) {
       @update:model-value="(open) => { if (!open) dangerousDefinition = null }"
     >
       <el-form label-position="top" @submit.prevent="confirmDangerous">
-        <el-form-item label="设备" required>
+        <el-form-item :label="t('commandCenter.view.device')" required>
           <el-select v-model="dangerForm.device" class="w-full">
             <el-option v-for="device in devices" :key="device.id" :label="device.name || device.id" :value="device.id" />
           </el-select>
         </el-form-item>
-        <el-form-item v-if="dangerousDefinition?.name === 'switch'" label="Profile 序号或 ICCID" required>
+        <el-form-item v-if="dangerousDefinition?.name === 'switch'" :label="t('commandCenter.view.profileTarget')" required>
           <el-input v-model="dangerForm.target" />
         </el-form-item>
         <template v-if="dangerousDefinition?.name === 'vocall'">
-          <el-form-item label="电话号码" required><el-input v-model="dangerForm.phone" /></el-form-item>
-          <el-form-item label="通话秒数"><el-input-number v-model="dangerForm.duration" :min="1" :max="300" /></el-form-item>
+          <el-form-item :label="t('commandCenter.view.phone')" required><el-input v-model="dangerForm.phone" /></el-form-item>
+          <el-form-item :label="t('commandCenter.view.callSeconds')"><el-input-number v-model="dangerForm.duration" :min="1" :max="300" /></el-form-item>
         </template>
       </el-form>
       <template #footer>
-        <el-button @click="dangerousDefinition = null">取消</el-button>
-        <el-button type="warning" @click="confirmDangerous">检查并执行</el-button>
+        <el-button @click="dangerousDefinition = null">{{ t('common.cancel') }}</el-button>
+        <el-button type="warning" @click="confirmDangerous">{{ t('commandCenter.view.reviewAndExecute') }}</el-button>
       </template>
     </el-dialog>
 

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { api } from '../stores/auth'
 
 export type PhoneIdentity = {
@@ -51,7 +52,7 @@ function normalizeIdentity(row: PhoneIdentity): PhoneIdentity {
 function pageInteger(value: unknown, field: string): number {
   const parsed = Number(value)
   if (!Number.isInteger(parsed) || parsed < 0) {
-    throw new Error(`联系人分页响应 ${field} 无效`)
+    throw new Error(t('calls.contactService.invalidPagination', { field }))
   }
   return parsed
 }
@@ -70,15 +71,15 @@ export const phoneContactsService = {
   async listPage(params: PhoneContactsPageParams): Promise<PhoneContactsPage> {
     const res = await api.get('/phone/contacts', { params })
     if (!Array.isArray(res.data?.contacts)) {
-      throw new Error('联系人分页响应 contacts 无效')
+      throw new Error(t('calls.contactService.invalidContacts'))
     }
     const contacts = (res.data.contacts as PhoneIdentity[]).map(normalizeIdentity)
     if (typeof res.data?.has_more !== 'boolean') {
-      throw new Error('联系人分页响应 has_more 无效')
+      throw new Error(t('calls.contactService.invalidHasMore'))
     }
     const nextOffset = pageInteger(res.data?.next_offset, 'next_offset')
     if (res.data.has_more && nextOffset <= params.offset) {
-      throw new Error('联系人分页响应 next_offset 没有前进')
+      throw new Error(t('calls.contactService.invalidOffset'))
     }
     return {
       contacts,
@@ -108,7 +109,7 @@ export const phoneContactsService = {
       }))
     })
     if (!Array.isArray(res.data?.contacts) || res.data.contacts.length !== contacts.length) {
-      throw new Error('批量保存联系人响应不完整')
+      throw new Error(t('calls.contactService.incompleteBatchSave'))
     }
     return (res.data.contacts as PhoneIdentity[]).map(normalizeIdentity)
   },
@@ -120,7 +121,7 @@ export const phoneContactsService = {
     const contacts = res.data?.contacts
     if (!Array.isArray(contacts) || contacts.length === 0 || contacts.some((contact) =>
       typeof contact?.number !== 'string' || !contact.number || contact.contact_id !== contactId)) {
-      throw new Error('更新联系人响应不完整')
+      throw new Error(t('calls.contactService.incompleteUpdate'))
     }
     return (contacts as PhoneIdentity[]).map(normalizeIdentity)
   },
@@ -132,7 +133,7 @@ export const phoneContactsService = {
     const numbers = res.data?.numbers
     if (!Number.isInteger(deleted) || deleted < 1 || !Array.isArray(numbers) ||
       numbers.length !== deleted || numbers.some((number) => typeof number !== 'string' || !number.trim())) {
-      throw new Error('删除联系人响应不完整')
+      throw new Error(t('calls.contactService.incompleteDelete'))
     }
     return { deleted, numbers: [...numbers] }
   },

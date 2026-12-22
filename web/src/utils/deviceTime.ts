@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 export type DeviceTimeInfo = {
   now: string
   timezone: string
@@ -31,14 +32,14 @@ let datePartsFormatter: Intl.DateTimeFormat | null = null
 
 export function configureDeviceTime(info: DeviceTimeInfo, requestStartedAt: number, responseReceivedAt: number) {
   const serverEpoch = Date.parse(info.now)
-  if (!Number.isFinite(serverEpoch)) throw new Error('设备时间 API 返回了无效 now')
+  if (!Number.isFinite(serverEpoch)) throw new Error(t('deviceOps.deviceTime.theDeviceTimeApiReturned3'))
   if (!Number.isInteger(info.offset_seconds) || Math.abs(info.offset_seconds) > 24 * 60 * 60) {
-    throw new Error('设备时间 API 返回了无效 offset_seconds')
+    throw new Error(t('deviceOps.deviceTime.theDeviceTimeApiReturned2'))
   }
   const timezone = String(info.timezone || '').trim()
   if (timezone) validateTimezone(timezone)
   const source = String(info.source || '').trim()
-  if (!source) throw new Error('设备时间 API 未返回检测来源')
+  if (!source) throw new Error(t('deviceOps.deviceTime.theDeviceTimeApiDid'))
 
   const midpoint = requestStartedAt + (responseReceivedAt - requestStartedAt) / 2
   deviceClock = {
@@ -55,7 +56,7 @@ export function resetDeviceTime() {
 }
 
 export function deviceNow(clientNow = Date.now()) {
-  if (!deviceClock) throw new Error('设备时间尚未同步')
+  if (!deviceClock) throw new Error(t('deviceOps.deviceTime.deviceTimeIsNotSynchronized2'))
   return clientNow + deviceClock.clientDeltaMs
 }
 
@@ -95,7 +96,7 @@ function validateTimezone(timezone: string) {
   try {
     new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(0)
   } catch {
-    throw new Error(`设备时间 API 返回了无效 IANA 时区: ${timezone}`)
+    throw new Error(t('deviceOps.deviceTime.theDeviceTimeApiReturned', { timezone }))
   }
 }
 
@@ -136,6 +137,6 @@ function currentDatePartsFormatter() {
 }
 
 function invalidTimeText(value: string | number | Date, options: DeviceTimeFormatOptions) {
-  if (!deviceClock) return '设备时间未同步'
+  if (!deviceClock) return t('deviceOps.deviceTime.deviceTimeIsNotSynchronized')
   return options.fallback ?? (typeof value === 'string' ? value : '')
 }

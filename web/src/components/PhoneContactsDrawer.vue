@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -62,7 +63,7 @@ const saving = ref(false)
 const exporting = ref(false)
 const selectingAll = ref(false)
 
-const selectLabel = computed(() => props.kind === 'sms' ? '填入短信' : '填入拨号')
+const selectLabel = computed(() => props.kind === 'sms' ? t('calls.contacts.selectForSms') : t('calls.contacts.selectForDial'))
 const overlayDialog = {
   appendTo: typeof document === 'undefined' ? undefined : document.body,
   customClass: 'phone-contact-message-box',
@@ -169,7 +170,7 @@ function contactGroupKey(item: PhoneIdentity) {
 
 function contactGroupID(group: ContactGroup) {
   const contactId = String(group.contactId || '').trim()
-  if (!contactId) throw new Error('联系人缺少稳定 ID，无法修改整个联系人')
+  if (!contactId) throw new Error(t('calls.contacts.missingId'))
   return contactId
 }
 
@@ -289,11 +290,11 @@ async function saveManual() {
     saved.forEach((ident, index) => identities.upsertLocal(ident, numbers[index], props.deviceId))
     closeAddForm()
     ElMessage.success({
-      message: numbers.length > 1 ? `已保存联系人，共 ${numbers.length} 个号码` : '已保存联系人',
+      message: numbers.length > 1 ? t('calls.contacts.savedCount', { count: numbers.length }) : t('calls.contacts.saved'),
       zIndex: 5100
     })
   } catch (error) {
-    ElMessage.error({ message: error instanceof Error ? error.message : '保存联系人失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.saveFailed'), zIndex: 5100 })
   } finally {
     saving.value = false
   }
@@ -302,12 +303,12 @@ async function saveManual() {
 async function addNumberToGroup(group: ContactGroup) {
   try {
     const contactId = contactGroupID(group)
-    const { value } = await ElMessageBox.prompt(`给「${group.name}」再加一个号码`, '添加号码', {
+    const { value } = await ElMessageBox.prompt(t('calls.contacts.addNumberPrompt', { name: group.name }), t('calls.contacts.addNumber'), {
       ...overlayDialog,
-      confirmButtonText: '添加',
-      cancelButtonText: '取消',
-      inputPlaceholder: '+86138… 或 10086',
-      inputValidator: (v) => isPhoneContactNumberValid(v) || '号码只能是数字，可带开头的 +'
+      confirmButtonText: t('common.add'),
+      cancelButtonText: t('common.cancel'),
+      inputPlaceholder: t('calls.contacts.numberPlaceholder'),
+      inputValidator: (v) => isPhoneContactNumberValid(v) || t('calls.contacts.invalidNumber')
     })
     const number = normalizePhoneContactNumber(value)
     const ident = await phoneContactsService.save({
@@ -315,31 +316,31 @@ async function addNumberToGroup(group: ContactGroup) {
     })
     identities.upsertLocal(ident, number, props.deviceId)
     expanded.value = group.key
-    ElMessage.success({ message: '已添加号码', zIndex: 5100 })
+    ElMessage.success({ message: t('calls.contacts.numberAdded'), zIndex: 5100 })
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error({ message: error instanceof Error ? error.message : '保存联系人失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.saveFailed'), zIndex: 5100 })
   }
 }
 
 async function editGroup(group: ContactGroup) {
   try {
     const contactId = contactGroupID(group)
-    const { value } = await ElMessageBox.prompt('保存后，来电和短信通知会显示这个名字', '改联系人', {
+    const { value } = await ElMessageBox.prompt(t('calls.contacts.notificationNameHint'), t('calls.contacts.editContact'), {
       ...overlayDialog,
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputPlaceholder: '联系人名字',
+      confirmButtonText: t('common.save'),
+      cancelButtonText: t('common.cancel'),
+      inputPlaceholder: t('calls.contacts.namePlaceholder'),
       inputValue: group.name,
-      inputValidator: (v) => !!String(v || '').trim() || '请填写名字'
+      inputValidator: (v) => !!String(v || '').trim() || t('calls.contacts.nameRequired')
     })
     const name = String(value).trim()
     const saved = await phoneContactsService.updateGroup(contactId, name)
     identities.applyContactGroupUpdate(saved)
-    ElMessage.success({ message: '已更新联系人', zIndex: 5100 })
+    ElMessage.success({ message: t('calls.contacts.updated'), zIndex: 5100 })
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error({ message: error instanceof Error ? error.message : '保存联系人失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.saveFailed'), zIndex: 5100 })
   }
 }
 
@@ -347,41 +348,41 @@ async function deleteGroup(group: ContactGroup) {
   try {
     const contactId = contactGroupID(group)
     await ElMessageBox.confirm(
-      `确定删除「${group.name}」及其所有号码？删除后，来电和短信会重新只显示号码。`,
-      '删除联系人',
+      t('calls.contacts.deleteConfirm', { name: group.name }),
+      t('calls.contacts.deleteContact'),
       {
         ...overlayDialog,
-        confirmButtonText: '确认删除',
-        cancelButtonText: '取消',
+        confirmButtonText: t('calls.contacts.confirmDelete'),
+        cancelButtonText: t('common.cancel'),
         type: 'warning',
         distinguishCancelAndClose: true
       }
     )
     await identities.removeContactGroup(contactId)
-    ElMessage.success({ message: '已删除联系人', zIndex: 5100 })
+    ElMessage.success({ message: t('calls.contacts.deleted'), zIndex: 5100 })
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error({ message: error instanceof Error ? error.message : '删除联系人失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.deleteFailed'), zIndex: 5100 })
   }
 }
 
 async function deleteSelected() {
   if (!selected.value.length) return
   try {
-    await ElMessageBox.confirm(`确定删除选中的 ${selected.value.length} 个号码？`, '批量删除', {
+    await ElMessageBox.confirm(t('calls.contacts.bulkDeleteConfirm', { count: selected.value.length }), t('calls.contacts.bulkDelete'), {
       ...overlayDialog,
-      confirmButtonText: '确认删除',
-      cancelButtonText: '取消',
+      confirmButtonText: t('calls.contacts.confirmDelete'),
+      cancelButtonText: t('common.cancel'),
       type: 'warning',
       distinguishCancelAndClose: true
     })
     await identities.removeContacts(selected.value, props.deviceId)
     selected.value = []
     selecting.value = false
-    ElMessage.success({ message: '已删除选中联系人', zIndex: 5100 })
+    ElMessage.success({ message: t('calls.contacts.selectionDeleted'), zIndex: 5100 })
   } catch (error) {
     if (error === 'cancel' || error === 'close') return
-    ElMessage.error({ message: error instanceof Error ? error.message : '删除联系人失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.deleteFailed'), zIndex: 5100 })
   }
 }
 
@@ -391,7 +392,7 @@ async function exportContacts() {
   try {
     await phoneContactsService.exportFile('vcf')
   } catch (error) {
-    ElMessage.error({ message: error instanceof Error ? error.message : '导出失败', zIndex: 5100 })
+    ElMessage.error({ message: error instanceof Error ? error.message : t('calls.contacts.exportFailed'), zIndex: 5100 })
   } finally {
     exporting.value = false
   }
@@ -422,10 +423,10 @@ async function reload() {
       <div class="picker-header">
         <div class="picker-icon" aria-hidden="true"><el-icon><Person24Regular /></el-icon></div>
         <div>
-          <span>CONTACTS</span>
-          <h2>全部联系人 · {{ peopleCount }}{{ identities.contactsHasMore ? '+' : '' }}</h2>
+          <span>{{ t('calls.contacts.kicker') }}</span>
+          <h2>{{ t('calls.contacts.allTitle', { count: peopleCount, suffix: identities.contactsHasMore ? '+' : '' }) }}</h2>
         </div>
-        <el-button circle aria-label="关闭联系人" @click="handleOpenChange(false)">
+        <el-button circle :aria-label="t('calls.contacts.close')" @click="handleOpenChange(false)">
           <el-icon><Dismiss24Regular /></el-icon>
         </el-button>
       </div>
@@ -443,59 +444,59 @@ async function reload() {
         ref="searchInput"
         v-model="query"
         clearable
-        placeholder="搜索名字、号码、归属地"
-        aria-label="搜索联系人"
+        :placeholder="t('calls.contacts.searchPlaceholder')"
+        :aria-label="t('calls.contacts.searchAria')"
       >
         <template #prefix><el-icon><Search24Regular /></el-icon></template>
       </el-input>
       <button type="button" class="picker-add-toggle" :aria-pressed="adding" @click="toggleAdd">
         <el-icon><Add24Regular /></el-icon>
-        {{ adding ? '取消' : '添加' }}
+        {{ adding ? t('common.cancel') : t('common.add') }}
       </button>
     </div>
-    <div class="picker-actions" role="toolbar" aria-label="联系人管理">
+    <div class="picker-actions" role="toolbar" :aria-label="t('calls.contacts.manageAria')">
       <input ref="fileInput" type="file" accept=".vcf,.vcard,.csv,.txt,text/vcard,text/x-vcard,text/csv" hidden multiple @change="onImportFile">
       <template v-if="selecting">
         <button type="button" class="picker-action" :disabled="selectingAll" @click="toggleSelectAll">
           <el-icon><SelectAllOn24Regular /></el-icon>
-          {{ selectingAll ? '加载中…' : '全选' }}
+          {{ selectingAll ? t('calls.contacts.loadingSelection') : t('calls.history.selectAll') }}
         </button>
         <button type="button" class="picker-action is-danger" :disabled="!selectedCount" @click="deleteSelected">
           <el-icon><Delete24Regular /></el-icon>
-          {{ selectedCount ? `删除 ${selectedCount}` : '删除' }}
+          {{ selectedCount ? t('calls.contacts.deleteCount', { count: selectedCount }) : t('common.delete') }}
         </button>
         <button type="button" class="picker-action" @click="cancelSelection">
           <el-icon><Dismiss24Regular /></el-icon>
-          取消
+          {{ t('common.cancel') }}
         </button>
       </template>
       <template v-else>
-        <button type="button" class="picker-action" :disabled="importing" aria-label="从 vcf 或 csv 文件导入联系人" @click="fileInput?.click()">
+        <button type="button" class="picker-action" :disabled="importing" :aria-label="t('calls.contacts.importAria')" @click="fileInput?.click()">
           <el-icon><ArrowUpload24Regular /></el-icon>
-          {{ importing ? '导入中…' : '导入' }}
+          {{ importing ? t('calls.contacts.importing') : t('calls.contacts.import') }}
         </button>
         <button type="button" class="picker-action" :disabled="exporting" @click="exportContacts">
           <el-icon><ArrowDownload24Regular /></el-icon>
-          {{ exporting ? '导出中…' : '导出' }}
+          {{ exporting ? t('calls.contacts.exporting') : t('calls.contacts.export') }}
         </button>
         <button type="button" class="picker-action" :aria-pressed="selecting" @click="selecting = true">
           <el-icon><CheckboxChecked24Regular /></el-icon>
-          选择
+          {{ t('calls.contacts.select') }}
         </button>
       </template>
     </div>
     <p class="picker-import-hint">
       <el-icon><ArrowUpload24Regular /></el-icon>
-      支持将 vcf / csv 拖到此处导入
+      {{ t('calls.contacts.dropSupported') }}
     </p>
 
     <form v-if="adding" class="picker-form" @submit.prevent="saveManual">
       <label>
-        名字
-        <el-input ref="nameInput" v-model="draftName" name="drawer-contact-name" autocomplete="name" maxlength="64" placeholder="张三" />
+        {{ t('calls.contacts.name') }}
+        <el-input ref="nameInput" v-model="draftName" name="drawer-contact-name" autocomplete="name" maxlength="64" :placeholder="t('calls.contacts.nameExample')" />
       </label>
       <label>
-        号码
+        {{ t('calls.contacts.number') }}
         <el-input
           v-model="draftNumber"
           type="tel"
@@ -503,58 +504,58 @@ async function reload() {
           name="drawer-contact-number"
           autocomplete="tel"
           maxlength="33"
-          placeholder="+86138… 或 10086"
+          :placeholder="t('calls.contacts.numberPlaceholder')"
           :aria-invalid="!!draftNumber.trim() && !isPhoneContactNumberValid(draftNumber)"
           :aria-describedby="draftNumberError ? 'drawer-contact-number-error' : undefined"
         />
       </label>
       <label v-for="(_, index) in extraNumbers" :key="index">
-        号码 {{ index + 2 }}
+        {{ t('calls.contacts.numberIndex', { index: index + 2 }) }}
         <el-input
           v-model="extraNumbers[index]"
           type="tel"
           inputmode="tel"
           maxlength="33"
-          placeholder="再填一个号码"
+          :placeholder="t('calls.contacts.extraNumberPlaceholder')"
           :aria-invalid="!!extraNumbers[index].trim() && !isPhoneContactNumberValid(extraNumbers[index])"
           :aria-describedby="draftNumberError ? 'drawer-contact-number-error' : undefined"
         />
       </label>
-      <button type="button" class="picker-add-more" @click="addExtraNumberField">再加一个号码</button>
-      <button type="submit" :disabled="!canSave">{{ saving ? '保存中…' : '保存' }}</button>
+      <button type="button" class="picker-add-more" @click="addExtraNumberField">{{ t('calls.contacts.addAnother') }}</button>
+      <button type="submit" :disabled="!canSave">{{ saving ? t('calls.contacts.saving') : t('common.save') }}</button>
       <small v-if="draftNumberError" id="drawer-contact-number-error" role="alert">{{ draftNumberError }}</small>
     </form>
 
     <div v-if="identities.contactsError" class="picker-error" role="alert">
       <span>{{ identities.contactsError }}</span>
-      <button type="button" class="icon-button" aria-label="重新加载联系人" @click="reload">
+      <button type="button" class="icon-button" :aria-label="t('calls.contacts.reload')" @click="reload">
         <el-icon><ArrowClockwise24Regular /></el-icon>
       </button>
     </div>
-    <div v-if="identities.contactsLoading && !identities.contacts.length" class="picker-state">正在加载联系人</div>
+    <div v-if="identities.contactsLoading && !identities.contacts.length" class="picker-state">{{ t('calls.contacts.loading') }}</div>
     <div v-else-if="groupedContacts.length" class="picker-list" role="list" @scroll.passive="onContactScroll">
       <article v-for="group in groupedContacts" :key="group.key" class="picker-item" :class="{ 'is-open': expanded === group.key }" role="listitem">
         <div v-if="selecting" class="picker-check" @click.stop>
           <el-checkbox
             :model-value="groupSelected(group)"
-            :aria-label="`选择联系人 ${group.name}`"
+            :aria-label="t('calls.contacts.selectContact', { name: group.name })"
             @change="toggleGroup(group)"
           />
         </div>
-        <button type="button" class="picker-main" :aria-label="`${selectLabel} ${group.name}`" @click="activateGroup(group)">
+        <button type="button" class="picker-main" :aria-label="t('calls.contacts.useContact', { action: selectLabel, name: group.name })" @click="activateGroup(group)">
           <strong>{{ group.name }}</strong>
           <span v-if="group.items.length === 1">{{ group.items[0].display_number || group.items[0].number }}</span>
-          <span v-else>{{ group.items.length }} 个号码 · {{ group.items.map((item) => item.display_number || item.number).join(' / ') }}</span>
+          <span v-else>{{ t('calls.contacts.numberSummary', { count: group.items.length, numbers: group.items.map((item) => item.display_number || item.number).join(' / ') }) }}</span>
           <small v-if="group.items.length === 1 && group.items[0].subtitle">{{ group.items[0].subtitle }}</small>
         </button>
         <template v-if="!selecting">
-          <button type="button" class="icon-button" :aria-label="`给 ${group.name} 添加号码`" @click.stop="addNumberToGroup(group)">
+          <button type="button" class="icon-button" :aria-label="t('calls.contacts.addNumberFor', { name: group.name })" @click.stop="addNumberToGroup(group)">
             <el-icon><Add24Regular /></el-icon>
           </button>
-          <button type="button" class="icon-button" :aria-label="`修改 ${group.name}`" @click.stop="editGroup(group)">
+          <button type="button" class="icon-button" :aria-label="t('calls.contacts.editName', { name: group.name })" @click.stop="editGroup(group)">
             <el-icon><PersonEdit24Regular /></el-icon>
           </button>
-          <button type="button" class="icon-button is-danger" :aria-label="`删除 ${group.name}`" @click.stop="deleteGroup(group)">
+          <button type="button" class="icon-button is-danger" :aria-label="t('calls.contacts.deleteName', { name: group.name })" @click.stop="deleteGroup(group)">
             <el-icon><Delete24Regular /></el-icon>
           </button>
         </template>
@@ -563,7 +564,7 @@ async function reload() {
             <div v-for="item in group.items" :key="item.number" class="picker-number is-check">
               <el-checkbox
                 :model-value="selected.includes(item.number)"
-                :aria-label="`选择 ${item.display_number || item.number}`"
+                :aria-label="t('calls.contacts.selectNumber', { number: item.display_number || item.number })"
                 @change="toggleNumber(item.number)"
               />
               <span>
@@ -583,20 +584,20 @@ async function reload() {
               <span>{{ item.display_number || item.number }}</span>
               <small v-if="item.subtitle">{{ item.subtitle }}</small>
             </button>
-            <button type="button" class="picker-number is-add" @click.stop="addNumberToGroup(group)">再加一个号码</button>
+            <button type="button" class="picker-number is-add" @click.stop="addNumberToGroup(group)">{{ t('calls.contacts.addAnother') }}</button>
           </template>
         </div>
       </article>
       <div v-if="identities.contactsLoadingMore" class="picker-list-footer" role="listitem">
-        <div class="picker-list-status" role="status">正在加载更多联系人</div>
+        <div class="picker-list-status" role="status">{{ t('calls.contacts.loadingMore') }}</div>
       </div>
       <div v-else-if="identities.contactsHasMore" class="picker-list-footer" role="listitem">
-        <button type="button" class="picker-load-more" @click="loadMoreContacts">继续向下滚动加载更多</button>
+        <button type="button" class="picker-load-more" @click="loadMoreContacts">{{ t('calls.contacts.loadMore') }}</button>
       </div>
     </div>
-    <div v-else-if="identities.contacts.length" class="picker-state">没有匹配「{{ query.trim() }}」的联系人</div>
-    <div v-else-if="!identities.contactsError" class="picker-state">还没有联系人。可以添加，或把手机导出的 vcf / csv 拖进来。同一个人有多个号码会合并成一条。</div>
-    <div v-show="dropActive" class="picker-drop-overlay">放开即可导入通讯录</div>
+    <div v-else-if="identities.contacts.length" class="picker-state">{{ t('calls.contacts.noMatch', { query: query.trim() }) }}</div>
+    <div v-else-if="!identities.contactsError" class="picker-state">{{ t('calls.contacts.empty') }}</div>
+    <div v-show="dropActive" class="picker-drop-overlay">{{ t('calls.contacts.dropToImport') }}</div>
     </div>
   </el-drawer>
 </template>

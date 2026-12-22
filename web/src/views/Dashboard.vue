@@ -142,7 +142,7 @@ onMounted(() => {
 
     <section class="fleet-summary" :aria-label="t('dashboard.fleetSummary')">
       <div class="fleet-summary-copy">
-        <span class="section-kicker">FLEET SUMMARY</span>
+        <span class="section-kicker">{{ t('deviceOps.dashboard.summaryEyebrow') }}</span>
         <strong>{{ onlineCount }} / {{ totalCount }}</strong>
         <span>{{ t('dashboard.devicesOnline') }}</span>
       </div>
@@ -183,7 +183,7 @@ onMounted(() => {
 
     <section class="device-overview-toolbar" :aria-label="t('dashboard.filterAria')">
       <div>
-        <span class="section-kicker">DEVICE FLEET</span>
+        <span class="section-kicker">{{ t('deviceOps.dashboard.fleetEyebrow') }}</span>
         <h2>{{ t('dashboard.fleetTitle') }}</h2>
         <p>{{ t('dashboard.showing', { shown: filteredDevices.length, total: totalCount }) }}</p>
       </div>
@@ -223,10 +223,10 @@ onMounted(() => {
     <template v-else>
       <EmptyState
         v-if="filteredDevices.length === 0"
-        title="没有匹配的设备"
-        subtitle="请调整搜索关键词或在线状态筛选"
+        :title="t('deviceOps.dashboard.noMatchingDevices')"
+        :subtitle="t('deviceOps.dashboard.adjustTheSearchTermsOr')"
       />
-      <section v-else :key="deviceGridKey" class="device-status-grid" aria-label="设备实时状态">
+      <section v-else :key="deviceGridKey" class="device-status-grid" :aria-label="t('deviceOps.dashboard.liveDeviceStatus')">
         <DeviceCard
           v-for="(dev, index) in filteredDevices"
           :key="dev.id"

@@ -3,6 +3,7 @@ import type {
   AutomaticTaskRun,
   AutomaticTaskRunStatus
 } from '../types/automation'
+import { intlLocale, t } from '../i18n'
 
 export type AutomaticTaskTone = 'neutral' | 'info' | 'warning' | 'success' | 'danger'
 
@@ -11,58 +12,58 @@ export type AutomaticTaskStatusPresentation = Readonly<{
   tone: AutomaticTaskTone
 }>
 
-const STATUS_PRESENTATION: Readonly<Record<AutomaticTaskRunStatus, AutomaticTaskStatusPresentation>> = {
-  queued: { label: '排队中', tone: 'info' },
-  running: { label: '执行中', tone: 'warning' },
-  success: { label: '成功', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' }
+const STATUS_TONES: Readonly<Record<AutomaticTaskRunStatus, AutomaticTaskTone>> = {
+  queued: 'info',
+  running: 'warning',
+  success: 'success',
+  failed: 'danger'
 }
 
 export function automaticTaskStatus(status?: string): AutomaticTaskStatusPresentation {
-  if (!status) return { label: '未运行', tone: 'neutral' }
-  return STATUS_PRESENTATION[status as AutomaticTaskRunStatus]
-    ?? { label: '状态不可用', tone: 'neutral' }
+  if (!status) return { label: t('automation.status.never'), tone: 'neutral' }
+  if (!Object.prototype.hasOwnProperty.call(STATUS_TONES, status)) return { label: t('automation.status.unavailable'), tone: 'neutral' }
+  return { label: t(`automation.status.${status}`), tone: STATUS_TONES[status as AutomaticTaskRunStatus] }
 }
 
 export function automaticTaskTypeLabel(task: Readonly<AutomaticTask>): string {
-  if (task.task_type === 'sms') return '短信'
-  if (task.task_type === 'public_ip') return '公网 IP'
+  if (task.task_type === 'sms') return t('automation.type.sms')
+  if (task.task_type === 'public_ip') return t('automation.type.publicIp')
   if (task.task_type === 'call') {
     const seconds = task.payload.hold_seconds
-    return seconds ? `通话 ${seconds} 秒` : '通话'
+    return seconds ? t('automation.type.callSeconds', { seconds }) : t('automation.type.call')
   }
-  return '任务类型不可用'
+  return t('automation.type.unavailable')
 }
 
 export function automaticTaskEnvironmentLabel(task: Readonly<AutomaticTask>): string {
   if (task.environment === 'vowifi') return 'VoWiFi'
-  if (task.environment === 'cellular') return '蜂窝'
-  return '运行环境不可用'
+  if (task.environment === 'cellular') return t('automation.environment.cellular')
+  return t('automation.environment.unavailable')
 }
 
 export function automaticTaskScheduleLabel(task: Readonly<AutomaticTask>): string {
   const interval = Number.isFinite(task.interval_days) && task.interval_days > 0
-    ? `每 ${task.interval_days} 天`
-    : '间隔未提供'
-  return `${interval} ${task.run_time || '时间未提供'}`
+    ? t('automation.schedule.everyDays', { days: task.interval_days })
+    : t('automation.schedule.intervalMissing')
+  return `${interval} ${task.run_time || t('automation.schedule.timeMissing')}`
 }
 
 export function automaticTaskPayloadSummary(task: Readonly<AutomaticTask>): string {
   const phone = task.payload.phone?.trim()
   const message = task.payload.message?.trim()
-  if (task.task_type === 'call') return phone || '未提供呼叫号码'
-  if (task.task_type === 'public_ip') return '读取蜂窝公网 IP'
-  if (task.task_type !== 'sms') return '任务内容不可用'
+  if (task.task_type === 'call') return phone || t('automation.payload.callPhoneMissing')
+  if (task.task_type === 'public_ip') return t('automation.payload.publicIp')
+  if (task.task_type !== 'sms') return t('automation.payload.unavailable')
   if (phone && message) return `${message} → ${phone}`
-  return message || phone || '未提供短信内容'
+  return message || phone || t('automation.payload.smsMissing')
 }
 
 export function automaticTaskNextRun(
   task: Readonly<AutomaticTask>,
   formatter: (value: string) => string = formatAutomaticTaskDate
 ): string {
-  if (!task.enabled) return '已停用'
-  return task.next_run_at ? formatter(task.next_run_at) : '未安排'
+  if (!task.enabled) return t('automation.nextRun.disabled')
+  return task.next_run_at ? formatter(task.next_run_at) : t('automation.nextRun.unscheduled')
 }
 
 export function automaticTaskSummary(tasks: readonly AutomaticTask[]) {
@@ -80,14 +81,14 @@ export function automaticTaskSummary(tasks: readonly AutomaticTask[]) {
 }
 
 export function automaticTaskRunResult(run: Readonly<AutomaticTaskRun>): string {
-  return run.error?.trim() || run.output?.trim() || '未提供执行结果'
+  return run.error?.trim() || run.output?.trim() || t('automation.runResultMissing')
 }
 
 export function formatAutomaticTaskDate(value?: string): string {
-  if (!value) return '未提供'
+  if (!value) return t('automation.date.missing')
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '时间不可用'
-  return date.toLocaleString()
+  if (Number.isNaN(date.getTime())) return t('automation.date.invalid')
+  return date.toLocaleString(intlLocale())
 }
 
 function validTimestamp(value?: string): boolean {

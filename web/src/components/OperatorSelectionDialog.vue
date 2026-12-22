@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { devicesService } from '../services/devices'
 import type { OperatorCandidate, OperatorSelection, OperatorSelectionRAT } from '../types/api'
@@ -51,7 +52,7 @@ const loadCurrent = async () => {
     if (!res.ok) throw new Error(res.error.message)
     currentSelection.value = res.data
   } catch (e: any) {
-    ElMessage.error(e.message || '加载当前配置失败')
+    ElMessage.error(e.message || t('deviceOps.operatorSelectionDialog.couldNotLoadCurrentSettings'))
   } finally {
     loading.value = false
   }
@@ -62,7 +63,7 @@ const doScan = async () => {
   try {
     await devicesStore.startOperatorScan(props.deviceId)
   } catch (e: any) {
-    ElMessage.error(e.message || '扫描网络失败')
+    ElMessage.error(e.message || t('deviceOps.operatorSelectionDialog.couldNotScanForNetworks'))
   }
 }
 
@@ -71,11 +72,11 @@ const setModeAuto = async () => {
   try {
     const res = await devicesService.setOperatorSelection(props.deviceId, { mode: 'automatic' })
     if (!res.ok) throw new Error(res.error.message)
-    ElMessage.success('已恢复自动选网')
+    ElMessage.success(t('deviceOps.operatorSelectionDialog.automaticNetworkSelectionRestored'))
     emit('updated')
     await loadCurrent()
   } catch (e: any) {
-    ElMessage.error(e.message || '设置失败')
+    ElMessage.error(e.message || t('deviceOps.operatorSelectionDialog.couldNotApplyNetworkSettings'))
   } finally {
     loading.value = false
   }
@@ -92,11 +93,11 @@ const setModeManual = async (candidate: OperatorCandidate) => {
       rat
     })
     if (!res.ok) throw new Error(res.error.message)
-    ElMessage.success(`已锁定网络 ${candidate.plmn}`)
+    ElMessage.success(t('deviceOps.operatorSelectionDialog.lockedToNetwork', { plmn: candidate.plmn }))
     emit('updated')
     await loadCurrent()
   } catch (e: any) {
-    ElMessage.error(e.message || '设置失败')
+    ElMessage.error(e.message || t('deviceOps.operatorSelectionDialog.couldNotApplyNetworkSettings'))
   } finally {
     loading.value = false
   }
@@ -116,9 +117,9 @@ watch(scanState, (next) => {
   const notifyKey = `${next.scan_id}:${next.status}`
   if (notifyKey === lastNotifiedScanKey.value) return
   if (next.status === 'complete') {
-    ElMessage.success('运营商扫描完成')
+    ElMessage.success(t('deviceOps.operatorSelectionDialog.carrierScanComplete'))
   } else if (next.status === 'failed' && next.retryable) {
-    ElMessage.warning(next.message || '扫描超时或模组忙，请稍后重试')
+    ElMessage.warning(next.message || t('deviceOps.operatorSelectionDialog.theScanTimedOutOr'))
   }
   lastNotifiedScanKey.value = notifyKey
 })
@@ -128,7 +129,7 @@ watch(scanState, (next) => {
   <el-dialog
     :model-value="modelValue"
     @update:model-value="handleDialogModelUpdate"
-    title="运营商网络选择"
+    :title="t('deviceOps.operatorSelectionDialog.carrierNetworkSelection')"
     width="min(500px, 92vw)"
     class="glass-modal"
   >
@@ -136,24 +137,24 @@ watch(scanState, (next) => {
       <!-- 当前状态 -->
       <div class="bg-[var(--ui-surface-muted)] rounded-[var(--ui-radius-lg)] p-4 mb-4 border border-[var(--ui-border)]">
         <div class="flex justify-between items-center mb-2">
-          <span class="font-medium text-[var(--ui-text)]">当前模式</span>
+          <span class="font-medium text-[var(--ui-text)]">{{ t('deviceOps.operatorSelectionDialog.currentMode') }}</span>
           <span class="px-2 py-0.5 rounded-[var(--ui-radius-sm)] text-xs font-medium" 
             :class="currentSelection?.mode === 'automatic' ? 'bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300' : 'bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300'">
-            {{ currentSelection?.mode === 'automatic' ? '自动' : '手动锁定' }}
+            {{ currentSelection?.mode === 'automatic' ? t('deviceOps.operatorSelectionDialog.automatic') : t('deviceOps.operatorSelectionDialog.manualLock') }}
           </span>
         </div>
         <div v-if="currentSelection?.mode === 'manual'" class="flex justify-between items-center">
-          <span class="text-[var(--ui-muted)]">已锁定 PLMN</span>
+          <span class="text-[var(--ui-muted)]">{{ t('deviceOps.operatorSelectionDialog.lockedPlmn') }}</span>
           <span class="font-mono text-[var(--ui-text)]">{{ currentSelection.plmn || '--' }}</span>
         </div>
       </div>
 
       <div class="flex gap-3 mb-4">
         <el-button @click="doScan" :loading="scanning" class="flex-1" type="primary" plain>
-          {{ scanning ? '扫描中...' : '扫描可用网络' }}
+          {{ scanning ? t('deviceOps.operatorSelectionDialog.scanning') : t('deviceOps.operatorSelectionDialog.scanAvailableNetworks') }}
         </el-button>
         <el-button @click="setModeAuto" :disabled="loading || currentSelection?.mode === 'automatic'" class="flex-1">
-          恢复自动选网
+          {{ t('deviceOps.operatorSelectionDialog.restoreAutomaticNetworkSelection') }}
         </el-button>
       </div>
 
@@ -170,9 +171,9 @@ watch(scanState, (next) => {
         >
           <div>
             <div class="font-medium text-[var(--ui-text)] flex items-center gap-2">
-              {{ c.operator_name || c.short_name || '未知网络' }}
-              <span v-if="c.status === 'current'" class="text-xs px-1.5 py-0.5 rounded-full bg-[var(--ui-success-surface)] text-[var(--ui-success)] font-bold border border-[color-mix(in_srgb,var(--ui-success)_28%,var(--ui-border))]">当前</span>
-              <span v-else-if="c.status === 'forbidden'" class="text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300 font-bold border border-red-200 dark:border-red-500/30">禁用</span>
+              {{ c.operator_name || c.short_name || t('deviceOps.operatorSelectionDialog.unknownNetwork') }}
+              <span v-if="c.status === 'current'" class="text-xs px-1.5 py-0.5 rounded-full bg-[var(--ui-success-surface)] text-[var(--ui-success)] font-bold border border-[color-mix(in_srgb,var(--ui-success)_28%,var(--ui-border))]">{{ t('deviceOps.operatorSelectionDialog.current') }}</span>
+              <span v-else-if="c.status === 'forbidden'" class="text-xs px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-500/20 dark:text-red-300 font-bold border border-red-200 dark:border-red-500/30">{{ t('deviceOps.operatorSelectionDialog.forbidden') }}</span>
             </div>
             <div class="text-xs text-[var(--ui-muted)] font-mono mt-0.5">
               {{ c.plmn }} • {{ ratDisplay(c) }}
@@ -180,16 +181,16 @@ watch(scanState, (next) => {
           </div>
           <div>
             <el-button type="primary" link size="small" class="opacity-0 group-hover:opacity-100 transition-opacity">
-              锁定
+              {{ t('deviceOps.operatorSelectionDialog.lock') }}
             </el-button>
           </div>
         </div>
       </div>
       <div v-else-if="scanning" class="py-8 text-center text-[var(--ui-muted)] flex flex-col items-center justify-center space-y-3">
-        <span>正在搜索周围网络，这可能需要 1-3 分钟...</span>
+        <span>{{ t('deviceOps.operatorSelectionDialog.searchingForNearbyNetworksThis') }}</span>
       </div>
       <div v-else-if="scanRetryable" class="py-8 text-center text-amber-600 dark:text-amber-300 flex flex-col items-center justify-center space-y-3">
-        <span>{{ scanMessage || '扫描超时或模组忙，请稍后重试' }}</span>
+        <span>{{ scanMessage || t('deviceOps.operatorSelectionDialog.theScanTimedOutOr') }}</span>
       </div>
     </div>
   </el-dialog>

@@ -108,11 +108,11 @@ test('sun button wiring stays a two-state navy toggle', () => {
 })
 
 test('classic is applied from settings and never from the header control', () => {
-  assert.match(settings, /经典主题/)
+  assert.match(settings, /\{\{ t\('settings\.classic'\) \}\}/)
   assert.match(settings, /applyClassicTheme/)
   assert.match(settings, /restoreNavyTheme\('navy-night'\)/)
-  assert.doesNotMatch(shell, /applyClassic|经典/)
-  assert.doesNotMatch(switchDark, /经典/)
+  assert.doesNotMatch(shell, /applyClassic|settings\.classic|经典/)
+  assert.doesNotMatch(switchDark, /settings\.classic|经典/)
   assert.match(themeUtil, /nextNavyTheme/)
 })
 
@@ -184,9 +184,9 @@ test('secondary copy and timestamps use --ui-muted instead of navy --ui-text', (
   const fieldRow = source('../src/components/FieldRow.vue')
   const debug = source('../src/components/DebugPanel.vue')
   const app = source('../src/App.vue')
-  assert.match(settings, /<h3 class="text-lg font-bold text-\[var\(--ui-text\)\]">安全<\/h3>/)
-  assert.match(settings, /更新访问凭证<\/p>/)
-  assert.match(settings, /text-\[var\(--ui-muted\)\]">更新访问凭证/)
+  assert.match(settings, /<h3 class="text-lg font-bold text-\[var\(--ui-text\)\]">\{\{ t\('settingsPage\.view\.security'\) \}\}<\/h3>/)
+  assert.match(settings, /\{\{ t\('settingsPage\.view\.securityHint'\) \}\}<\/p>/)
+  assert.match(settings, /text-\[var\(--ui-muted\)\]">\{\{ t\('settingsPage\.view\.securityHint'\) \}\}/)
   assert.match(empty, /text-\[var\(--ui-text\)\]">\{\{ title \}\}<\/div>/)
   assert.match(empty, /text-\[var\(--ui-muted\)\]">\{\{ subtitle \}\}<\/div>/)
   assert.match(fieldRow, /text-\[var\(--ui-muted\)\] shrink-0/)

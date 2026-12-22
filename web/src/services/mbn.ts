@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { api } from '../stores/auth'
 
 export type MBNProfile = { index: number; name: string; version: string; date: string; selected: boolean; activated: boolean; origin: string }
@@ -36,12 +37,50 @@ export const mbnService = {
 }
 
 export const mbnRunning = (op: MBNOperation) => ['queued', 'running', 'cancelling'].includes(op.status)
-export const mbnStatusLabel: Record<string, string> = {
-  queued: '排队中', running: '执行中', cancelling: '正在取消', succeeded: '已完成', failed: '失败', cancelled: '已取消', needs_attention: '需要处理'
+const mbnStatusKeys: Readonly<Record<string, string>> = {
+  queued: 'esimOps.mbn.queued',
+  running: 'esimOps.mbn.running',
+  cancelling: 'esimOps.mbn.cancelling',
+  succeeded: 'esimOps.mbn.completed',
+  failed: 'common.failed',
+  cancelled: 'esimOps.mbn.cancelled',
+  needs_attention: 'esimOps.mbn.needsAttention'
 }
-export const mbnKindLabel: Record<string, string> = { apply: '应用配置', import: '导入模组', delete: '删除配置', trial: '自动试配', restore: '恢复配置' }
-export const mbnStageLabel: Record<string, string> = {
-  queued: '等待执行', reading_original: '读取原配置', original_saved: '已记录原配置', preparing: '暂停通话和数据服务', applying: '写入配置', waiting_reboot: '等待模组重启',
-  verifying: '确认配置已生效', uploading_to_modem: '传输文件', importing: '导入配置', deleting: '删除配置', restoring: '恢复原配置',
-  observing_registration: '等待稳定驻网', candidate_complete: '当前配置测试结束', restored: '原配置已恢复', resuming: '恢复通话和数据服务'
+
+export function mbnStatusLabel(status: string): string {
+  return Object.hasOwn(mbnStatusKeys, status) ? t(mbnStatusKeys[status]) : status
+}
+
+const mbnKindKeys: Readonly<Record<string, string>> = {
+  apply: 'esimOps.mbn.applyProfile',
+  import: 'esimOps.mbn.importToModem',
+  delete: 'esimOps.mbn.deleteProfile',
+  trial: 'esimOps.mbn.automaticTrial',
+  restore: 'esimOps.mbn.restoreProfile'
+}
+
+export function mbnKindLabel(kind: string): string {
+  return Object.hasOwn(mbnKindKeys, kind) ? t(mbnKindKeys[kind]) : kind
+}
+
+const mbnStageKeys: Readonly<Record<string, string>> = {
+  queued: 'esimOps.mbn.waitingToRun',
+  reading_original: 'esimOps.mbn.readingOriginalProfile',
+  original_saved: 'esimOps.mbn.originalProfileRecorded',
+  preparing: 'esimOps.mbn.pausingCallsAndData',
+  applying: 'esimOps.mbn.writingProfile',
+  waiting_reboot: 'esimOps.mbn.waitingForModemRestart',
+  verifying: 'esimOps.mbn.verifyingActiveProfile',
+  uploading_to_modem: 'esimOps.mbn.transferringFile',
+  importing: 'esimOps.mbn.importingProfile',
+  deleting: 'esimOps.mbn.deleteProfile',
+  restoring: 'esimOps.mbn.restoringOriginalProfile',
+  observing_registration: 'esimOps.mbn.waitingForStableNetworkRegistration',
+  candidate_complete: 'esimOps.mbn.profileTestComplete',
+  restored: 'esimOps.mbn.originalProfileRestored',
+  resuming: 'esimOps.mbn.resumingCallsAndData'
+}
+
+export function mbnStageLabel(stage: string): string {
+  return Object.hasOwn(mbnStageKeys, stage) ? t(mbnStageKeys[stage]) : stage
 }

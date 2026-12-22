@@ -17,6 +17,7 @@ import {
   automaticTaskStatus,
   formatAutomaticTaskDate
 } from '../utils/automaticTaskPresentation'
+import { t } from '../i18n'
 
 const RUN_REFRESH_INTERVAL_MS = 3_000
 const PAGE_SIZE = 20
@@ -64,7 +65,7 @@ async function loadRuns(silent = false) {
   loading.value = false
   loaded.value = true
   if (!result.ok) {
-    runsError.value = result.error.message || '运行记录加载失败'
+    runsError.value = result.error.message || t('automation.runs.loadFailed')
     if (!silent) ElMessage.error(runsError.value)
     return
   }
@@ -101,28 +102,28 @@ function handleOpenChange(open: boolean) {
       <header class="runs-header">
         <span class="runs-icon" aria-hidden="true"><el-icon><History24Regular /></el-icon></span>
         <div>
-          <span>EXECUTION HISTORY</span>
-          <h2>{{ task ? `${task.name} · 运行记录` : '运行记录' }}</h2>
+          <span>{{ t('automation.display.runs') }}</span>
+          <h2>{{ task ? t('automation.runs.titleWithTask', { name: task.name }) : t('automation.runs.title') }}</h2>
         </div>
-        <el-button circle text aria-label="关闭运行记录" @click="handleOpenChange(false)"><el-icon><Dismiss24Regular /></el-icon></el-button>
+        <el-button circle text :aria-label="t('automation.runs.closeAria')" @click="handleOpenChange(false)"><el-icon><Dismiss24Regular /></el-icon></el-button>
       </header>
     </template>
 
-    <section class="runs-toolbar" aria-label="运行记录摘要">
-      <div><strong>{{ loaded ? total : '—' }}</strong><span>条真实执行记录</span></div>
+    <section class="runs-toolbar" :aria-label="t('automation.runs.summaryAria')">
+      <div><strong>{{ loaded ? total : '—' }}</strong><span>{{ t('automation.runs.countLabel') }}</span></div>
       <el-button :loading="loading" :disabled="loading || !task" @click="loadRuns(false)">
-        <el-icon v-if="!loading"><ArrowClockwise24Regular /></el-icon>刷新
+        <el-icon v-if="!loading"><ArrowClockwise24Regular /></el-icon>{{ t('common.refresh') }}
       </el-button>
     </section>
 
     <div v-if="runsError" class="runs-error" role="alert">
       <span>{{ runsError }}</span>
-      <el-button text :disabled="loading" @click="loadRuns(false)">重新读取</el-button>
+      <el-button text :disabled="loading" @click="loadRuns(false)">{{ t('automation.runs.reload') }}</el-button>
     </div>
-    <div v-if="loading && !loaded" class="runs-state">正在读取运行记录</div>
+    <div v-if="loading && !loaded" class="runs-state">{{ t('automation.runs.loading') }}</div>
     <div v-else-if="loaded && !runs.length" class="runs-state">
-      <strong>暂无运行记录</strong>
-      <span>该任务尚未产生可显示的执行结果</span>
+      <strong>{{ t('automation.runs.empty') }}</strong>
+      <span>{{ t('automation.runs.emptyHint') }}</span>
     </div>
     <div v-else-if="runs.length" class="run-timeline" aria-live="polite">
       <article v-for="run in runs" :key="run.id" class="run-item" :class="`tone-${automaticTaskStatus(run.status).tone}`">
@@ -139,9 +140,9 @@ function handleOpenChange(open: boolean) {
           </header>
           <p :class="{ 'run-error-text': run.error }">{{ automaticTaskRunResult(run) }}</p>
           <dl>
-            <div><dt>尝试</dt><dd>{{ run.attempts }}</dd></div>
-            <div><dt>开始</dt><dd>{{ formatAutomaticTaskDate(run.started_at) }}</dd></div>
-            <div><dt>完成</dt><dd>{{ formatAutomaticTaskDate(run.finished_at) }}</dd></div>
+            <div><dt>{{ t('automation.runs.attempts') }}</dt><dd>{{ run.attempts }}</dd></div>
+            <div><dt>{{ t('automation.runs.started') }}</dt><dd>{{ formatAutomaticTaskDate(run.started_at) }}</dd></div>
+            <div><dt>{{ t('automation.runs.finished') }}</dt><dd>{{ formatAutomaticTaskDate(run.finished_at) }}</dd></div>
           </dl>
         </div>
       </article>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { intlLocale, t } from '../i18n'
 import { ref } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { ArrowUpload24Regular, Document24Regular } from '@vicons/fluent'
@@ -27,32 +28,32 @@ async function download(asset: MBNAsset) {
 }
 async function remove(asset: MBNAsset) {
   try {
-    await ElMessageBox.confirm(`删除 ${asset.name}？只删除 HiDeck 保存的文件，不影响模组内的配置。正在使用的文件无法删除。`, '删除文件', { type: 'warning' })
+    await ElMessageBox.confirm(t('esimOps.mbnFileLibrary.deleteThisOnlyRemovesThe', { name: asset.name }), t('esimOps.mbnFileLibrary.deleteFile'), { type: 'warning' })
     await mbnService.deleteFile(asset.id); emit('refresh')
   } catch (err) { if (err !== 'cancel' && err !== 'close') emit('error', err) }
 }
 </script>
 <template>
   <div class="mbn-files">
-    <p class="mbn-file-note">上传只保存文件。要写入模组，请在上传后点击“导入模组”。</p>
+    <p class="mbn-file-note">{{ t('esimOps.mbnFileLibrary.uploadingOnlyStoresTheFile') }}</p>
     <el-form label-position="top" class="mbn-file-form" :disabled="blocked || uploading">
-      <el-form-item label="适用型号（可选）"><el-input v-model="model" placeholder="例如 EC20F" /></el-form-item>
-      <el-form-item label="适用固件（可选）"><el-input v-model="firmware" placeholder="文件适用的固件版本" /></el-form-item>
-      <el-form-item label="文件来源" class="mbn-source-field"><el-input v-model="source" placeholder="下载地址或提供方" /></el-form-item>
+      <el-form-item :label="t('esimOps.mbnFileLibrary.supportedModelOptional')"><el-input v-model="model" :placeholder="t('esimOps.mbnFileLibrary.forExampleEc20F')" /></el-form-item>
+      <el-form-item :label="t('esimOps.mbnFileLibrary.supportedFirmwareOptional')"><el-input v-model="firmware" :placeholder="t('esimOps.mbnFileLibrary.firmwareVersionSupportedByThis')" /></el-form-item>
+      <el-form-item :label="t('esimOps.mbnFileLibrary.fileSource')" class="mbn-source-field"><el-input v-model="source" :placeholder="t('esimOps.mbnFileLibrary.downloadUrlOrProvider')" /></el-form-item>
       <div class="mbn-upload">
         <el-icon class="mbn-upload-icon" aria-hidden="true"><ArrowUpload24Regular /></el-icon>
         <div class="mbn-upload-copy">
-          <strong>上传 MBN 文件</strong>
-          <p>选择 .mbn 文件，保留原始内容。</p>
-          <span v-if="fileName" class="mbn-selected-file" aria-live="polite">{{ uploading ? '正在上传：' : fileSaved ? '已保存：' : '上次选择：' }}{{ fileName }}</span>
+          <strong>{{ t('esimOps.mbnFileLibrary.uploadMbnFile') }}</strong>
+          <p>{{ t('esimOps.mbnFileLibrary.chooseAnMbnFileIts') }}</p>
+          <span v-if="fileName" class="mbn-selected-file" aria-live="polite">{{ uploading ? t('esimOps.mbnFileLibrary.uploading2') : fileSaved ? t('esimOps.mbnFileLibrary.saved') : t('esimOps.mbnFileLibrary.lastSelected') }}{{ fileName }}</span>
         </div>
-        <el-button :loading="uploading" :disabled="blocked || uploading" @click="fileInput?.click()">{{ uploading ? '正在上传' : '选择文件' }}</el-button>
+        <el-button :loading="uploading" :disabled="blocked || uploading" @click="fileInput?.click()">{{ uploading ? t('esimOps.mbnFileLibrary.uploading') : t('esimOps.mbnFileLibrary.chooseFile') }}</el-button>
         <input ref="fileInput" class="mbn-file-input" type="file" accept=".mbn" :disabled="blocked || uploading" @change="upload" />
       </div>
     </el-form>
-    <p class="mbn-file-hint">请自行确认型号和固件是否匹配。这里不能导出模组内置的 MBN。</p>
-    <div v-if="!assets.length" class="mbn-files-empty"><el-icon aria-hidden="true"><Document24Regular /></el-icon><strong>暂无文件</strong><p>点击“选择文件”上传 MBN。</p></div>
-    <article v-for="asset in assets" :key="asset.id"><strong>{{ asset.name }}</strong><span>{{ asset.size.toLocaleString() }} 字节 · {{ asset.model || '型号未声明' }} · {{ asset.firmware || '固件未声明' }}</span><small>SHA-256：{{ asset.sha256 }}</small><span>来源：{{ asset.source || '未提供' }}</span><div class="mbn-file-actions"><el-button @click="download(asset)">下载原文件</el-button><el-button :disabled="blocked || !canImport" @click="emit('import', asset.id)">导入模组</el-button><el-button type="danger" plain :disabled="blocked" @click="remove(asset)">删除文件</el-button></div></article>
+    <p class="mbn-file-hint">{{ t('esimOps.mbnFileLibrary.verifyThatTheModelAnd') }}</p>
+    <div v-if="!assets.length" class="mbn-files-empty"><el-icon aria-hidden="true"><Document24Regular /></el-icon><strong>{{ t('esimOps.mbnFileLibrary.noFiles') }}</strong><p>{{ t('esimOps.mbnFileLibrary.selectChooseFileToUpload') }}</p></div>
+    <article v-for="asset in assets" :key="asset.id"><strong>{{ asset.name }}</strong><span>{{ asset.size.toLocaleString(intlLocale()) }} {{ t('esimOps.mbnFileLibrary.bytes') }} {{ asset.model || t('esimOps.mbnFileLibrary.modelNotSpecified') }} · {{ asset.firmware || t('esimOps.mbnFileLibrary.firmwareNotSpecified') }}</span><small>SHA-256：{{ asset.sha256 }}</small><span>{{ t('esimOps.mbnFileLibrary.source') }}{{ asset.source || t('esimOps.mbnFileLibrary.notProvided') }}</span><div class="mbn-file-actions"><el-button @click="download(asset)">{{ t('esimOps.mbnFileLibrary.downloadOriginalFile') }}</el-button><el-button :disabled="blocked || !canImport" @click="emit('import', asset.id)">{{ t('esimOps.mbnFileLibrary.importToModem') }}</el-button><el-button type="danger" plain :disabled="blocked" @click="remove(asset)">{{ t('esimOps.mbnFileLibrary.deleteFile') }}</el-button></div></article>
   </div>
 </template>
 <style scoped>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onMounted, ref } from 'vue'
 import { Loading } from '@element-plus/icons-vue'
 import type { CardPolicy } from '../types/api'
@@ -32,8 +33,8 @@ const mode = computed<'live' | 'stored'>(() =>
 
 const hint = computed(() => {
   if (mode.value === 'live') return ''
-  if (!props.deviceOnline) return '设备离线，改动已保存，激活/上线后生效'
-  return '改动将在此卡激活后生效'
+  if (!props.deviceOnline) return t('esimOps.esimCardPolicyInline.deviceOfflineChangesAreSaved')
+  return t('esimOps.esimCardPolicyInline.changesWillApplyWhenThis')
 })
 
 const mirror = computed<PolicyMirror | null>(() =>
@@ -168,19 +169,19 @@ const {
 <template>
   <div class="px-4 py-3 bg-[var(--ui-surface-muted)] rounded-[var(--ui-radius-lg)] space-y-3">
     <div v-if="loading" class="text-xs text-[var(--ui-muted)] flex items-center gap-1">
-      <el-icon class="animate-spin"><Loading /></el-icon> 正在加载策略...
+      <el-icon class="animate-spin"><Loading /></el-icon> {{ t('esimOps.esimCardPolicyInline.loadingPolicy') }}
     </div>
     <div v-else-if="loadFailed" class="text-xs text-orange-500 flex items-center gap-2">
-      策略加载失败
-      <el-button size="small" text @click="loadPolicy">重试</el-button>
+      {{ t('esimOps.esimCardPolicyInline.couldNotLoadPolicy') }}
+      <el-button size="small" text @click="loadPolicy">{{ t('common.retry') }}</el-button>
     </div>
     <template v-else>
       <div v-if="hint" class="text-xs text-amber-600 dark:text-amber-400">{{ hint }}</div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div class="flex items-center justify-between rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]">
-          <span class="text-sm text-[var(--ui-text)]">飞行<small class="block text-xs text-[var(--ui-muted)] font-normal">{{ wifiCallingLocksRadio ? 'WiFi calling 已锁定' : '关闭后注册运营商' }}</small></span>
+          <span class="text-sm text-[var(--ui-text)]">{{ t('esimOps.esimCardPolicyInline.airplaneMode') }}<small class="block text-xs text-[var(--ui-muted)] font-normal">{{ wifiCallingLocksRadio ? t('esimOps.esimCardPolicyInline.lockedByWiFiCalling') : t('esimOps.esimCardPolicyInline.turnOffToRegisterWith') }}</small></span>
           <div class="flex items-center gap-2">
-            <span v-if="airplaneFailed" class="text-xs text-orange-500">未生效</span>
+            <span v-if="airplaneFailed" class="text-xs text-orange-500">{{ t('esimOps.esimCardPolicyInline.notApplied') }}</span>
             <el-icon v-if="airplanePending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
             <el-switch
               :model-value="radioMode === 'airplane'"
@@ -190,9 +191,9 @@ const {
           </div>
         </div>
         <div class="flex items-center justify-between rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]">
-          <span class="text-sm text-[var(--ui-text)]">网络<small class="block text-xs text-[var(--ui-muted)] font-normal">只开流量</small></span>
+          <span class="text-sm text-[var(--ui-text)]">{{ t('esimOps.esimCardPolicyInline.network') }}<small class="block text-xs text-[var(--ui-muted)] font-normal">{{ t('esimOps.esimCardPolicyInline.controlsDataOnly') }}</small></span>
           <div class="flex items-center gap-2">
-            <span v-if="networkFailed" class="text-xs text-orange-500">未生效</span>
+            <span v-if="networkFailed" class="text-xs text-orange-500">{{ t('esimOps.esimCardPolicyInline.notApplied') }}</span>
             <el-icon v-if="networkPending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
             <el-switch
               v-model="local.network_enabled"
@@ -204,7 +205,7 @@ const {
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <div class="flex items-center justify-between rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]">
-          <span class="text-sm text-[var(--ui-text)]">通话方式</span>
+          <span class="text-sm text-[var(--ui-text)]">{{ t('esimOps.esimCardPolicyInline.callingMode') }}</span>
           <el-select
             :model-value="local.phone_mode ?? 'wifi'"
             size="small"
@@ -213,16 +214,16 @@ const {
             @change="onPhoneModeChange"
           >
             <el-option label="WiFi calling" value="wifi" />
-            <el-option label="蜂窝数据" value="cellular" />
+            <el-option :label="t('esimOps.esimCardPolicyInline.cellularData')" value="cellular" />
             <el-option label="VoLTE" value="volte" />
-            <el-option label="模组直拨" value="modem_voice" />
+            <el-option :label="t('esimOps.esimCardPolicyInline.directModemCalling')" value="modem_voice" />
           </el-select>
         </div>
         <div
           v-if="(local.phone_mode ?? 'wifi') === 'cellular'"
           class="flex items-center justify-between rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]"
         >
-          <span class="text-sm text-[var(--ui-text)]">数据策略</span>
+          <span class="text-sm text-[var(--ui-text)]">{{ t('esimOps.esimCardPolicyInline.dataPolicy') }}</span>
           <el-select
             :model-value="local.data_strategy ?? 'on_demand'"
             size="small"
@@ -230,25 +231,25 @@ const {
             :disabled="phoneModePending || radioMode === 'airplane'"
             @change="onDataStrategyChange"
           >
-            <el-option label="仅打电话时开启" value="on_demand" />
-            <el-option label="长时间开启" value="always" />
+            <el-option :label="t('esimOps.esimCardPolicyInline.onDuringCallsOnly')" value="on_demand" />
+            <el-option :label="t('esimOps.esimCardPolicyInline.keepOn')" value="always" />
           </el-select>
         </div>
       </div>
       <div class="flex items-center justify-between rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]">
         <span class="text-sm text-[var(--ui-text)]">
-          {{ (local.phone_mode ?? 'wifi') === 'wifi' ? '启动' : '电话服务' }}
+          {{ (local.phone_mode ?? 'wifi') === 'wifi' ? t('esimOps.esimCardPolicyInline.start') : t('esimOps.esimCardPolicyInline.phoneService') }}
           <small class="block text-xs text-[var(--ui-muted)] font-normal">{{ (local.phone_mode ?? 'wifi') === 'wifi'
-            ? '打开后开始注册。关掉只停服务，仍是 WiFi calling'
-            : '开启后可拨号。关掉只停服务，通话方式不变' }}</small>
+            ? t('esimOps.esimCardPolicyInline.turningThisOnStartsRegistration')
+            : t('esimOps.esimCardPolicyInline.turnOnToMakeCalls') }}</small>
         </span>
         <div class="flex items-center gap-2">
-          <span v-if="vowifiFailed" class="text-xs text-orange-500">未生效</span>
+          <span v-if="vowifiFailed" class="text-xs text-orange-500">{{ t('esimOps.esimCardPolicyInline.notApplied') }}</span>
           <el-icon v-if="vowifiPending" class="animate-spin text-[var(--ui-muted)]"><Loading /></el-icon>
           <el-switch
             v-model="local.vowifi_enabled"
             :disabled="vowifiPending"
-            aria-label="启动 WiFi calling"
+            :aria-label="t('esimOps.esimCardPolicyInline.startWiFiCalling')"
             @change="onVoWiFiToggle"
           />
         </div>
@@ -256,13 +257,13 @@ const {
       <div class="rounded-[var(--ui-radius-lg)] px-3 py-2 bg-[var(--ui-surface)]">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <span class="text-sm text-[var(--ui-text)]">
-            本机号码
-            <small class="block text-xs text-[var(--ui-muted)] font-normal">用于通知、短信和设备显示；留空使用自动识别</small>
+            {{ t('devices.localNumber') }}
+            <small class="block text-xs text-[var(--ui-muted)] font-normal">{{ t('esimOps.esimCardPolicyInline.usedForNotificationsSmsAnd') }}</small>
           </span>
           <el-input
             v-model="localPhoneOverride"
             class="w-full sm:!w-[240px]"
-            placeholder="例如 +447700900123"
+            :placeholder="t('esimOps.esimCardPolicyInline.forExample447700900123')"
             maxlength="16"
             clearable
             :disabled="fieldPending !== null"
@@ -270,26 +271,26 @@ const {
             @keyup.enter="onLocalPhoneEnter"
           />
         </div>
-        <div v-if="fieldPending === 'local_phone_override'" class="mt-1 text-xs text-[var(--ui-muted)]">正在保存...</div>
+        <div v-if="fieldPending === 'local_phone_override'" class="mt-1 text-xs text-[var(--ui-muted)]">{{ t('esimOps.esimCardPolicyInline.saving') }}</div>
         <div v-if="fieldError && errorField === 'local_phone_override'" role="alert" class="mt-1 text-xs text-orange-500">
-          {{ fieldError }}，请重试
+          {{ fieldError }}{{ t('esimOps.esimCardPolicyInline.tryAgain') }}
         </div>
       </div>
       <div class="text-xs leading-5 text-[var(--ui-muted)]">
-        <template v-if="wifiCallingLocksRadio">WiFi calling 占用射频，飞行已锁定，网络不可用。</template>
-        <template v-else-if="radioMode === 'airplane'">飞行已开，射频关闭。关掉飞行后才会注册运营商。</template>
+        <template v-if="wifiCallingLocksRadio">{{ t('esimOps.esimCardPolicyInline.wifiCallingIsUsingThe') }}</template>
+        <template v-else-if="radioMode === 'airplane'">{{ t('esimOps.esimCardPolicyInline.airplaneModeIsOnAnd') }}</template>
         <template v-else-if="(local.phone_mode ?? 'wifi') === 'cellular'">
           {{ local.network_enabled
-            ? '已注册运营商，网络开启，会走流量。'
-            : '已注册运营商，不走流量。打开网络后才按策略连数据。' }}
+            ? t('esimOps.esimCardPolicyInline.registeredWithTheCarrierThe')
+            : t('esimOps.esimCardPolicyInline.registeredWithTheCarrierWithout') }}
         </template>
         <template v-else-if="(local.phone_mode ?? 'wifi') === 'volte'">
-          原生 VoLTE 驻网。飞行关闭后由模组 IMS 打电话，网络开关只控制流量。
+          {{ t('esimOps.esimCardPolicyInline.registeredForNativeVoLTEWhen') }}
         </template>
-        <template v-else-if="local.phone_mode === 'modem_voice'">模组直拨需要驻网及已适配的 USB 音频，请到电话页查看准备状态。</template>
-        <template v-else>已注册运营商。打开网络才会用数据。</template>
+        <template v-else-if="local.phone_mode === 'modem_voice'">{{ t('esimOps.esimCardPolicyInline.directModemCallingNeedsNetwork') }}</template>
+        <template v-else>{{ t('esimOps.esimCardPolicyInline.registeredWithTheCarrierTurn') }}</template>
       </div>
-      <div v-if="phoneModeFailed" class="text-xs text-orange-500">通话方式未生效</div>
+      <div v-if="phoneModeFailed" class="text-xs text-orange-500">{{ t('esimOps.esimCardPolicyInline.callingModeNotApplied') }}</div>
     </template>
   </div>
 </template>

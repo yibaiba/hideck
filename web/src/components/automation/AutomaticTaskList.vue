@@ -21,6 +21,7 @@ import {
   automaticTaskTypeLabel,
   formatAutomaticTaskDate
 } from '../../utils/automaticTaskPresentation'
+import { t } from '../../i18n'
 
 const props = defineProps<{
   tasks: AutomaticTask[]
@@ -46,7 +47,7 @@ const emit = defineEmits<{
 const summary = computed(() => automaticTaskSummary(props.tasks))
 const summaryNextRun = computed(() => summary.value.nextRunAt
   ? formatAutomaticTaskDate(summary.value.nextRunAt)
-  : '暂无')
+  : t('automation.list.none'))
 
 function actionBusy(taskId: number): boolean {
   return [props.runningTaskId, props.togglingTaskId, props.deletingTaskId].includes(taskId)
@@ -60,33 +61,33 @@ function selectFromKeyboard(event: KeyboardEvent, task: AutomaticTask) {
 </script>
 
 <template>
-  <section class="task-list-region" aria-label="自动任务列表" :aria-busy="loading">
-    <header class="task-summary" aria-label="自动任务摘要">
-      <span><b>{{ summary.total }}</b> 个任务</span><i aria-hidden="true" />
-      <span><b>{{ summary.enabled }}</b> 已启用</span><i aria-hidden="true" />
-      <span><b>{{ summary.running }}</b> 执行中</span><i aria-hidden="true" />
-      <span>下次运行 <strong>{{ summaryNextRun }}</strong></span>
+  <section class="task-list-region" :aria-label="t('automation.list.regionAria')" :aria-busy="loading">
+    <header class="task-summary" :aria-label="t('automation.list.summaryAria')">
+      <span><b>{{ summary.total }}</b> {{ t('automation.list.summaryTotal') }}</span><i aria-hidden="true" />
+      <span><b>{{ summary.enabled }}</b> {{ t('automation.list.summaryEnabled') }}</span><i aria-hidden="true" />
+      <span><b>{{ summary.running }}</b> {{ t('automation.list.summaryRunning') }}</span><i aria-hidden="true" />
+      <span>{{ t('automation.list.summaryNextRun') }} <strong>{{ summaryNextRun }}</strong></span>
     </header>
 
     <div v-if="error" class="task-state task-error" role="alert">
       <span>{{ error }}</span>
-      <el-button text :disabled="loading" @click="emit('refresh')">重新读取</el-button>
+      <el-button text :disabled="loading" @click="emit('refresh')">{{ t('automation.list.reload') }}</el-button>
     </div>
-    <div v-if="loading && !loaded" class="task-state">正在读取自动任务</div>
+    <div v-if="loading && !loaded" class="task-state">{{ t('automation.list.loading') }}</div>
     <div v-else-if="loaded && !tasks.length" class="task-state task-empty">
-      <strong>暂无自动任务</strong>
-      <span>使用页面右上角“新建任务”创建第一条计划</span>
+      <strong>{{ t('automation.list.empty') }}</strong>
+      <span>{{ t('automation.list.emptyHint') }}</span>
     </div>
-    <div v-else-if="tasks.length" class="task-table" role="table" aria-label="自动任务">
+    <div v-else-if="tasks.length" class="task-table" role="table" :aria-label="t('automation.list.tableAria')">
       <div class="task-row task-table-head" role="row">
-        <span role="columnheader">任务</span>
-        <span role="columnheader">设备 · eSIM 配置</span>
-        <span role="columnheader">类型 · 环境</span>
-        <span role="columnheader">计划 · 时区</span>
-        <span role="columnheader">下次运行</span>
-        <span role="columnheader">状态</span>
-        <span role="columnheader">启用</span>
-        <span role="columnheader">操作</span>
+        <span role="columnheader">{{ t('automation.list.colTask') }}</span>
+        <span role="columnheader">{{ t('automation.list.colDevice') }}</span>
+        <span role="columnheader">{{ t('automation.list.colType') }}</span>
+        <span role="columnheader">{{ t('automation.list.colSchedule') }}</span>
+        <span role="columnheader">{{ t('automation.list.colNextRun') }}</span>
+        <span role="columnheader">{{ t('automation.list.colStatus') }}</span>
+        <span role="columnheader">{{ t('automation.list.colEnabled') }}</span>
+        <span role="columnheader">{{ t('automation.list.colActions') }}</span>
       </div>
 
       <article
@@ -100,26 +101,26 @@ function selectFromKeyboard(event: KeyboardEvent, task: AutomaticTask) {
         @click="emit('select', task)"
         @keydown="selectFromKeyboard($event, task)"
       >
-        <span class="task-cell task-identity" role="cell" data-label="任务">
+        <span class="task-cell task-identity" role="cell" :data-label="t('automation.list.colTask')">
           <b>{{ task.name }}</b>
           <small>{{ automaticTaskPayloadSummary(task) }}</small>
         </span>
-        <span class="task-cell" role="cell" data-label="设备 · eSIM 配置">
-          <b>{{ task.device_id || '未绑定设备' }}</b>
-          <small class="task-code">{{ task.profile_iccid || '未绑定 SIM' }}</small>
+        <span class="task-cell" role="cell" :data-label="t('automation.list.colDevice')">
+          <b>{{ task.device_id || t('automation.list.noDevice') }}</b>
+          <small class="task-code">{{ task.profile_iccid || t('automation.list.noSim') }}</small>
         </span>
-        <span class="task-cell" role="cell" data-label="类型 · 环境">
+        <span class="task-cell" role="cell" :data-label="t('automation.list.colType')">
           <b>{{ automaticTaskTypeLabel(task) }}</b>
           <small>{{ automaticTaskEnvironmentLabel(task) }}</small>
         </span>
-        <span class="task-cell" role="cell" data-label="计划 · 时区">
+        <span class="task-cell" role="cell" :data-label="t('automation.list.colSchedule')">
           <b class="task-code">{{ automaticTaskScheduleLabel(task) }}</b>
-          <small>{{ task.timezone || '时区未提供' }}</small>
+          <small>{{ task.timezone || t('automation.list.noTimezone') }}</small>
         </span>
-        <span class="task-cell task-next-run" role="cell" data-label="下次运行">
+        <span class="task-cell task-next-run" role="cell" :data-label="t('automation.list.colNextRun')">
           <b>{{ automaticTaskNextRun(task) }}</b>
         </span>
-        <span class="task-cell" role="cell" data-label="状态">
+        <span class="task-cell" role="cell" :data-label="t('automation.list.colStatus')">
           <span class="task-status" :class="`tone-${automaticTaskStatus(task.last_status).tone}`">
             <el-icon v-if="task.last_status === 'success'"><CheckmarkCircle24Regular /></el-icon>
             <el-icon v-else-if="task.last_status === 'failed'"><DismissCircle24Regular /></el-icon>
@@ -128,29 +129,29 @@ function selectFromKeyboard(event: KeyboardEvent, task: AutomaticTask) {
             {{ automaticTaskStatus(task.last_status).label }}
           </span>
         </span>
-        <span class="task-cell task-toggle" role="cell" data-label="启用">
+        <span class="task-cell task-toggle" role="cell" :data-label="t('automation.list.colEnabled')">
           <el-switch
             :model-value="task.enabled"
             :loading="togglingTaskId === task.id"
             :disabled="actionBusy(task.id)"
-            :aria-label="`${task.enabled ? '停用' : '启用'} ${task.name}`"
+            :aria-label="t(task.enabled ? 'automation.list.disableAria' : 'automation.list.enableAria', { name: task.name })"
             @click.stop
             @change="emit('toggle', task, Boolean($event))"
           />
         </span>
-        <span class="task-cell task-actions" role="cell" data-label="操作" @click.stop>
-          <el-tooltip content="立即运行">
+        <span class="task-cell task-actions" role="cell" :data-label="t('automation.list.colActions')" @click.stop>
+          <el-tooltip :content="t('automation.list.runNow')">
             <el-button
               circle text
               :loading="runningTaskId === task.id"
               :disabled="actionBusy(task.id)"
-              :aria-label="`立即运行 ${task.name}`"
+              :aria-label="t('automation.list.runNowAria', { name: task.name })"
               @click="emit('run', task)"
             ><el-icon v-if="runningTaskId !== task.id"><Play24Regular /></el-icon></el-button>
           </el-tooltip>
-          <el-tooltip content="运行记录"><el-button circle text :disabled="actionBusy(task.id)" :aria-label="`查看 ${task.name} 运行记录`" @click="emit('history', task)"><el-icon><History24Regular /></el-icon></el-button></el-tooltip>
-          <el-tooltip content="编辑"><el-button circle text :disabled="actionBusy(task.id)" :aria-label="`编辑 ${task.name}`" @click="emit('edit', task)"><el-icon><Edit24Regular /></el-icon></el-button></el-tooltip>
-          <el-tooltip content="删除"><el-button circle text type="danger" :loading="deletingTaskId === task.id" :disabled="actionBusy(task.id)" :aria-label="`删除 ${task.name}`" @click="emit('delete', task)"><el-icon v-if="deletingTaskId !== task.id"><Delete24Regular /></el-icon></el-button></el-tooltip>
+          <el-tooltip :content="t('automation.list.history')"><el-button circle text :disabled="actionBusy(task.id)" :aria-label="t('automation.list.historyAria', { name: task.name })" @click="emit('history', task)"><el-icon><History24Regular /></el-icon></el-button></el-tooltip>
+          <el-tooltip :content="t('common.edit')"><el-button circle text :disabled="actionBusy(task.id)" :aria-label="t('automation.list.editAria', { name: task.name })" @click="emit('edit', task)"><el-icon><Edit24Regular /></el-icon></el-button></el-tooltip>
+          <el-tooltip :content="t('common.delete')"><el-button circle text type="danger" :loading="deletingTaskId === task.id" :disabled="actionBusy(task.id)" :aria-label="t('automation.list.deleteAria', { name: task.name })" @click="emit('delete', task)"><el-icon v-if="deletingTaskId !== task.id"><Delete24Regular /></el-icon></el-button></el-tooltip>
         </span>
       </article>
     </div>

@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { defineStore } from 'pinia'
 import { phoneService, type PhoneCall, type PhoneDevice, type PhoneEvent, type PhoneRecord } from '../services/phone'
 import { PhoneEventListener } from '../services/phone-event-listener'
@@ -97,7 +98,7 @@ export const usePhoneStore = defineStore('phone', {
         this.applyCallsSnapshot(calls)
         this.history = history
       } catch (error) {
-        this.error = phoneErrorMessage(error, '电话服务加载失败')
+        this.error = phoneErrorMessage(error, t('calls.store.loadFailed'))
       } finally {
         this.loading = false
       }
@@ -193,7 +194,7 @@ export const usePhoneStore = defineStore('phone', {
     ) {
       this.error = ''
       if (this.calls.some((call) => ACTIVE_STATUSES.has(call.status) && !call.read_only)) {
-        throw new Error('当前浏览器已有一通活动电话')
+        throw new Error(t('calls.store.alreadyActive'))
       }
       const media = mode === 'two-way'
         ? await this.prepareMedia()
@@ -254,8 +255,8 @@ export const usePhoneStore = defineStore('phone', {
 
     async sendDTMF(digit: string) {
       const call = this.currentCall
-      if (!call) throw new Error('当前没有活动电话')
-      if (!this.canSendDTMF) throw new Error('当前通话不可发送按键，请确认通话已接通且由本页面控制')
+      if (!call) throw new Error(t('calls.store.noActiveCall'))
+      if (!this.canSendDTMF) throw new Error(t('calls.store.cannotSendDtmf'))
       await phoneService.dtmf(call.call_id, digit, this.lease)
     },
 
@@ -317,7 +318,7 @@ export const usePhoneStore = defineStore('phone', {
         this.saveControl()
         return prepared
       } catch (error) {
-        this.error = phoneErrorMessage(error, '听筒和麦克风启用失败')
+        this.error = phoneErrorMessage(error, t('calls.store.mediaEnableFailed'))
         throw error
       }
     },
@@ -368,7 +369,7 @@ export const usePhoneStore = defineStore('phone', {
       } else if (event.type === 'recording_ready' || event.type === 'recording_failed') {
         void this.reloadHistory()
       } else if (event.type === 'media_disconnected' && event.call.media_id === this.mediaId) {
-        this.error = '浏览器媒体连接已断开，请在 15 秒内恢复听筒，否则电话将自动挂断'
+        this.error = t('calls.store.mediaDisconnected')
       }
     },
 
@@ -389,7 +390,7 @@ export const usePhoneStore = defineStore('phone', {
           try {
             await this.refresh()
           } catch (error) {
-            this.eventError = phoneErrorMessage(error, '电话状态同步失败')
+            this.eventError = phoneErrorMessage(error, t('calls.store.syncFailed'))
           }
         }
       })
@@ -400,13 +401,13 @@ export const usePhoneStore = defineStore('phone', {
       try {
         this.history = await phoneService.history()
       } catch (error) {
-        this.error = phoneErrorMessage(error, '最近通话加载失败')
+        this.error = phoneErrorMessage(error, t('calls.store.historyLoadFailed'))
       }
     },
 
     async deleteHistory(ids: number[]) {
       const selected = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))]
-      if (!selected.length) throw new Error('请选择要删除的通话记录')
+      if (!selected.length) throw new Error(t('calls.store.selectRecords'))
       const deleted = await phoneService.deleteHistory(selected)
       const selectedIDs = new Set(selected)
       this.history = this.history.filter((record) => !selectedIDs.has(record.id))

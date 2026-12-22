@@ -1,3 +1,4 @@
+import { t } from '../i18n'
 import { reactive } from 'vue'
 import {
   phoneContactsService,
@@ -48,7 +49,7 @@ function errorMessage(error: unknown) {
   const responseMessage = (error as { response?: { data?: { message?: unknown } } })
     ?.response?.data?.message
   if (typeof responseMessage === 'string' && responseMessage.trim()) return responseMessage.trim()
-  return error instanceof Error && error.message ? error.message : '加载联系人失败'
+  return error instanceof Error && error.message ? error.message : t('calls.contacts.loadFailed')
 }
 
 function identityFor(number?: string, deviceId?: string): PhoneIdentity | undefined {
@@ -259,7 +260,7 @@ function removeLocalContacts(numbers: readonly string[], deleted: number) {
 }
 
 function titleFor(number?: string, deviceId?: string) {
-  return identityFor(number, deviceId)?.title || number || '未知号码'
+  return identityFor(number, deviceId)?.title || number || t('calls.contacts.unknownNumber')
 }
 
 function subtitleFor(number?: string, deviceId?: string) {

@@ -55,7 +55,7 @@ async function syncDeviceTime() {
     deviceTimeState.value = 'ready'
   } catch (error) {
     deviceTimeState.value = 'error'
-    deviceTimeError.value = error instanceof Error ? error.message : '设备时间同步失败'
+    deviceTimeError.value = error instanceof Error ? error.message : t('shell.app.deviceTimeSyncFailed')
   }
 }
 

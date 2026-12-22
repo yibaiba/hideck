@@ -26,6 +26,6 @@ test('SMS page keeps target context through polling and offers explicit latest n
   assert.match(source, /fetchSmsMessageTarget\(targetMessageQuery.value\)/)
   assert.match(source, /includeSmsTargetThread\(result.data, messageTarget.value.thread\)/)
   assert.match(source, /threadMessages.value = messageTarget.value.messages/)
-  assert.match(source, /返回最新短信/)
+  assert.match(source, /@click="showLatestMessages">\{\{ t\('messaging\.view\.backToLatest'\) \}\}/)
   assert.match(source, /:highlighted-id=/)
 })

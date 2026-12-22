@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import {
   ArrowClockwise24Regular,
@@ -118,7 +119,10 @@ function segmentStyle(segment: WiFiCallingHealthSegment) {
 function segmentLabel(segment: WiFiCallingHealthSegment): string {
   const duration = healthSegmentDuration(segment.started_at, segment.ended_at) + (segment.current ? elapsedSeconds.value : 0)
   const label = wifiCallingHealthStateLabel(segment.state)
-  return `${label}，${formatHealthDuration(duration)}${segment.reason ? `，${segment.reason}` : ''}`
+  const formattedDuration = formatHealthDuration(duration)
+  return segment.reason
+    ? t('voiceOps.wifiHealth.segmentLabelWithReason', { label, duration: formattedDuration, reason: segment.reason })
+    : t('voiceOps.wifiHealth.segmentLabel', { label, duration: formattedDuration })
 }
 </script>
 
@@ -127,16 +131,16 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
     v-if="mode === 'compact'"
     class="wifi-health wifi-health--compact"
     :class="`is-${tone}`"
-    :aria-label="`WiFi Calling 健康度：${statusLabel}，可用率 ${availabilityLabel}`"
+    :aria-label="t('voiceOps.wifiHealth.compactAria', { status: statusLabel, availability: availabilityLabel })"
   >
     <span class="wifi-health-compact-row">
-      <span class="wifi-health-title">WiFi Calling 健康</span>
+      <span class="wifi-health-title">{{ t('voiceOps.wifiHealth.compactTitle') }}</span>
       <strong>{{ statusLabel }}</strong>
     </span>
     <span
       class="wifi-health-meter"
       role="progressbar"
-      aria-label="本次会话可用率"
+      :aria-label="t('voiceOps.wifiHealth.sessionAvailability')"
       aria-valuemin="0"
       aria-valuemax="100"
       :aria-valuenow="availabilityValue"
@@ -146,7 +150,7 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
     </span>
     <span class="wifi-health-compact-meta">
       <span>{{ availabilityLabel }}</span>
-      <span>{{ health?.interruption_count || 0 }} 次中断</span>
+      <span>{{ t('voiceOps.wifiHealth.interruptions', { count: health?.interruption_count || 0 }) }}</span>
     </span>
   </span>
 
@@ -159,20 +163,20 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
     <header class="wifi-health-header">
       <span class="wifi-health-icon" aria-hidden="true"><component :is="statusIcon" /></span>
       <span class="wifi-health-heading">
-        <span :id="titleID" class="wifi-health-title">WiFi Calling 健康度</span>
+        <span :id="titleID" class="wifi-health-title">{{ t('voiceOps.wifiHealth.title') }}</span>
         <strong>{{ statusLabel }}</strong>
         <small :title="health?.last_reason">{{ statusDetail }}</small>
       </span>
       <span class="wifi-health-score">
         <strong>{{ availabilityLabel }}</strong>
-        <small>本次会话可用率</small>
+        <small>{{ t('voiceOps.wifiHealth.sessionAvailability') }}</small>
       </span>
     </header>
 
     <div
       class="wifi-health-meter"
       role="progressbar"
-      aria-label="本次会话可用率"
+      :aria-label="t('voiceOps.wifiHealth.sessionAvailability')"
       aria-valuemin="0"
       aria-valuemax="100"
       :aria-valuenow="availabilityValue"
@@ -182,40 +186,40 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
     </div>
 
     <div v-if="mode === 'summary'" class="wifi-health-summary-meta">
-      <span>稳定 {{ liveHealth?.measured ? formatHealthDuration(liveHealth.stable_seconds) : '--' }}</span>
-      <span>{{ health?.interruption_count || 0 }} 次中断</span>
+      <span>{{ t('voiceOps.wifiHealth.stable', { duration: liveHealth?.measured ? formatHealthDuration(liveHealth.stable_seconds) : '--' }) }}</span>
+      <span>{{ t('voiceOps.wifiHealth.interruptions', { count: health?.interruption_count || 0 }) }}</span>
     </div>
 
     <template v-else>
       <dl class="wifi-health-metrics">
         <div>
-          <dt>监测时长</dt>
+          <dt>{{ t('voiceOps.wifiHealth.monitoredTime') }}</dt>
           <dd>{{ liveHealth?.measured ? formatHealthDuration(liveHealth.session_seconds) : '--' }}</dd>
         </div>
         <div>
-          <dt>当前稳定</dt>
+          <dt>{{ t('voiceOps.wifiHealth.currentStable') }}</dt>
           <dd>{{ liveHealth?.measured ? formatHealthDuration(liveHealth.stable_seconds) : '--' }}</dd>
         </div>
         <div>
-          <dt>中断次数</dt>
-          <dd>{{ health?.interruption_count || 0 }} 次</dd>
+          <dt>{{ t('voiceOps.wifiHealth.interruptionCount') }}</dt>
+          <dd>{{ t('voiceOps.wifiHealth.times', { count: health?.interruption_count || 0 }) }}</dd>
         </div>
         <div>
-          <dt>最长中断</dt>
+          <dt>{{ t('voiceOps.wifiHealth.longestInterruption') }}</dt>
           <dd>{{ liveHealth?.measured ? formatHealthDuration(liveHealth.longest_interruption_seconds) : '--' }}</dd>
         </div>
       </dl>
 
       <div class="wifi-health-timeline-block">
         <div class="wifi-health-section-heading">
-          <strong>连接时间轴</strong>
-          <span>本次运行会话</span>
+          <strong>{{ t('voiceOps.wifiHealth.timeline') }}</strong>
+          <span>{{ t('voiceOps.wifiHealth.thisSession') }}</span>
         </div>
         <div
           class="wifi-health-timeline"
           :class="{ 'is-empty': timeline.length === 0 }"
           role="img"
-          :aria-label="timeline.length ? `连接时间轴，共 ${timeline.length} 个状态区间` : '尚无连接区间'"
+          :aria-label="timeline.length ? t('voiceOps.wifiHealth.timelineAria', { count: timeline.length }) : t('voiceOps.wifiHealth.timelineEmpty')"
         >
           <span
             v-for="(segment, index) in timeline"
@@ -225,17 +229,17 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
             :title="segmentLabel(segment)"
           />
         </div>
-        <div class="wifi-health-legend" aria-label="时间轴图例">
-          <span><i class="is-success" aria-hidden="true" />稳定</span>
-          <span><i class="is-warning" aria-hidden="true" />恢复中</span>
-          <span><i class="is-danger" aria-hidden="true" />不可用</span>
+        <div class="wifi-health-legend" :aria-label="t('voiceOps.wifiHealth.legendAria')">
+          <span><i class="is-success" aria-hidden="true" />{{ t('voiceOps.wifiHealth.legendStable') }}</span>
+          <span><i class="is-warning" aria-hidden="true" />{{ t('voiceOps.wifiHealth.legendRecovering') }}</span>
+          <span><i class="is-danger" aria-hidden="true" />{{ t('voiceOps.wifiHealth.legendUnavailable') }}</span>
         </div>
       </div>
 
       <div class="wifi-health-events">
         <div class="wifi-health-section-heading">
-          <strong>近期事件</strong>
-          <span>含主动关闭记录</span>
+          <strong>{{ t('voiceOps.wifiHealth.recentEvents') }}</strong>
+          <span>{{ t('voiceOps.wifiHealth.includesStops') }}</span>
         </div>
         <ol v-if="events.length">
           <li v-for="(event, index) in events" :key="`${event.at}-${event.kind}-${index}`">
@@ -249,7 +253,7 @@ function segmentLabel(segment: WiFiCallingHealthSegment): string {
             <time :datetime="event.at">{{ formatHealthEventTime(event.at) }}</time>
           </li>
         </ol>
-        <p v-else class="wifi-health-empty">暂无状态事件</p>
+        <p v-else class="wifi-health-empty">{{ t('voiceOps.wifiHealth.noEvents') }}</p>
       </div>
     </template>
   </section>

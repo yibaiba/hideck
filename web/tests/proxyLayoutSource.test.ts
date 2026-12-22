@@ -35,8 +35,8 @@ test('proxy page uses the compact production inventory workspace', () => {
   assert.match(proxyView, /<ProxyUpstreamInventory/)
   assert.match(proxyView, /<ProxyOutboundInventory/)
   assert.match(proxyView, /<ProxyCountryRuleDrawer/)
-  assert.match(proxyView, /title="加载前置代理失败"/)
-  assert.match(proxyView, /title="加载代理配置失败"/)
+  assert.match(proxyView, /:title="t\('proxyOps\.page\.loadUpstreamFailed'\)"/)
+  assert.match(proxyView, /:title="t\('proxyOps\.page\.loadOutboundFailed'\)"/)
   assert.doesNotMatch(proxyView, /WorkspaceStage|proxy-workspace-stage/)
   assert.doesNotMatch(proxyView, /uk\.proxy|爱尔兰代理|日本代理节点/)
 })
@@ -58,8 +58,8 @@ test('proxy controls retain real runtime facts and accessible actions', () => {
   assert.match(outboundInventory, /row\.lastError/)
   assert.match(outboundInventory, /:disabled="!row\.enabled"/)
 
-  for (const action of ['启动', '停止', '重启', '编辑', '删除']) {
-    assert.ok(outboundInventory.includes(`aria-label="\`${action}`))
+  for (const action of ['outbound.startRow', 'outbound.stopRow', 'outbound.restartRow', 'table.editRow', 'table.deleteRow']) {
+    assert.ok(outboundInventory.includes(`:aria-label="t('proxyOps.${action}', { name: row.name })"`))
   }
 })
 
@@ -78,8 +78,8 @@ test('both proxy modes share one compact inventory shell', () => {
 
 test('upstream authentication inputs do not stretch to the helper text row', () => {
   assert.match(upstreamEditor, /\.proxy-editor-grid \{[^}]*align-items:\s*start;/)
-  assert.match(upstreamEditor, /<span>用户名<\/span>[\s\S]*<el-input[^>]*form\.username/)
-  assert.match(upstreamEditor, /<span>密码<\/span>[\s\S]*<el-input[^>]*form\.password/)
+  assert.match(upstreamEditor, /<span>\{\{ t\('proxyOps\.upstreamEditor\.username'\) \}\}<\/span>[\s\S]*<el-input[^>]*form\.username/)
+  assert.match(upstreamEditor, /<span>\{\{ t\('proxyOps\.upstreamEditor\.password'\) \}\}<\/span>[\s\S]*<el-input[^>]*form\.password/)
 })
 
 test('outbound editing never falls back to incomplete overview data', () => {
@@ -91,7 +91,7 @@ test('outbound editing never falls back to incomplete overview data', () => {
   assert.ok(rejectIndex > fetchIndex)
   assert.ok(openIndex > rejectIndex)
   assert.doesNotMatch(proxyView, /已使用概览数据/)
-  assert.match(proxyView, /ElMessage\.error\(err\.message \|\| '读取完整实例配置失败'\)/)
+  assert.match(proxyView, /ElMessage\.error\(err\.message \|\| t\('proxyOps\.page\.loadInstanceFailed'\)\)/)
 })
 
 test('only the latest upstream refresh owns page errors and loading flags', () => {
@@ -124,5 +124,5 @@ test('only the latest upstream refresh owns page errors and loading flags', () =
 test('upstream save keeps a public DNS probe warning visible', () => {
   assert.match(proxyView, /result\.status === 'warning'/)
   assert.match(proxyView, /ElMessage\.warning\(message\)/)
-  assert.match(upstreamEditor, /实际可用性由 ePDG\/IKE 建链确认/)
+  assert.match(upstreamEditor, /t\('proxyOps\.upstreamEditor\.addressHelp', \{ ipv6Hint: upstreamProxyIPv6AddressHint\(\) \}\)/)
 })

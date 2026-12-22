@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setLocale } from '../src/i18n/index.ts'
 import {
   MCP_CLIENTS, MCP_TOKEN_PLACEHOLDER, buildMcpAgentInstructions, buildMcpClientConfig, getMcpClient, mcpClientConfig
 } from '../src/services/mcp-clients'
@@ -126,4 +127,22 @@ test('copy-to-agent instructions identify the client, merge scope and an actual 
 
 test('the original generic JSON configuration helper remains compatible', () => {
   assert.equal(mcpClientConfig(endpoint, token), buildMcpClientConfig('claude-code', { endpoint, token }))
+})
+
+test('locale changes update the same client’s instructions but not its config', () => {
+  const client = getMcpClient('codex')
+  const input = { endpoint, token }
+  const config = buildMcpClientConfig(client.id, input)
+  try {
+    setLocale('en')
+    assert.match(client.verify, /codex mcp list/)
+    assert.match(buildMcpAgentInstructions(client.id, input), /Configure a remote MCP connection/)
+    assert.equal(buildMcpClientConfig(client.id, input), config)
+    setLocale('zh-CN')
+    assert.match(client.verify, /^运行/)
+    assert.match(buildMcpAgentInstructions(client.id, input), /配置名为 hideck 的远程 MCP 连接/)
+    assert.equal(buildMcpClientConfig(client.id, input), config)
+  } finally {
+    setLocale('zh-CN')
+  }
 })

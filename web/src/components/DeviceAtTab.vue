@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { ArrowDownload24Regular, Code24Regular, Send24Regular, Warning24Regular } from '@vicons/fluent'
-import { AT_TEMPLATES } from '../constants/atTemplates'
+import { getAtTemplates } from '../constants/atTemplates'
 import { devicesService } from '../services/devices'
 import { formatDeviceTime } from '../utils/deviceTime'
 import { createDeviceRequestScope } from '../utils/deviceRequestScope'
@@ -21,26 +22,26 @@ const atSending = ref(false)
 const atHistory = ref<Array<{ ts: number; cmd: string; ok: boolean; response: string }>>([])
 const requestScope = createDeviceRequestScope(props.deviceId)
 
-const atTemplates = AT_TEMPLATES
-const quickCommands = computed(() => AT_TEMPLATES[0]?.items.slice(0, 4) || [])
+const atTemplates = computed(getAtTemplates)
+const quickCommands = computed(() => atTemplates.value[0]?.items.slice(0, 4) || [])
 const hasATPort = computed(() => String(props.atPort || '').trim().length > 0)
 const canUseATTerminal = computed(() => Boolean(props.running) && hasATPort.value)
 const unavailableTitle = computed(() => {
-  if (!props.running) return '当前设备未运行'
-  if (!hasATPort.value) return '当前设备没有可用 AT 口'
-  return 'AT 终端暂不可用'
+  if (!props.running) return t('deviceOps.atTab.thisDeviceIsNotRunning')
+  if (!hasATPort.value) return t('deviceOps.atTab.thisDeviceHasNoUsable2')
+  return t('deviceOps.atTab.atTerminalUnavailable')
 })
 const unavailableDescription = computed(() => {
   if (!props.running) {
-    return '设备当前未启动，AT 终端暂时不可用。待设备运行后，如果存在可用的 AT 口，即可在这里直接发送 AT 指令。'
+    return t('deviceOps.atTab.theDeviceIsNotRunning')
   }
   if (!hasATPort.value && props.backendMode === 'qmi') {
-    return '设备当前处于纯 QMI 模式，但没有解析到可用的 AT 口，因此无法提供 AT 串口终端。'
+    return t('deviceOps.atTab.thisDeviceIsInQmi')
   }
   if (!hasATPort.value) {
-    return '设备当前没有可用的 AT 口，因此无法提供 AT 串口终端。'
+    return t('deviceOps.atTab.thisDeviceHasNoUsable')
   }
-  return '当前设备暂时无法提供 AT 串口终端，请稍后重试。'
+  return t('deviceOps.atTab.theAtSerialTerminalIs')
 })
 
 watch(
@@ -72,7 +73,7 @@ async function sendAT() {
       timeout_ms: atTimeoutMs.value || 10000
     })
     if (!requestScope.isCurrent(requestToken, props.deviceId)) return
-    if (!result.ok) throw new Error(result.error.message || '请求异常')
+    if (!result.ok) throw new Error(result.error.message || t('deviceOps.atTab.requestFailed'))
     atHistory.value.push({
       ts: Date.now(),
       cmd,
@@ -85,7 +86,7 @@ async function sendAT() {
       ts: Date.now(),
       cmd,
       ok: false,
-      response: e instanceof Error ? e.message : '请求异常'
+      response: e instanceof Error ? e.message : t('deviceOps.atTab.requestFailed')
     })
   } finally {
     if (requestScope.isCurrent(requestToken, props.deviceId)) {
@@ -125,20 +126,20 @@ function exportATHistory() {
           <el-icon><Code24Regular /></el-icon>
         </div>
         <div>
-          <span>AT TERMINAL</span>
-          <h2>{{ atPort || 'AT 端口不可用' }}</h2>
+          <span>{{ t('deviceOps.atTab.terminalEyebrow') }}</span>
+          <h2>{{ atPort || t('deviceOps.atTab.atPortUnavailable') }}</h2>
           <p>
             <StatusLight :tone="canUseATTerminal ? 'success' : 'danger'" size="sm" :animated="canUseATTerminal" />
-            {{ canUseATTerminal ? '已连接' : unavailableTitle }}
+            {{ canUseATTerminal ? t('common.connected') : unavailableTitle }}
           </p>
         </div>
       </div>
       <div class="at-header-actions">
         <el-button :disabled="atHistory.length === 0" @click="exportATHistory" class="ui-glass-border !border-0">
           <el-icon><ArrowDownload24Regular /></el-icon>
-          导出
+          {{ t('deviceOps.atTab.export') }}
         </el-button>
-        <el-button :disabled="atHistory.length === 0" @click="clearATHistory" class="ui-glass-border !border-0">清屏</el-button>
+        <el-button :disabled="atHistory.length === 0" @click="clearATHistory" class="ui-glass-border !border-0">{{ t('deviceOps.atTab.clearScreen') }}</el-button>
       </div>
     </header>
 
@@ -153,29 +154,29 @@ function exportATHistory() {
     </template>
     
     <template v-else>
-      <p class="at-session-notice">AT 指令会发送到当前设备的真实端口；多行响应和错误会完整保留在本次页面会话中。</p>
+      <p class="at-session-notice">{{ t('deviceOps.atTab.atCommandsAreSentTo') }}</p>
 
-      <div class="at-terminal-output" aria-live="polite" aria-label="AT 终端输出">
+      <div class="at-terminal-output" aria-live="polite" :aria-label="t('deviceOps.atTab.atTerminalOutput')">
       <div v-if="atHistory.length === 0 && !atSending" class="at-terminal-empty">
-        <span>HiDeck AT Console</span>
-        <small>输入命令后，真实设备响应将显示在这里</small>
+        <span>{{ t('deviceOps.atTab.consoleName') }}</span>
+        <small>{{ t('deviceOps.atTab.deviceResponsesWillAppearHere') }}</small>
       </div>
       <div v-for="(h, i) in atHistory" :key="h.ts + h.cmd + i" class="at-terminal-entry">
         <div class="at-terminal-command"><span>&gt;</span>{{ h.cmd }}</div>
         <pre :class="{ 'is-error': !h.ok }">{{ h.response }}</pre>
-        <small>{{ h.ok ? '响应' : '错误' }} · {{ formatDeviceTime(h.ts, { clientClock: true }) }}</small>
+        <small>{{ h.ok ? t('deviceOps.atTab.response') : t('deviceOps.atTab.error') }} · {{ formatDeviceTime(h.ts, { clientClock: true }) }}</small>
       </div>
 
       <div v-if="atSending" class="at-terminal-pending">
         <span /><span /><span />
-        <small>等待模组响应...</small>
+        <small>{{ t('deviceOps.atTab.waitingForTheModem') }}</small>
       </div>
       </div>
 
     <div class="at-command-composer">
       <div class="space-y-1">
-        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">快捷指令模板</div>
-        <el-select v-model="atTemplate" filterable clearable placeholder="选择常用命令（可选）">
+        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('deviceOps.atTab.commandTemplates') }}</div>
+        <el-select v-model="atTemplate" filterable clearable :placeholder="t('deviceOps.atTab.chooseACommonCommandOptional')">
            <el-option-group v-for="g in atTemplates" :key="g.label" :label="g.label">
             <el-option v-for="it in g.items" :key="it.value" :label="it.label" :value="it.value" />
           </el-option-group>
@@ -183,31 +184,31 @@ function exportATHistory() {
       </div>
 
       <div class="space-y-1">
-        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">命令</div>
+        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('deviceOps.atTab.command') }}</div>
         <el-input
           v-model="atCmd"
-          placeholder='例如 AT+CSQ (可自由编辑)'
+          :placeholder='t("deviceOps.atTab.forExampleAtCsqEditable")'
           @keyup.enter="sendAT"
           :disabled="atSending"
         />
       </div>
 
       <div class="space-y-1">
-        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">超时(ms)</div>
+        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider">{{ t('deviceOps.atTab.timeoutMs') }}</div>
         <el-input v-model.number="atTimeoutMs" type="number" inputmode="numeric" placeholder="10000" />
       </div>
 
       <div class="space-y-1 self-end at-send-action">
-        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider opacity-0 select-none">操作</div>
+        <div class="text-xs font-bold text-[var(--ui-muted)] uppercase tracking-wider opacity-0 select-none">{{ t('deviceOps.atTab.action') }}</div>
         <div class="flex items-center justify-end gap-2">
           <el-button type="primary" :loading="atSending" :disabled="!atCmd" @click="sendAT" class="!border-0">
             <el-icon><Send24Regular /></el-icon>
-            发送
+            {{ t('deviceOps.atTab.send') }}
           </el-button>
         </div>
       </div>
       <div class="at-quick-command-row">
-        <span>快捷指令</span>
+        <span>{{ t('deviceOps.atTab.quickCommands') }}</span>
         <button v-for="item in quickCommands" :key="item.value" type="button" @click="selectQuickCommand(item.value)">
           {{ item.value }}
         </button>

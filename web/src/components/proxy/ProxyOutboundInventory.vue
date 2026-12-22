@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import {
   ArrowSync24Regular,
   Delete24Regular,
@@ -30,15 +31,15 @@ defineEmits<{
 
 <template>
   <ProxyInventoryShell
-    add-label="新增实例"
+    :add-label="t('proxyOps.outbound.addLabel')"
     :empty="rows.length === 0"
-    empty-subtitle="创建实例并绑定设备后，运行状态和出口信息会显示在这里。"
-    empty-title="暂无本地出站实例"
-    kicker="LOCAL EGRESS INVENTORY"
+    :empty-subtitle="t('proxyOps.outbound.emptySubtitle')"
+    :empty-title="t('proxyOps.outbound.emptyTitle')"
+    :kicker="t('proxyOps.outbound.kicker')"
     :loading="loading"
     :refreshing="refreshing"
-    subtitle="每个实例绑定一个真实设备网络接口，提供 SOCKS5 或 HTTP 出口。"
-    title="本地出站实例"
+    :subtitle="t('proxyOps.outbound.subtitle')"
+    :title="t('proxyOps.outbound.title')"
     title-id="outbound-inventory-title"
     tone="primary"
     @add="$emit('add')"
@@ -50,62 +51,62 @@ defineEmits<{
       <table class="proxy-inventory-table">
         <thead>
           <tr>
-            <th scope="col">实例名称</th>
-            <th scope="col">监听地址</th>
-            <th scope="col">运行状态</th>
-            <th scope="col">启用状态</th>
-            <th scope="col">模式 / 认证</th>
-            <th scope="col">设备绑定</th>
-            <th scope="col"><span class="sr-only">操作</span></th>
+            <th scope="col">{{ t('proxyOps.outbound.instanceName') }}</th>
+            <th scope="col">{{ t('proxyOps.outbound.listenAddress') }}</th>
+            <th scope="col">{{ t('proxyOps.outbound.runningState') }}</th>
+            <th scope="col">{{ t('proxyOps.table.enabledState') }}</th>
+            <th scope="col">{{ t('proxyOps.outbound.modeAuth') }}</th>
+            <th scope="col">{{ t('proxyOps.outbound.deviceBinding') }}</th>
+            <th scope="col"><span class="sr-only">{{ t('proxyOps.table.actions') }}</span></th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id">
-            <td data-label="实例名称">
+            <td :data-label="t('proxyOps.outbound.instanceName')">
               <strong>{{ row.name }}</strong>
-              <small class="proxy-row-id">{{ row.id || '无 ID' }}</small>
+              <small class="proxy-row-id">{{ row.id || t('proxyOps.table.noId') }}</small>
             </td>
-            <td data-label="监听地址"><code>{{ row.endpoint }}</code></td>
-            <td data-label="运行状态">
+            <td :data-label="t('proxyOps.outbound.listenAddress')"><code>{{ row.endpoint }}</code></td>
+            <td :data-label="t('proxyOps.outbound.runningState')">
               <ProxyStatusBadge :label="row.runningLabel" :tone="row.runningTone" />
               <small v-if="row.lastError" class="proxy-runtime-error">{{ row.lastError }}</small>
             </td>
-            <td data-label="启用状态">
+            <td :data-label="t('proxyOps.table.enabledState')">
               <ProxyStatusBadge :label="row.enabledLabel" :tone="row.enabledTone" />
             </td>
-            <td data-label="模式 / 认证">
+            <td :data-label="t('proxyOps.outbound.modeAuth')">
               <strong>{{ row.modeLabel }}</strong>
               <small>{{ row.authenticationLabel }}</small>
             </td>
-            <td data-label="设备绑定">{{ row.deviceLabel }}</td>
-            <td data-label="操作">
+            <td :data-label="t('proxyOps.outbound.deviceBinding')">{{ row.deviceLabel }}</td>
+            <td :data-label="t('proxyOps.table.actions')">
               <span class="proxy-row-actions">
                 <button
                   v-if="!row.running"
                   type="button"
                   :disabled="!row.enabled"
-                  :aria-label="`启动 ${row.name}`"
-                  :title="`启动 ${row.name}`"
+                  :aria-label="t('proxyOps.outbound.startRow', { name: row.name })"
+                  :title="t('proxyOps.outbound.startRow', { name: row.name })"
                   @click="$emit('start', row.id)"
                 ><Play24Regular aria-hidden="true" /></button>
                 <button
                   v-else
                   type="button"
-                  :aria-label="`停止 ${row.name}`"
-                  :title="`停止 ${row.name}`"
+                  :aria-label="t('proxyOps.outbound.stopRow', { name: row.name })"
+                  :title="t('proxyOps.outbound.stopRow', { name: row.name })"
                   @click="$emit('stop', row.id)"
                 ><Stop24Regular aria-hidden="true" /></button>
                 <button
                   type="button"
                   :disabled="!row.enabled"
-                  :aria-label="`重启 ${row.name}`"
-                  :title="`重启 ${row.name}`"
+                  :aria-label="t('proxyOps.outbound.restartRow', { name: row.name })"
+                  :title="t('proxyOps.outbound.restartRow', { name: row.name })"
                   @click="$emit('restart', row.id)"
                 ><ArrowSync24Regular aria-hidden="true" /></button>
-                <button type="button" :aria-label="`编辑 ${row.name}`" :title="`编辑 ${row.name}`" @click="$emit('edit', row.id)">
+                <button type="button" :aria-label="t('proxyOps.table.editRow', { name: row.name })" :title="t('proxyOps.table.editRow', { name: row.name })" @click="$emit('edit', row.id)">
                   <Edit24Regular aria-hidden="true" />
                 </button>
-                <button type="button" class="is-danger" :aria-label="`删除 ${row.name}`" :title="`删除 ${row.name}`" @click="$emit('delete', row.id)">
+                <button type="button" class="is-danger" :aria-label="t('proxyOps.table.deleteRow', { name: row.name })" :title="t('proxyOps.table.deleteRow', { name: row.name })" @click="$emit('delete', row.id)">
                   <Delete24Regular aria-hidden="true" />
                 </button>
               </span>
