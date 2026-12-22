@@ -214,7 +214,8 @@ func (w *Worker) expireOperatorScanLocked(now time.Time) bool {
 }
 
 func (w *Worker) mergeIncrementalOperatorScan(result *OperatorScanResult) {
-	if w == nil || result == nil || w.Backend == nil {
+	// A partial indication must not replace the completed scan's PCS digits.
+	if w == nil || result == nil || w.Backend == nil || result.Status == OperatorScanStatusComplete {
 		return
 	}
 	provider, ok := w.Backend.(incrementalOperatorScanProvider)

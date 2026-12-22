@@ -323,3 +323,19 @@ func waitUntilOperatorScanCalls(t *testing.T, provider *mockOperatorProvider, wa
 	}
 	t.Fatalf("scanCalls=%d want %d", provider.scanCalls.Load(), want)
 }
+
+func TestCompleteScanRetainsMNCWidthOverPartialIndication(t *testing.T) {
+	now := time.Now()
+	w := &Worker{Backend: &mockOperatorProvider{
+		partialOK: true, partialTS: now,
+		partial: []backend.OperatorCandidate{{PLMN: "460001", IncludesPCSDigit: true}},
+	}}
+	w.operatorScanCurrent = OperatorScanResult{
+		Status: OperatorScanStatusComplete, StartedAt: now, Complete: true,
+		Candidates: []backend.OperatorCandidate{{PLMN: "46001", MNCLength: 2}},
+	}
+	got := w.GetOperatorScanSnapshot()
+	if !got.Complete || len(got.Candidates) != 1 || got.Candidates[0].PLMN != "46001" || got.Candidates[0].IncludesPCSDigit {
+		t.Fatalf("partial scan replaced full scan: %+v", got)
+	}
+}

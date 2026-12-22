@@ -859,7 +859,7 @@ func (s *NASService) PerformNetworkScan(ctx context.Context) ([]NetworkScanResul
 		return nil, err
 	}
 
-	return parseNetworkScanResults(resp), nil
+	return parseNetworkScanResponse(resp)
 }
 
 // GetRFBandInfo returns current active band/channel details.
@@ -1525,6 +1525,11 @@ func ParseNetworkRejectIndication(packet *Packet) (*NASNetworkRejectInfo, error)
 func ParseIncrementalNetworkScanIndication(packet *Packet) (*NASIncrementalNetworkScanInfo, error) {
 	if packet == nil {
 		return nil, fmt.Errorf("incremental network scan indication packet is nil")
+	}
+	// Standard 0x0085 indications include status and inline PCS flags.
+	// Older transports instead provide separate RAT and completion TLVs.
+	if status := FindTLV(packet.TLVs, 0x01); status != nil {
+		return parseIncrementalScan(status.Value, FindTLV(packet.TLVs, 0x10))
 	}
 	info := &NASIncrementalNetworkScanInfo{
 		Results: parseNetworkScanResults(packet),
