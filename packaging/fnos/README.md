@@ -14,9 +14,20 @@
 
 容器沿用主项目的 `network_mode: host`、`privileged: true`、`/dev:/dev`，这意味着广泛的宿主机设备访问。安装向导要求明确确认。安装脚本不安装宿主机软件包、不改内核或设备权限，不自动开启 ADB、切换 RF/通话模式或重启模组。
 
-宿主机生命周期脚本使用飞牛包用户；容器内仍是特权运行，两者不是同一层权限。安装、升级和启动前会检查 Docker daemon 和 Compose 是否可用；每次查询最多等待 5 秒，终止宽限 1 秒。缺少 `docker` / `timeout`、服务不可达、权限不足或超时均明确报错，不自动提权、加入 Docker 用户组或重启 Docker。
+宿主机脚本使用[飞牛包用户](https://developer.fnnas.com/docs/core-concepts/privilege/)。按照[官方 Docker 应用案例](https://developer.fnnas.com/docs/examples/docker/)，应用中心通过 `docker-project` 管理 Compose 项目。安装、升级和启动脚本只检查状态查询所需的 `docker` 和 `timeout` 命令是否存在。包用户无需执行 `docker info`、`docker compose version` 或列出其他容器。工具检查通过并不代表镜像已拉取或容器已启动。
 
-官方 Docker 示例未明确给出可用于 `install_dep_apps` 的 Docker 应用 ID，所以本包不猜测依赖名称。请先在应用中心启用 Docker；由上述真实查询验证依赖。包用户实际可用权限仍需真机确认。
+## 安装和状态查询排查
+
+旧版 FPK 的“Docker 查询失败”提示可能来自主机信息查询，也可能来自 Compose 版本检查，仅凭该提示无法确认 Docker 服务是否停止。需要更新 FPK 才能替换这些脚本，单独更新容器镜像不会改变安装流程。
+
+| 现象 | 排查方式 |
+| --- | --- |
+| 找不到 `docker` 或 `timeout` | 确认飞牛 Docker 应用已安装，并检查包用户能否找到相应命令。 |
+| 应用中心创建项目失败 | 查看飞牛 Docker 项目日志，检查 Compose、镜像拉取、端口和同名容器冲突。 |
+| 无权执行 `docker inspect` | 查看包用户 `hideck` 的 Docker 查询权限。管理员终端执行成功不能证明包用户也能查询。请勿放开 Docker socket 的全局权限。 |
+| 无法连接或查询超时 | 在应用中心确认 Docker 已运行，检查服务日志。单次状态查询限时 5 秒，终止宽限 1 秒。 |
+
+只有 `cmd/main status` 查询名为 `hideck-fnos` 的容器，并核对项目和服务标签。容器不存在或未运行时返回 3，查询失败或同名冲突返回 1，并通过 `TRIM_TEMP_LOGFILE` 给出原因。包脚本不会自动提权、加入 Docker 用户组或重启 Docker。
 
 ## 打包与安装
 

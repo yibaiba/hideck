@@ -39,14 +39,15 @@ class FnOSTests(unittest.TestCase):
                                 TRIM_TEMP_LOGFILE=str(self.directory / "error.log"), TRIM_SERVICE_PORT="17575")
         self.tools = self.directory / "tools"
         self.tools.mkdir()
-        self.environment.update(PATH=f"{self.tools}:{os.environ['PATH']}", TEST_STATE="", TEST_ID="", TEST_FAILURE="")
+        self.docker_log = self.directory / "docker.log"
+        self.environment.update(PATH=f"{self.tools}:{os.environ['PATH']}", TEST_STATE="", TEST_FAILURE="",
+                                TEST_DOCKER_LOG=str(self.docker_log))
         self.write_command("timeout", 'test "$1" = -k && test "$2" = 1 && test "$3" = 5 || exit 2\n'
                            '[ "${TEST_TIMEOUT:-}" != yes ] || exit 124\nshift 3\nexec "$@"\n')
-        self.write_command("docker", 'case "$1" in\n'
-                           'info|compose) [ "$TEST_FAILURE" != "$1" ] || exit 1 ;;\n'
-                           'container) [ "$TEST_FAILURE" != list ] || exit 1; printf "%s\\n" "$TEST_ID" ;;\n'
-                           'inspect) [ "$TEST_FAILURE" != inspect ] || exit 1; printf "%s\\n" "$TEST_STATE" ;;\n'
-                           '*) exit 1 ;;\nesac\n')
+        self.write_command("docker", 'echo "$*" >> "$TEST_DOCKER_LOG"\n'
+                           '[ "$1" = inspect ] && [ "$6" = hideck-fnos ] || exit 2\n'
+                           'if [ -n "$TEST_FAILURE" ]; then echo "$TEST_FAILURE" >&2; exit 1; fi\n'
+                           'printf "%s\\n" "$TEST_STATE"\n')
 
     def write_command(self, name, body):
         path = self.tools / name
@@ -54,7 +55,7 @@ class FnOSTests(unittest.TestCase):
         path.chmod(0o755)
 
     def run_script(self, path, *arguments, **environment):
-        return subprocess.run(["sh", str(self.stage / path), *arguments],
+        return subprocess.run(["/bin/sh", str(self.stage / path), *arguments],
                               env=dict(self.environment, **environment), text=True,
                               capture_output=True, timeout=10)
 
@@ -190,11 +191,12 @@ class FnOSTests(unittest.TestCase):
             result = self.run_script("app/bin/initialize", **{variable: ""})
             self.assertEqual(result.returncode, 1)
 
-    def status_result(self, *, state="", identifier="abc123", failure=""):
-        return self.run_script("cmd/main", "status", TEST_STATE=state, TEST_ID=identifier, TEST_FAILURE=failure)
+    def status_result(self, *, state="", failure=""):
+        return self.run_script("cmd/main", "status", TEST_STATE=state, TEST_FAILURE=failure)
 
     def test_status_only_accepts_our_running_container(self):
         self.assertEqual(self.status_result(state="hideck-fnos|hideck|running").returncode, 0)
+        self.assertEqual(len(self.docker_log.read_text().splitlines()), 1)
         for state in ("running", "other|hideck|running"):
             self.assertEqual(self.status_result(state=state).returncode, 1)
         for state in ("created", "exited", "restarting", "dead"):
@@ -205,21 +207,44 @@ class FnOSTests(unittest.TestCase):
         self.assertIn("healthcheck:", (self.stage / "app/docker/docker-compose.yaml").read_text())
 
     def test_status_distinguishes_missing_container_from_docker_failure(self):
-        self.assertEqual(self.status_result(identifier="").returncode, 3)
-        for failure in ("list", "inspect"):
-            result = self.status_result(failure=failure)
-            self.assertEqual(result.returncode, 1)
-            self.assertTrue(result.stderr)
-
-    def test_preflight_rejects_daemon_or_compose_failure(self):
-        for failure in ("info", "compose"):
-            for hook in ("cmd/install_init", "cmd/upgrade_init"):
-                result = self.run_script(hook, wizard_hardware_access="yes", TEST_FAILURE=failure)
+        for kind in ("container", "object"):
+            failure = f"Error response from daemon: No such {kind}: hideck-fnos"
+            self.assertEqual(self.status_result(failure=failure).returncode, 3)
+        errors = (
+            ("permission denied while trying to connect to the Docker daemon socket", "无权"),
+            ("Cannot connect to the Docker daemon at unix:///private/docker.sock", "无法连接"),
+            ("dial unix /private/docker.sock: connect: no such file or directory", "无法连接"),
+            ("invalid docker context: private", "退出码 1"),
+            ("No such container: another-project", "退出码 1"),
+        )
+        for failure, message in errors:
+            with self.subTest(failure=failure):
+                result = self.status_result(failure=failure)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn("Docker 查询失败", result.stderr)
-        result = self.run_script("cmd/main", "start", TEST_FAILURE="info")
-        self.assertEqual(result.returncode, 1)
-        self.assertFalse((self.directory / "config/config.yaml").exists())
+                self.assertIn(message, result.stderr)
+                self.assertNotIn("private", result.stderr)
+                self.assertEqual(Path(self.environment["TRIM_TEMP_LOGFILE"]).read_text(), result.stderr)
+
+    def test_package_hooks_leave_docker_project_management_to_fnos(self):
+        privilege = json.loads((self.stage / "config/privilege").read_text())
+        self.assertEqual(privilege["defaults"]["run-as"], "package")
+        self.assertNotIn("docker", privilege.get("join-groups", []))
+        for action in (("cmd/install_init",), ("cmd/upgrade_init",), ("cmd/main", "start")):
+            result = self.run_script(*action, wizard_hardware_access="yes", TEST_FAILURE="permission denied")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.docker_log.exists())
+        self.assertTrue((self.directory / "config/config.yaml").is_file())
+
+    def test_missing_status_tool_is_reported_before_start(self):
+        (self.tools / "dirname").symlink_to(shutil.which("dirname"))
+        for tool in ("docker", "timeout"):
+            command = self.tools / tool
+            hidden = command.with_suffix(".hidden")
+            command.rename(hidden)
+            result = self.run_script("cmd/main", "start", PATH=str(self.tools))
+            hidden.rename(command)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(f"缺少 {tool}", result.stderr)
 
     def test_status_timeout_is_error_not_stopped_or_success(self):
         result = self.run_script("cmd/main", "status", TEST_TIMEOUT="yes")

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sourced by host lifecycle scripts; never grants Docker or device permissions.
+# fnOS owns the Compose project. Package hooks only need tools for status.
 DOCKER_QUERY_TIMEOUT_SECONDS=5
 DOCKER_KILL_GRACE_SECONDS=1
 
@@ -8,26 +8,28 @@ report_error() {
   if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE"; fi
 }
 
-bounded_docker() {
+check_status_tools() {
   for executable in docker timeout; do
     if ! command -v "$executable" >/dev/null 2>&1; then
-      report_error "缺少 $executable，请检查飞牛 Docker 应用和系统工具。"
+      report_error "缺少 $executable，无法查询 HiDeck 容器状态，请检查飞牛 Docker 应用和系统工具。"
       return 1
     fi
   done
-  if timeout -k "$DOCKER_KILL_GRACE_SECONDS" "$DOCKER_QUERY_TIMEOUT_SECONDS" docker "$@"; then
-    return 0
-  else
-    result=$?
-  fi
-  case "$result" in
-    124|137) report_error 'Docker 查询超时，请检查飞牛 Docker 服务；未启动或停止任何容器。' ;;
-    *) report_error 'Docker 查询失败，请检查服务是否启动及应用用户权限；未自动提权。' ;;
-  esac
-  return 1
 }
 
-preflight() {
-  bounded_docker info --format '{{.ServerVersion}}' >/dev/null || return 1
-  bounded_docker compose version >/dev/null || return 1
+# Map only a confirmed missing container to stopped. Never forward raw CLI
+# diagnostics to the UI: they can include private Docker endpoint details.
+inspect_failure() {
+  case "$1" in
+    124|137) report_error 'Docker 状态查询超时，请检查飞牛 Docker 服务是否响应。'; return 1 ;;
+  esac
+  case "$2" in
+    *'No such container: hideck-fnos'|*'No such object: hideck-fnos') return 3 ;;
+    *'permission denied'*|*'Permission denied'*|*'access denied'*|*'authorization denied'*)
+      report_error '飞牛应用用户无权执行 docker inspect，请检查 Docker 服务的访问权限。' ;;
+    *'Cannot connect to the Docker daemon'*|*'failed to connect to the docker API'*|*'connection refused'*|*'no such file or directory'*)
+      report_error '无法连接 Docker 服务，请在飞牛应用中心检查 Docker 是否已安装并启动。' ;;
+    *) report_error "docker inspect 查询 hideck-fnos 失败（退出码 $1），请检查飞牛 Docker 项目日志。" ;;
+  esac
+  return 1
 }

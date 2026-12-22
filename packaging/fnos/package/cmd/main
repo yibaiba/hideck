@@ -4,11 +4,15 @@ set -eu
 . "$(dirname "$0")/common"
 
 status() {
-  # Listing distinguishes an absent container from a Docker permission/daemon error.
-  container_id=$(bounded_docker container ls -a --filter 'name=^/hideck-fnos$' --format '{{.ID}}') || return 1
-  [ -n "$container_id" ] || return 3
+  check_status_tools || return 1
   format='{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Status}}'
-  state=$(bounded_docker inspect --type container --format "$format" "$container_id") || return 1
+  # Inspect only our named container. The package user need not enumerate
+  # other projects or query host-wide Docker information.
+  state=$(timeout -k "$DOCKER_KILL_GRACE_SECONDS" "$DOCKER_QUERY_TIMEOUT_SECONDS" \
+    docker inspect --type container --format "$format" hideck-fnos 2>&1) || {
+    inspect_failure "$?" "$state"
+    return $?
+  }
   case "$state" in
     # fnOS status means running, not ready. Docker health remains a separate signal;
     # waiting for its first scheduled probe here would reject normal cold starts.
@@ -21,7 +25,7 @@ status() {
 case "${1:-}" in
   start)
     # fnOS starts the declared Docker project; only initialize our own files here.
-    preflight
+    check_status_tools
     "${TRIM_APPDEST:?fnOS application directory is required}/bin/initialize"
     exec "$TRIM_APPDEST/bin/configure-entry" restore
     ;;

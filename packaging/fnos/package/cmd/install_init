@@ -7,4 +7,4 @@ if [ "${wizard_hardware_access:-}" != yes ]; then
   report_error "$message"
   exit 1
 fi
-preflight
+check_status_tools
