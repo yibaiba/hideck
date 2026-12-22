@@ -30,7 +30,9 @@ func (p *Pool) handleESIMSwitchAfter(deviceID string, token uint64) {
 	p.broadcastVoWiFiStateChange(deviceID)
 	owner, err := r.confirmTarget()
 	if err != nil {
-		r.holdUnknown(err, true)
+		if r.holdUnknown(err) && r.snapshot.TargetICCID != "" {
+			p.schedulePostSwitchIdentityRefreshes(w.ID, r.snapshot)
+		}
 		return
 	}
 	if err := r.applyConfirmed(owner); err != nil {

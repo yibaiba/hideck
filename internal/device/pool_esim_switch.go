@@ -747,6 +747,12 @@ func (p *Pool) newESIMSwitchLeaseAcquirer(deviceID string, worker *Worker) func(
 			transition.Unlock()
 			return nil, fmt.Errorf("设备 %s 已被移除或替换", deviceID)
 		}
+		// The manager releases its write lock before the previous SIM has
+		// finished resetting. Check under the same lock that registers a switch.
+		if p.IsESIMSwitching(deviceID) {
+			transition.Unlock()
+			return nil, ErrESIMSwitching
+		}
 		return transition.Unlock, nil
 	}
 }

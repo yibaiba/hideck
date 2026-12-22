@@ -25,37 +25,43 @@ func (p *Pool) handleESIMSwitchFailed(id string, token uint64) {
 	}
 	defer p.broadcastVoWiFiStateChange(id)
 	live, err := readSwitchIdentity(p.Context(), w)
-	if err == nil && (s.ICCIDBefore == "" || normalizeSIMIdentityForCompare(live.iccid) != normalizeSIMIdentityForCompare(s.ICCIDBefore)) {
+	if previous, _ := s.matchFailedProfile(live.iccid); err == nil && !previous {
 		err = errors.New("切卡失败后未确认仍是原卡")
 	}
 	if err != nil {
-		r.holdUnknown(err, false)
+		if r.holdUnknown(err) {
+			r.scheduleFailedIdentityRetry()
+		}
 		return
 	}
-	owner, err := r.publish(live, true)
+	r.restoreAfterFailure(live, true)
+}
+
+func (r switchRecovery) restoreAfterFailure(live liveSwitchIdentity, rollback bool) {
+	owner, err := r.publish(live, rollback)
 	if err != nil {
-		p.failSwitch(s, id, err)
+		r.pool.failSwitch(r.snapshot, r.worker.ID, err)
 		return
 	}
-	r.snapshot.TargetICCID = live.iccid
-	r.snapshot.TargetLebaraCandidate = IsLebaraUKHomeIMSI(s.IMSIBefore) || owner.protectedSIM
+	if rollback {
+		r.snapshot.TargetICCID = live.iccid
+		r.snapshot.TargetLebaraCandidate = IsLebaraUKHomeIMSI(r.snapshot.IMSIBefore) || owner.protectedSIM
+	}
 	if err := r.applyConfirmed(owner); err != nil {
-		p.failSwitch(s, id, err)
+		r.pool.failSwitch(r.snapshot, r.worker.ID, err)
 	}
 }
 
-func (r switchRecovery) holdUnknown(cause error, retry bool) {
-	w, p, s := r.worker, r.pool, r.snapshot
+// A superseded recovery may neither change the radio nor schedule new reads.
+func (r switchRecovery) holdUnknown(cause error) bool {
 	if !errors.Is(cause, errPolicyOwnerChanged) {
 		cause = r.markDegraded(cause)
-		if !errors.Is(cause, errPolicyOwnerChanged) {
-			cause = errors.Join(cause, r.suppressUnconfirmed())
-			if retry && s.TargetICCID != "" {
-				p.schedulePostSwitchIdentityRefreshes(w.ID, s)
-			}
-		}
 	}
-	p.failSwitch(s, w.ID, cause)
+	if !errors.Is(cause, errPolicyOwnerChanged) {
+		cause = errors.Join(cause, r.suppressUnconfirmed())
+	}
+	r.pool.failSwitch(r.snapshot, r.worker.ID, cause)
+	return !errors.Is(cause, errPolicyOwnerChanged)
 }
 
 // The temporary hold is not a user policy. A replaced worker or a newer

@@ -19,7 +19,11 @@ func (p *Pool) startProfileRequest(ctx context.Context, w *Worker, target Profil
 		t.Unlock()
 		return 0, false, err
 	}
-	if !p.IsESIMSwitching(w.ID) && confirmedSwitchTarget(w, target.ICCID) {
+	if p.IsESIMSwitching(w.ID) {
+		t.Unlock()
+		return 0, false, ErrESIMSwitching
+	}
+	if confirmedSwitchTarget(w, target.ICCID) {
 		defer t.Unlock()
 		pending := w.pendingSwitchRecovery
 		if pending == nil || pending.switchEpoch != t.switchEpoch || pending.identityGeneration != w.SIMIdentityGeneration() {
