@@ -173,15 +173,33 @@ func (r switchRecovery) finishRevision(d policyDecision, recoverVoWiFi bool) err
 		}
 		p.markESIMSwitchPhaseIfToken(w.ID, s.SwitchToken, esim.SwitchPhaseDone)
 		p.endSwitch(w.ID, s.SwitchToken)
-		if !recoverVoWiFi || !PhoneServiceEnabled(cfg) || UsesModemPhoneControl(cfg.PhoneMode) || p.lebaraUKRecoverBlocksVoWiFi(w.ID) {
-			return nil
-		}
-		p.clearDesiredVoWiFiRecoverState(w.ID)
-		if !p.scheduleDesiredVoWiFiRecoverFor(w.ID, "esim_switched", time.Now(), &d) {
-			logger.Info("切卡完成，已有 VoWiFi 任务或正在等待重试", "device", w.ID)
-		}
+		p.startConfirmedPhone(d, cfg, recoverVoWiFi)
 		return nil
 	})
+}
+
+// Called under the transition and policy commit locks after clearing the
+// switch flag. The background starts still validate this exact decision.
+func (p *Pool) startConfirmedPhone(d policyDecision, cfg config.DeviceConfig, recoverVoWiFi bool) {
+	if !PhoneServiceEnabled(cfg) {
+		return
+	}
+	id := d.owner.worker.ID
+	switch {
+	case IsNativeVoLTEMode(cfg.PhoneMode):
+		if !cfg.AirplaneEnabled {
+			p.scheduleNativeVoLTEFor(id, "esim_switched", &d)
+		}
+	case IsModemVoiceMode(cfg.PhoneMode):
+		if !cfg.AirplaneEnabled && p.modemVoiceCtl != nil {
+			p.modemVoiceCtl.EnableFor(p.Context(), id, d)
+		}
+	case recoverVoWiFi && !p.lebaraUKRecoverBlocksVoWiFi(id):
+		p.clearDesiredVoWiFiRecoverState(id)
+		if !p.scheduleDesiredVoWiFiRecoverFor(id, "esim_switched", time.Now(), &d) {
+			logger.Info("切卡完成，已有 VoWiFi 任务或正在等待重试", "device", id)
+		}
+	}
 }
 
 // Pools without a card resolver use the device preference after confirming
@@ -221,7 +239,14 @@ func (r switchRecovery) applyDeviceConfig(owner policyOwner) error {
 		if err := w.Backend.SetOperatingMode(p.Context(), backend.ModeOnline); err != nil {
 			return err
 		}
-		return p.networkPreferenceEffect(w, cfg, false)
+		if err := p.networkPreferenceEffect(w, cfg, false); err != nil {
+			return err
+		}
+		if IsNativeVoLTEMode(cfg.PhoneMode) && PhoneServiceEnabled(cfg) {
+			p.endSwitch(w.ID, s.SwitchToken)
+			p.startConfirmedPhone(policyDecision{owner: owner}, cfg, false)
+		}
+		return nil
 	})
 }
 

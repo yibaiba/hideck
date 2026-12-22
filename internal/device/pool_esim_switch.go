@@ -674,9 +674,6 @@ func (p *Pool) waitPostSwitchCoreReady(deviceID string, worker *Worker, snapshot
 		return false
 	}
 	logger.Info("切卡后控制面已就绪，开始恢复运行态", "device", deviceID)
-	if worker != nil && IsNativeVoLTEMode(worker.Config.PhoneMode) && PhoneServiceEnabled(worker.Config) && !worker.Config.AirplaneEnabled {
-		p.scheduleNativeVoLTE(deviceID, "post_esim_switch")
-	}
 	return true
 }
 

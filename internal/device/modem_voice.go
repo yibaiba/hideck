@@ -76,7 +76,10 @@ func (p *Pool) reconcileModemVoice(w *Worker, decision policyDecision) error {
 	if err := p.StopSoftwareIMS(w.ID); err != nil {
 		return err
 	}
-	p.modemVoiceCtl.EnableFor(p.Context(), w.ID, decision)
+	// The modem port rejects commands until switch completion.
+	if !p.IsESIMSwitching(w.ID) {
+		p.modemVoiceCtl.EnableFor(p.Context(), w.ID, decision)
+	}
 	return nil
 }
 

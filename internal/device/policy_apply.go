@@ -270,6 +270,9 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if res, stopped := check(); stopped {
 		return res
 	}
+	// A concurrent apply can join the switch's policy continuation under a
+	// different reason. All phone starts wait for the switch token to clear.
+	switching := p.IsESIMSwitching(worker.ID)
 	var recoverVoWiFi bool
 	if nativeEnabled {
 		// Carrier policy can project a software IMS mode into native VoLTE.
@@ -278,10 +281,12 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 			finishNativeTransition = nil
 		}
 		p.clearDesiredVoWiFiRecoverState(worker.ID)
-		p.scheduleNativeVoLTEFor(worker.ID, reason, &decision)
+		if !switching {
+			p.scheduleNativeVoLTEFor(worker.ID, reason, &decision)
+		}
 	} else {
 		if PhoneServiceEnabled(effective) && !UsesModemPhoneControl(effective.PhoneMode) && !cellularSoftwarePhoneHeld(worker, pol) {
-			if reason == "esim_switched" {
+			if switching || reason == "esim_switched" {
 				recoverVoWiFi = true
 			} else {
 				p.scheduleDesiredVoWiFiRecoverFor(worker.ID, reason, time.Now(), &decision)
