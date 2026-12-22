@@ -32,6 +32,30 @@ func qmiErrorIndicatesTransportDown(message string) bool {
 	return false
 }
 
+// qmiErrorIndicatesModemQMIReset 判断错误是否表示「模组侧的 QMI 栈刚刚重启过」。
+//
+// 典型形态：控制口还在、AT 也正常，但 QMI 通道读到 EOF 或 connection closed
+// （模组自己重启了 QMI 服务，旧 fd 作废）。这类错误在同一条通道上重试没有意义，
+// 重开也要等模组把服务拉起来；而「控制口节点消失」不在此列——那种情况等重新
+// 枚举即可，不需要复位模组。
+func qmiErrorIndicatesModemQMIReset(message string) bool {
+	message = strings.ToLower(strings.TrimSpace(message))
+	if message == "" {
+		return false
+	}
+	for _, fragment := range []string{
+		"read failed: eof",
+		"connection closed",
+		"read failed: connection reset",
+		"broken pipe",
+	} {
+		if strings.Contains(message, fragment) {
+			return true
+		}
+	}
+	return false
+}
+
 // handleTransportRecoveryExhausted 是唯一的传输层 exhausted 事件驱动重建入口：
 // 仅当底层核心恢复彻底失败/设备节点消失时调用。
 func (p *Pool) handleTransportRecoveryExhausted(worker *Worker, generation uint64, layer HealthLayer, reason string, err error) bool {
@@ -50,13 +74,20 @@ func (p *Pool) handleTransportRecoveryExhausted(worker *Worker, generation uint6
 	logger.Warn("传输核心恢复已彻底失败，调度 worker 重建",
 		"device", worker.ID, "layer", layer, "reason", reason, "err", err)
 	p.clearDesiredVoWiFiRecoverState(worker.ID)
+	// QMI 控制面失步（模组侧 CTL 卡死）不是「重建 Worker」能解决的：新 Worker
+	// 打开的仍是同一个已经错位的模组。重建前先让模组自己复位一次
+	// （AT+CFUN=1,1）；复位被拒（射频策略/通话/冷却/AT 不可用）时照旧重建。
+	opts := make([]func(*modemRebootRecoveryOptions), 0, 1)
+	if layer == HealthLayerQMI {
+		opts = append(opts, func(o *modemRebootRecoveryOptions) { o.resetModem = true })
+	}
 	return p.scheduleWorkerRecoveryWithTransportEvent(worker.ID, qmiTransportFailureRecoveryReason, &TransportRecoveryEvent{
 		DeviceID:         worker.ID,
 		WorkerGeneration: worker.generation,
 		Kind:             TransportRecoveryEventRecoveryExhausted,
 		Source:           string(layer) + ":recovery_exhausted:" + reason,
 		Err:              err,
-	})
+	}, opts...)
 }
 
 // maybeScheduleTransportRebuild applies the sliding-window guard before

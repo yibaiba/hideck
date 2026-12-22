@@ -233,6 +233,10 @@ type Manager struct {
 	wmsReplayInProgress     bool
 	serviceTimeoutMu        sync.Mutex
 	serviceTimeoutFailures  map[serviceTimeoutKey]serviceTimeoutWindow
+	// recoveryLogMu / recoveryLogAt 给「服务级恢复升级」日志按 service 限流
+	// （见 service_recovery.go 的 allowServiceRecoveryLog）。
+	recoveryLogMu sync.Mutex
+	recoveryLogAt map[string]recoveryLogState
 
 	globalTimeoutMu       sync.Mutex
 	globalTimeoutServices map[string]time.Time

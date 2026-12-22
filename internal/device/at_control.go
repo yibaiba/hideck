@@ -44,6 +44,19 @@ func (p *Pool) ExecuteATContext(ctx context.Context, request ATRequest) (string,
 // A positive gateWait bounds the wait for the AT port; the command timeout
 // still starts once the port is held.
 func (p *Pool) executeATContextFor(ctx context.Context, request ATRequest, expected *Worker, gateWait time.Duration) (string, error) {
+	return p.runGuardedAT(ctx, guardedAT{request: request, expected: expected, wait: gateWait}, func(worker *Worker) (string, error) {
+		return p.executeWorkerAT(ctx, worker, request)
+	})
+}
+
+type guardedAT struct {
+	request  ATRequest
+	expected *Worker
+	wait     time.Duration
+}
+
+func (p *Pool) runGuardedAT(ctx context.Context, op guardedAT, run func(*Worker) (string, error)) (string, error) {
+	request, expected, gateWait := op.request, op.expected, op.wait
 	releaseOperation, err := p.AcquireDeviceOperation(request.DeviceID)
 	if err != nil {
 		return "", err
@@ -82,7 +95,7 @@ func (p *Pool) executeATContextFor(ctx context.Context, request ATRequest, expec
 		return "", fmt.Errorf("%w: 设备正在停止", ErrATUnavailable)
 	default:
 	}
-	return p.executeWorkerAT(ctx, worker, request)
+	return run(worker)
 }
 
 func (p *Pool) executeWorkerAT(ctx context.Context, worker *Worker, request ATRequest) (string, error) {

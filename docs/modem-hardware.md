@@ -67,3 +67,7 @@ MBIM 支持取决于具体硬件和固件的 USB 组合，不能只看产品系�
 ## EC20 / OrbStack QMI 请求重叠
 
 部分 macOS + OrbStack USB 直通环境中，EC20 在 QMI 请求重叠时会出现 framing error、EOF 或控制面恢复循环。可使用默认关闭的 `HIDECK_QMI_SERIAL_REQUESTS=1` 兼容模式；配置方式、复现步骤和验证边界见 [QMI 请求串行兼容说明](qmi-serial-requests.md)。
+
+## 慢启动模组的冷启动与 QMI 失步
+
+部分模组（实测大疆 IG830 / 佰旺 EG25G-QDC507）在 USB 枚举完成、`AT+CPIN?` 已返回 `READY` 之后，仍会在几十秒后再自我重启一次 QMI 栈；这段时间里申请 client ID 会让迟到应答与下一笔事务错配，CTL 通道从此失步，只有复位模组能恢复。HiDeck 在打开控制口之前先按 AT 侧的 SIM 就绪状态把关，并按模组画像选择稳定窗口（`HIDECK_BOOT_SETTLE_SECONDS` / `HIDECK_RESET_SETTLE_SECONDS` 可覆盖）；失步后在 USB 控制面复位之外增加了 `AT+CFUN=1,1` 兜底，非 root 部署直接走后者。判据、参数、日志关键字与验证边界见 [慢启动模组的冷启动](modem-cold-boot.md)。

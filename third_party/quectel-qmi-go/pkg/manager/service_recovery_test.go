@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -429,10 +430,12 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 		invoke             func(m *Manager) error
 	}
 
+	// 四个服务在 rebind 失败时都升级到核心恢复：DMS/WMS/VOICE 此前只打一句
+	// "core recovery skipped"，与 NAS 不一致，模组侧 QMI 卡死后没人推动恢复。
 	cases := []tc{
 		{
 			name:               "DMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureDMSServiceHook = func() (*qmi.DMSService, error) { return &qmi.DMSService{}, nil }
 				m.rebindDMSServiceHook = func(reason string) (*qmi.DMSService, error) { return nil, ctlGetClientIDFailure() }
@@ -454,7 +457,7 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "WMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureWMSServiceHook = func() (*qmi.WMSService, error) { return &qmi.WMSService{}, nil }
 				m.rebindWMSServiceHook = func(reason string) (*qmi.WMSService, error) { return nil, ctlGetClientIDFailure() }
@@ -465,7 +468,7 @@ func TestServiceRecoveryRebindFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "VOICE",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) error {
 				m.ensureVOICEServiceHook = func() (*qmi.VOICEService, error) { return &qmi.VOICEService{}, nil }
 				m.rebindVOICEServiceHook = func(reason string) (*qmi.VOICEService, error) { return nil, ctlGetClientIDFailure() }
@@ -539,7 +542,7 @@ func TestServiceRecoveryRetryFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "WMS",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) (int, error) {
 				attempts := 0
 				m.ensureWMSServiceHook = func() (*qmi.WMSService, error) { return &qmi.WMSService{}, nil }
@@ -554,7 +557,7 @@ func TestServiceRecoveryRetryFailureTriggersCoreRecovery(t *testing.T) {
 		},
 		{
 			name:               "VOICE",
-			expectCoreRecovery: false,
+			expectCoreRecovery: true,
 			invoke: func(m *Manager) (int, error) {
 				attempts := 0
 				m.ensureVOICEServiceHook = func() (*qmi.VOICEService, error) { return &qmi.VOICEService{}, nil }
@@ -593,6 +596,46 @@ func TestServiceRecoveryRetryFailureTriggersCoreRecovery(t *testing.T) {
 			case <-time.After(150 * time.Millisecond):
 			}
 		})
+	}
+}
+
+// 核心恢复被冷却或「core 未就绪」挡住时，同一个服务的升级失败日志按 service
+// 限流，放行时带上被抑制的条数（见 escalateServiceRecovery）。
+func TestServiceRecoveryDeferralLogsAreThrottledPerService(t *testing.T) {
+	m := newRecoveryTestManager()
+	m.coreReady = false // triggerCoreRecoveryFromService 直接返回 false
+	var warns [][]interface{}
+	m.log = warnRecorder{Logger: NewNopLogger(), warns: &warns}
+
+	for i := 0; i < 5; i++ {
+		m.escalateServiceRecovery("DMS", fmt.Sprintf("GetThing%d", i), "initial",
+			errors.New("ctl get client id failed"), "DMS ensure failed; escalating to core recovery")
+	}
+	if len(warns) != 1 {
+		t.Fatalf("同一服务在 %s 内应只记一条升级日志，实得 %d 条: %v",
+			serviceRecoveryLogInterval, len(warns), warns)
+	}
+	if got := fmt.Sprint(warns[0]...); !strings.Contains(got, "core recovery deferred") {
+		t.Fatalf("first log = %q, want the deferred reason", got)
+	}
+	if got := fmt.Sprint(warns[0]...); strings.Contains(got, "suppressed") {
+		t.Fatalf("first log must not carry a suppressed count: %q", got)
+	}
+
+	// 窗口过去之后放行下一条，并报告期间被抑制的 4 条。
+	m.recoveryLogMu.Lock()
+	state := m.recoveryLogAt["DMS"]
+	state.at = state.at.Add(-2 * serviceRecoveryLogInterval)
+	m.recoveryLogAt["DMS"] = state
+	m.recoveryLogMu.Unlock()
+
+	m.escalateServiceRecovery("DMS", "GetThing5", "initial",
+		errors.New("ctl get client id failed"), "DMS ensure failed; escalating to core recovery")
+	if len(warns) != 2 {
+		t.Fatalf("窗口过后应放行一条，实得 %d 条", len(warns))
+	}
+	if got := fmt.Sprint(warns[1]...); !strings.Contains(got, "suppressed 4 similar since last report") {
+		t.Fatalf("second log = %q, want the suppressed count", got)
 	}
 }
 

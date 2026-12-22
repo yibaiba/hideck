@@ -12,6 +12,16 @@ import (
 	"github.com/yibaiba/hideck/pkg/logger"
 )
 
+// stubUSBResetPrivileged 让测试以「有权写 sysfs authorized」的身份跑 USB 控制面
+// 复位路径：真实部署里进程可能以普通用户运行，CI 也几乎总是非 root，不替换
+// 这个判定的话下面这些复位断言永远走不到（见 qmi_usb_unstick.go）。
+func stubUSBResetPrivileged(t *testing.T) {
+	t.Helper()
+	orig := usbResetPrivilegedFn
+	usbResetPrivilegedFn = func() bool { return true }
+	t.Cleanup(func() { usbResetPrivilegedFn = orig })
+}
+
 func TestQMIErrorIndicatesCTLWedged(t *testing.T) {
 	cases := []struct {
 		msg  string
@@ -50,6 +60,7 @@ func TestUSBResetWouldAffectOtherWorkers(t *testing.T) {
 }
 
 func TestMaybeUnstickWedgedQMIResetsOnlyAfterStreakAndATAlive(t *testing.T) {
+	stubUSBResetPrivileged(t)
 	origAuth := usbModemAuthorizedPathFn
 	origWrite := usbDeviceAuthorizeFn
 	origExists := qmiControlPathExistsFn
@@ -127,6 +138,7 @@ func TestMaybeUnstickWedgedQMISkipsBrokenPipe(t *testing.T) {
 }
 
 func TestResetWorkerUSBModemRetriesReauthorization(t *testing.T) {
+	stubUSBResetPrivileged(t)
 	origAuth := usbModemAuthorizedPathFn
 	origWrite := usbDeviceAuthorizeFn
 	origExists := qmiControlPathExistsFn
@@ -162,6 +174,7 @@ func TestResetWorkerUSBModemRetriesReauthorization(t *testing.T) {
 }
 
 func TestFailedUSBReauthorizationRemainsRepairable(t *testing.T) {
+	stubUSBResetPrivileged(t)
 	origAuth := usbModemAuthorizedPathFn
 	origWrite := usbDeviceAuthorizeFn
 	origSleep := qmiUSBUnstickSleepFn
@@ -206,6 +219,7 @@ func TestQMITransportDownDoesNotOverrideUSBUnstick(t *testing.T) {
 // hideck#94: every reset drops the modem and the Worker is rebuilt, so the
 // cooldown must follow the USB path, not the Worker.
 func TestQMIUSBUnstickCooldownSurvivesWorkerRebuild(t *testing.T) {
+	stubUSBResetPrivileged(t)
 	origAuth := usbModemAuthorizedPathFn
 	origWrite := usbDeviceAuthorizeFn
 	origExists := qmiControlPathExistsFn

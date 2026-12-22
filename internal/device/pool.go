@@ -151,6 +151,17 @@ type Worker struct {
 	qmiUSBNeedsReauthorize  atomic.Bool
 	cellularRadioSuppressed atomic.Bool
 
+	// qmiBootGateReady 记录「模组自报开机完成」的起始时间：CPIN READY 之后
+	// 还要连续稳定一段窗口才允许打开控制口（见 qmi_boot_gate.go）。
+	qmiBootGateMu    sync.Mutex
+	qmiBootGateReady time.Time
+
+	// AT 口活性缓存：配置/快照里的主 AT 口可能在模组异常复位后失效，需要在
+	// 本设备的候选串口里重新探测（见 at_port_live.go）。
+	atPortLiveMu sync.Mutex
+	atPortLive   string
+	atPortLiveAt time.Time
+
 	operatorScanMu      sync.Mutex
 	operatorScanCurrent OperatorScanResult
 	operatorScanCancel  context.CancelFunc
@@ -187,6 +198,16 @@ type Pool struct {
 	// live on the Worker alone (hideck#94: 173 resets about 38 s apart).
 	qmiUSBUnsticksMu sync.Mutex
 	qmiUSBUnsticks   map[string]*qmiUSBUnstickRecord
+
+	// qmiWedgeReboots 记录每个 USB 路径最近一次「CTL 失步 → AT+CFUN=1,1 模组
+	// 复位」。与 qmiUSBUnsticks 同理：复位后 Worker 会被重建，冷却必须挂在
+	// Pool 上，否则新 Worker 会立刻再来一次。
+	qmiWedgeRebootsMu sync.Mutex
+	qmiWedgeReboots   map[string]*qmiWedgeRebootRecord
+
+	// modemPostResetAt 记录每个 USB 路径最近一次「我们自己主动复位模组」的时刻。
+	modemPostResetMu sync.Mutex
+	modemPostResetAt map[string]time.Time
 
 	mbnService      *mbn.Service
 	outboundLimiter OutboundLimiter
@@ -2569,6 +2590,11 @@ func (w *Worker) StartNetwork() error {
 		if err := w.EnsureMBIMRegistration(context.Background(), true); err != nil {
 			return err
 		}
+	}
+	// 动态接口必须赶在数据面配置地址之前建好：netifd 处理 add_dynamic 时会
+	// flush 设备上已有的地址与路由（见 ensureDynamicInterfaceMappingForConnect）。
+	if err := w.Pool.ensureDynamicInterfaceMappingForConnect(context.Background(), w); err != nil {
+		return fmt.Errorf("OpenWrt 动态接口映射失败: %w", err)
 	}
 	if err := nc.Connect(); err != nil {
 		return err

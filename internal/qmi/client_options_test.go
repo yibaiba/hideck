@@ -9,7 +9,20 @@ import (
 	"github.com/yibaiba/hideck/internal/config"
 )
 
+// stubQMIProxyReachable 覆盖「本进程能不能用 qmi-proxy」的判定。
+//
+// qmi-proxy 只接受 root 客户端，而 CI 与多数容器/服务化部署都以普通用户运行；
+// 不替换这个判定的话，下面这些代理路径的断言在非 root 环境里会全部落空
+// （见 client_options.go 的 qmiProxyReachableFn）。
+func stubQMIProxyReachable(t *testing.T, reachable bool) {
+	t.Helper()
+	orig := qmiProxyReachableFn
+	qmiProxyReachableFn = func() bool { return reachable }
+	t.Cleanup(func() { qmiProxyReachableFn = orig })
+}
+
 func TestClientOptionsFromDeviceConfigKeepsRuntimeDefaultsAndProxy(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 
@@ -49,6 +62,7 @@ func TestClientOptionsFromDeviceConfigKeepsRuntimeDefaultsAndProxy(t *testing.T)
 }
 
 func TestClientOptionsFromDeviceConfigDefaultsQMIBackendToProxyWhenControlDeviceUnused(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{})
@@ -69,6 +83,7 @@ func TestClientOptionsFromDeviceConfigDefaultsQMIBackendToProxyWhenControlDevice
 }
 
 func TestClientOptionsFromDeviceConfigUsesProxyForQMIBackendWhenControlDeviceHasHolders(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{
@@ -91,6 +106,7 @@ func TestClientOptionsFromDeviceConfigUsesProxyForQMIBackendWhenControlDeviceHas
 }
 
 func TestClientOptionsFromDeviceConfigUsesProxyWhenHolderScanUnknown(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{Unknown: true})
@@ -129,6 +145,7 @@ func TestDiscoveryClientOptionsForControlDeviceSkipsWhenHeldByNonProxyProcess(t 
 }
 
 func TestRecoveryClientOptionsForControlDeviceProbesWhenHideckHoldsDevice(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{
 		Holders: []qmiControlDeviceHolder{{PID: 4321, Command: "hideck"}},
 	})
@@ -141,6 +158,7 @@ func TestRecoveryClientOptionsForControlDeviceProbesWhenHideckHoldsDevice(t *tes
 }
 
 func TestDiscoveryClientOptionsForControlDeviceUsesProxyWhenUnused(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{})
 	defer restore()
 
@@ -157,6 +175,7 @@ func TestDiscoveryClientOptionsForControlDeviceUsesProxyWhenUnused(t *testing.T)
 }
 
 func TestDiscoveryClientOptionsForControlDeviceUsesProxyWhenOnlyProxyHoldsDevice(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{
 		Holders: []qmiControlDeviceHolder{{PID: 1234, Command: "/usr/libexec/qmi-proxy"}},
 	})
@@ -188,6 +207,7 @@ func TestClientOptionsFromDeviceConfigKeepsATBackendRawByDefault(t *testing.T) {
 }
 
 func TestClientOpenModeSummaryReportsProxy(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{
@@ -231,6 +251,7 @@ func TestClientOpenModeSummaryReportsProxy(t *testing.T) {
 }
 
 func TestClientOpenModeSummaryReportsProxyForUnusedQMIBackend(t *testing.T) {
+	stubQMIProxyReachable(t, true)
 	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
 	writeExecutableForTest(t, proxyExecutable)
 	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{})
@@ -304,5 +325,55 @@ func stubQMIControlDeviceHolders(t *testing.T, scan qmiControlDeviceHolders) fun
 	}
 	return func() {
 		detectQMIControlDeviceHolders = orig
+	}
+}
+
+// 非 root 部署（容器 DynamicUser、systemd 沙箱、OpenWrt 的 procd + ujail 等）
+// 连不上 qmi-proxy：即使配置显式要求代理，也只能直连控制口，否则每次打开都要
+// 白等一次代理超时。
+func TestClientOptionsUseDirectTransportWhenProxyIsUnreachable(t *testing.T) {
+	stubQMIProxyReachable(t, false)
+	proxyExecutable := filepath.Join(t.TempDir(), "qmi-proxy")
+	writeExecutableForTest(t, proxyExecutable)
+	cfg := config.DeviceConfig{
+		ID:                 "dev-qmi",
+		ControlDevice:      "/dev/cdc-wdm0",
+		DeviceBackend:      "qmi",
+		QMIUseProxy:        true,
+		QMIProxyExecutable: proxyExecutable,
+	}
+
+	opts := ClientOptionsFromDeviceConfig(cfg)
+	if opts.UseProxy {
+		t.Fatalf("UseProxy=true, want false when qmi-proxy is unreachable: %+v", opts)
+	}
+	if opts.ProxyFallbackToRaw {
+		t.Fatalf("ProxyFallbackToRaw=true, want false in direct mode: %+v", opts)
+	}
+
+	// 日志里的传输方式必须与实际一致，不能仍然报成 proxy。
+	got := fieldsToMap(clientOpenModeSummary(cfg))
+	if got["qmi_transport_selected"] != "direct" {
+		t.Fatalf("qmi_transport_selected=%v, want direct", got["qmi_transport_selected"])
+	}
+	if got["qmi_use_proxy"] != false {
+		t.Fatalf("qmi_use_proxy=%v, want false", got["qmi_use_proxy"])
+	}
+	if _, ok := got["qmi_proxy_executable"]; ok {
+		t.Fatalf("直连时不应再报代理可执行文件: %v", got)
+	}
+}
+
+func TestDiscoveryClientOptionsUseDirectTransportWhenProxyIsUnreachable(t *testing.T) {
+	stubQMIProxyReachable(t, false)
+	restore := stubQMIControlDeviceHolders(t, qmiControlDeviceHolders{})
+	defer restore()
+
+	opts, ok := DiscoveryClientOptionsForControlDevice("/dev/cdc-wdm0")
+	if !ok {
+		t.Fatal("ok=false, want true")
+	}
+	if opts.UseProxy {
+		t.Fatalf("UseProxy=true, want false: %+v", opts)
 	}
 }
