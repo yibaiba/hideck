@@ -247,6 +247,24 @@ func (p *Pool) beginESIMSwitchForWorkerLocked(
 	transition.switchEpoch++
 	snapshot := p.captureESIMSwitchContext(deviceID, targetICCID)
 	snapshot.Epoch = transition.switchEpoch
+	snapshot = p.registerESIMSwitchLocked(deviceID, snapshot)
+
+	logger.Info("切卡前已记录运行态快照",
+		"device", deviceID,
+		"vowifi_before", snapshot.VoWiFiActiveBefore,
+		"flight_before", snapshot.FlightModeBefore,
+		"qmi_connected_before", snapshot.QMIConnectedBefore,
+		"network_enabled_before", snapshot.NetworkEnabledBefore,
+		"target_iccid", snapshot.TargetICCID,
+		"target_lebara_candidate", snapshot.TargetLebaraCandidate,
+		"target_classify_failed", snapshot.TargetClassifyFailed,
+		"switch_phase", snapshot.Phase)
+	return snapshot
+}
+
+// Both a profile change and a recovery retry need their own waiter outcome.
+// Caller holds the device transition lock.
+func (p *Pool) registerESIMSwitchLocked(deviceID string, snapshot esimSwitchContext) esimSwitchContext {
 	p.switchMu.Lock()
 	if p.switchingDevices == nil {
 		p.switchingDevices = make(map[string]bool)
@@ -270,17 +288,6 @@ func (p *Pool) beginESIMSwitchForWorkerLocked(
 	p.switchMu.Unlock()
 
 	go p.guardESIMSwitchTimeout(deviceID, snapshot.CapturedAt, esimSwitchTimeoutGuard, esimSwitchPolicyPendingRecheck)
-
-	logger.Info("切卡前已记录运行态快照",
-		"device", deviceID,
-		"vowifi_before", snapshot.VoWiFiActiveBefore,
-		"flight_before", snapshot.FlightModeBefore,
-		"qmi_connected_before", snapshot.QMIConnectedBefore,
-		"network_enabled_before", snapshot.NetworkEnabledBefore,
-		"target_iccid", snapshot.TargetICCID,
-		"target_lebara_candidate", snapshot.TargetLebaraCandidate,
-		"target_classify_failed", snapshot.TargetClassifyFailed,
-		"switch_phase", snapshot.Phase)
 	return snapshot
 }
 

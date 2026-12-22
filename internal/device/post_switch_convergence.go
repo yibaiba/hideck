@@ -408,6 +408,11 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 	}
 	readiness, ok := worker.Backend.(postSwitchReadinessProvider)
 	if !ok {
+		// AT has no UIM service. confirmTarget still polls live ICCID and
+		// IMSI before publishing identity or enabling the radio.
+		if _, live := worker.Backend.(liveSIMIdentityReader); live && worker.Backend.Mode() == backend.BackendAT {
+			return postSwitchConvergenceResult{Ready: true, Reason: "at_live_identity_required"}
+		}
 		return postSwitchConvergenceResult{Degraded: true, Reason: "uim_readiness_not_supported"}
 	}
 	recovery := switchRecovery{pool: p, worker: worker, snapshot: snapshot}

@@ -103,41 +103,31 @@ func (p *Pool) SwitchWorkerProfileAndWait(ctx context.Context, worker *Worker, p
 	if target == "" {
 		return errors.New("target ICCID is empty")
 	}
-	transition := p.policyTransitionFor(deviceID)
-	transition.Lock()
-	if p.GetWorker(deviceID) != worker {
-		transition.Unlock()
-		return errPolicyOwnerChanged
-	}
-	alreadyActive := !p.IsESIMSwitching(deviceID) && confirmedSwitchTarget(worker, target)
-	transition.Unlock()
-	if alreadyActive {
-		return nil
-	}
-	if worker.EsimMgr == nil {
-		return fmt.Errorf("device %s has no eSIM manager", deviceID)
-	}
 	owner := captureAutomationDeviceOwner(worker)
 	// Watch before asking: the initiator hands back its switch's token, and the
 	// switch's epoch and outcome stay on that token whatever begins after it.
 	watch, stopWatching := p.watchESIMSwitches(deviceID)
 	defer stopWatching()
-	started := &esimSwitchStarted{}
-	if err := switchProfileForWait(withESIMSwitchStarted(ctx, started), worker, target, strings.TrimSpace(profile.AID)); err != nil {
-		if started.token != 0 {
-			_, _, recoveryErr := p.esimSwitchResult(deviceID, watch, started.token)
+	token, done, err := p.startProfileRequest(ctx, worker, ProfileTarget{ICCID: target, AID: strings.TrimSpace(profile.AID)})
+	if err != nil {
+		if token != 0 {
+			_, _, recoveryErr := p.esimSwitchResult(deviceID, watch, token)
 			err = errors.Join(err, recoveryErr)
 		}
 		return fmt.Errorf("switch device %s profile: %w", deviceID, err)
 	}
+	if done {
+		return nil
+	}
 
+	transition := p.policyTransitionFor(deviceID)
 	ticker := time.NewTicker(automationStatePollInterval)
 	defer ticker.Stop()
 	for {
 		if p.switchWaitPollHook != nil {
 			p.switchWaitPollHook()
 		}
-		done, err := p.switchWaitObserve(transition, deviceID, watch, started.token, owner, target)
+		done, err := p.switchWaitObserve(transition, deviceID, watch, token, owner, target)
 		if err != nil {
 			return fmt.Errorf("wait for device %s profile: %w", deviceID, err)
 		}

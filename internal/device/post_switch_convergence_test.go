@@ -238,7 +238,7 @@ func TestPostSwitchOfflineSIMReloadUsesLiveICCID(t *testing.T) {
 		{name: "old ICCID needs reload", liveICCID: previousICCID, token: 2, wantReady: true, wantReloads: 1},
 		{name: "different live card", liveICCID: "8985203103011907196", token: 2},
 		{name: "newer switch owns device", liveICCID: previousICCID, token: 1},
-		{name: "radio cycle may enable RF", liveICCID: previousICCID, token: 2, radioCycle: true},
+		{name: "radio cycle proceeds to live AT identity check without reload", liveICCID: previousICCID, token: 2, radioCycle: true, wantReady: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deviceBackend := &offlineSIMReloadBackendStub{iccid: tc.liveICCID}

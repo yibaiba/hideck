@@ -90,6 +90,19 @@ func (r switchRecovery) confirmTarget() (policyOwner, error) {
 // Apply only the confirmed profile's policy. The old flight and data state
 // describes the previous profile, and cannot authorize a new connection.
 func (r switchRecovery) applyConfirmed(owner policyOwner) error {
+	if err := r.restoreConfirmed(owner); err != nil {
+		return err
+	}
+	t := r.pool.policyTransitionFor(r.worker.ID)
+	t.Lock()
+	defer t.Unlock()
+	if r.currentLocked(t) {
+		r.completeLocked()
+	}
+	return nil
+}
+
+func (r switchRecovery) restoreConfirmed(owner policyOwner) error {
 	if !r.current() {
 		return errPolicyOwnerChanged
 	}
@@ -172,7 +185,7 @@ func (r switchRecovery) finishRevision(d policyDecision, recoverVoWiFi bool) err
 			return fmt.Errorf("切卡后 SIM 鉴权未就绪: %w", gateErr)
 		}
 		p.markESIMSwitchPhaseIfToken(w.ID, s.SwitchToken, esim.SwitchPhaseDone)
-		p.endSwitch(w.ID, s.SwitchToken)
+		r.completeLocked()
 		p.startConfirmedPhone(d, cfg, recoverVoWiFi)
 		return nil
 	})
@@ -243,7 +256,7 @@ func (r switchRecovery) applyDeviceConfig(owner policyOwner) error {
 			return err
 		}
 		if IsNativeVoLTEMode(cfg.PhoneMode) && PhoneServiceEnabled(cfg) {
-			p.endSwitch(w.ID, s.SwitchToken)
+			r.completeLocked()
 			p.startConfirmedPhone(policyDecision{owner: owner}, cfg, false)
 		}
 		return nil

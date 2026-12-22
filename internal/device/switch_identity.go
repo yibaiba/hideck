@@ -134,10 +134,32 @@ func (r switchRecovery) pollIdentity(timeout, interval time.Duration) (policyOwn
 // Read the modem outside the transition lock. Compare and publish in one
 // critical section so a delayed read cannot be adopted by a newer switch.
 func (r switchRecovery) publish(id liveSwitchIdentity, rollback bool) (policyOwner, error) {
-	p, w, s := r.pool, r.worker, r.snapshot
+	p, w := r.pool, r.worker
 	t := p.policyTransitionFor(w.ID)
 	t.Lock()
+	owner, err := r.publishLocked(t, id, rollback)
+	if err != nil {
+		t.Unlock()
+		return policyOwner{}, err
+	}
+	target := p.persistIdentityBinding(w)
+	t.Unlock()
+	if target == nil {
+		return owner, nil
+	}
+
+	phone := w.getPhoneNumberWithContext(p.Context())
+	t.Lock()
 	defer t.Unlock()
+	if !r.currentLocked(t) || p.validatePolicyOwner(owner, t) != nil {
+		return policyOwner{}, errPolicyOwnerChanged
+	}
+	target.record(phone)
+	return owner, nil
+}
+
+func (r switchRecovery) publishLocked(t *policyTransition, id liveSwitchIdentity, rollback bool) (policyOwner, error) {
+	p, w, s := r.pool, r.worker, r.snapshot
 	if !r.currentLocked(t) {
 		return policyOwner{}, errPolicyOwnerChanged
 	}
@@ -159,7 +181,9 @@ func (r switchRecovery) publish(id liveSwitchIdentity, rollback bool) (policyOwn
 		}
 		p.switchMu.Unlock()
 	}
-	p.PersistIdentityState(w)
+	if s.SwitchToken != 0 {
+		w.pendingSwitchRecovery = &owner
+	}
 	logger.Info("切卡后身份刷新完成，VoWiFi 恢复前已同步当前设备身份", "device", w.ID, "identity_ready", true, "iccid_changed", iccidChanged, "imsi_changed", imsiChanged)
 	return owner, nil
 }
