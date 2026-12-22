@@ -84,6 +84,12 @@ func (m *Manager) configureNetwork() error {
 	if err != nil {
 		return err
 	}
+	return m.applyRuntimeSettings(pair)
+}
+
+// applyRuntimeSettings configures the host from runtime settings already read
+// from the modem; it sends nothing to the modem.
+func (m *Manager) applyRuntimeSettings(pair *runtimeSettingsPair) error {
 	ifname := m.dataPlaneInterface()
 	if err := m.prepareNetworkInterface(ifname); err != nil {
 		return err

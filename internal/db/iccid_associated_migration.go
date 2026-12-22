@@ -41,15 +41,23 @@ func mergeAliasedCardPolicies(tx *gorm.DB, aliases map[string]string) error {
 			continue
 		}
 		winner := group[0]
+		var newest uint64
 		for _, row := range group {
 			if betterCardPolicyRow(row, winner) {
 				winner = row
 			}
+			newest = max(newest, row.Revision)
 			if err := tx.Where("iccid = ?", row.ICCID).Delete(&CardPolicy{}).Error; err != nil {
 				return err
 			}
 		}
 		winner.ICCID = key
+		// Newer than every revision so far: a decision made on any merged row is stale.
+		next, err := nextCardPolicyRevision(tx)
+		if err != nil {
+			return err
+		}
+		winner.Revision = max(newest+1, next)
 		if err := tx.Create(&winner).Error; err != nil {
 			return err
 		}

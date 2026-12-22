@@ -37,10 +37,12 @@ func MigrateCardPolicyCanonicalICCID(tx *gorm.DB) error {
 		}
 
 		winner := rows[0]
+		newest := winner.Revision
 		for _, r := range rows[1:] {
 			if betterCardPolicyRow(r, winner) {
 				winner = r
 			}
+			newest = max(newest, r.Revision)
 		}
 
 		// 删掉该组所有原始行（key 可能带 F 或重复），再以 canonical key 重写幸存者
@@ -50,6 +52,12 @@ func MigrateCardPolicyCanonicalICCID(tx *gorm.DB) error {
 			}
 		}
 		winner.ICCID = canonical
+		// Newer than every revision so far: a decision made on any merged row is stale.
+		next, err := nextCardPolicyRevision(tx)
+		if err != nil {
+			return err
+		}
+		winner.Revision = max(newest+1, next)
 		if err := tx.Create(&winner).Error; err != nil {
 			return err
 		}

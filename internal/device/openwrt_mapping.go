@@ -10,6 +10,8 @@ import (
 
 const dynamicInterfaceOperationTimeout = 10 * time.Second
 
+var errDataInterfaceMapping = errors.New("OpenWrt 动态接口映射失败")
+
 type DynamicInterfaceMapper interface {
 	Enabled() bool
 	SetEnabled(bool)

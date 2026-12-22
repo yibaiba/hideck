@@ -255,6 +255,12 @@ func (p *Pool) currentCardPolicyAllowsVoWiFi(w *Worker, statusICCID, reason stri
 
 // scheduleDesiredVoWiFiRecover 按设备退避状态排队一次恢复，真正执行仍走生命周期串行控制器。
 func (p *Pool) scheduleDesiredVoWiFiRecover(deviceID, reason string, now time.Time) bool {
+	return p.scheduleDesiredVoWiFiRecoverFor(deviceID, reason, now, nil)
+}
+
+// scheduleDesiredVoWiFiRecoverFor queues a recover; one queued for a policy
+// decision runs and publishes its result only while that decision holds.
+func (p *Pool) scheduleDesiredVoWiFiRecoverFor(deviceID, reason string, now time.Time, decision *policyDecision) bool {
 	if p == nil {
 		return false
 	}
@@ -269,14 +275,20 @@ func (p *Pool) scheduleDesiredVoWiFiRecover(deviceID, reason string, now time.Ti
 		now = time.Now()
 	}
 
-	return p.voWiFiHost().ScheduleDesiredRecover(p.ctx, vowifihost.DesiredRecoverRequest{
+	req := vowifihost.DesiredRecoverRequest{
 		DeviceID: deviceID,
 		Reason:   reason,
 		Now:      now,
 		OnResult: func(deviceID, _ string, err error) {
 			p.markDesiredVoWiFiRecoverResult(deviceID, err)
 		},
-	})
+	}
+	if decision != nil {
+		d := *decision
+		req.Validate = func() error { return p.policyDecisionCurrent(d) }
+		req.OnStale = func(err error) { p.reapplyIfStale(d, err) }
+	}
+	return p.voWiFiHost().ScheduleDesiredRecover(p.ctx, req)
 }
 
 // markDesiredVoWiFiRecoverResult 根据恢复结果清理状态或安排下一次低频重试。
