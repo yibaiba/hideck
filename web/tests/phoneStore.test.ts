@@ -125,6 +125,33 @@ test('applies call_ended after the event stream restarts with lower ids', () => 
   assert.equal(store.isCallEnding('call-1'), false)
 })
 
+test('accepts a reused first event ID after reconnect and deduplicates within that stream', async () => {
+  await withRefreshServices(async () => [], async () => {
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    store.lastEventId = 1
+    const original = phoneService.events
+    const delivered = deferred<number>()
+    phoneService.events = async (cursor, signal, emit, open) => {
+      await open!(0)
+      const ringing = call('', { direction: 'inbound', status: 'ringing' })
+      emit({ ...event(1, ringing), type: 'incoming_call' })
+      emit(event(1, call('duplicate')))
+      delivered.resolve(cursor)
+      await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }))
+    }
+    try {
+      store.startEventStream()
+      assert.equal(await delivered.promise, 1)
+      assert.equal(store.calls.length, 1)
+      assert.equal(store.calls[0].status, 'ringing')
+    } finally {
+      store.dispose()
+      phoneService.events = original
+    }
+  })
+})
+
 test('does not let an in-flight active snapshot overwrite a newer SSE state', async () => {
   const pending = deferred<PhoneCall[]>()
   await withRefreshServices(() => pending.promise, async () => {

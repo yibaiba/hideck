@@ -379,8 +379,8 @@ export const usePhoneStore = defineStore('phone', {
       this.callsRevision += 1
     },
 
-    handleEvent(event: PhoneEvent) {
-      if (event.id === this.lastEventId) return
+    handleEvent(event: PhoneEvent, firstOnStream = false) {
+      if (!firstOnStream && event.id === this.lastEventId) return
       this.lastEventId = event.id
       const ended = event.type === 'call_ended' || !ACTIVE_STATUSES.has(event.call.status)
       if (ended) this.removeCall(event.call.call_id)
@@ -400,10 +400,13 @@ export const usePhoneStore = defineStore('phone', {
       if (this.listening) return
       this.listening = true
       const session = this.sessionRevision
+      let firstOnStream = false
       eventListener = new PhoneEventListener({
         cursor: () => this.lastEventId,
         onEvent: (event) => {
-          if (this.sessionRevision === session) this.handleEvent(event)
+          if (this.sessionRevision !== session) return
+          this.handleEvent(event, firstOnStream)
+          firstOnStream = false
         },
         onError: (message) => {
           this.eventError = message
@@ -413,6 +416,9 @@ export const usePhoneStore = defineStore('phone', {
         },
         onOpen: async (backlogEnd) => {
           if (this.sessionRevision !== session) return false
+          // The server filters the cursor on subscribe. After a restart its
+          // first live event can reuse the previous stream's last ID.
+          firstOnStream = true
           this.eventError = ''
           void this.refreshDetails().catch((error) => {
             if (this.sessionRevision === session) this.eventError = phoneErrorMessage(error, t('calls.store.syncFailed'))
