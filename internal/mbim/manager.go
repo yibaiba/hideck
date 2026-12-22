@@ -48,6 +48,7 @@ type Manager struct {
 	netcfg            netConfigurator
 	desiredConnection bool
 	connected         bool
+	staged            *activatedSession // PrepareConnect's bearer, not yet committed
 	privateIPv4       string
 	privateIPv6       string
 	publicIPURLs      []string
@@ -267,13 +268,14 @@ func (m *Manager) Close() error {
 	m.mu.Lock()
 	dev, mon := m.dev, m.mon
 	waiter := m.ussdWaiter
-	connected := m.connected
+	connected := m.connected || m.staged != nil
 	iface := m.dataCfg.Interface
 	nc := m.netcfg
 	healthDone := m.healthDone
 	m.dev, m.mon, m.ussdWaiter = nil, nil, nil
 	m.desiredConnection = false
 	m.connected = false
+	m.staged = nil
 	m.privateIPv4, m.privateIPv6 = "", ""
 	m.mu.Unlock()
 	m.recoveryGate.Store(false)

@@ -64,7 +64,32 @@ func (s *Server) patchCardPolicyForDevice(deviceID string, mutate func(*db.CardP
 	})
 }
 
+// patchCardPolicyForDeviceChecked does not report the fields it set, so an
+// automatic task running on the card gives up restoring all of its fields.
+// Only tests call it and patchCardPolicyForDevice now; a caller that sets
+// task-held fields uses patchCardPolicyFieldsForDevice.
 func (s *Server) patchCardPolicyForDeviceChecked(deviceID string, mutate func(*db.CardPolicy) error) (iccid string, applied bool, err error) {
+	return s.patchCardPolicyOnDevice(deviceID, func(p *db.CardPolicy) ([]string, error) {
+		return nil, mutate(p)
+	}, false)
+}
+
+// Card policy fields an automatic task holds for its run; a save reports the
+// ones it set (see device.CardPolicyFieldClaim).
+const (
+	cardPolicyFieldAirplane = "airplane_enabled"
+	cardPolicyFieldVoWiFi   = "vowifi_enabled"
+	cardPolicyFieldNetwork  = "network_enabled"
+)
+
+// patchCardPolicyFieldsForDevice saves mutate's change and reports the
+// task-held fields mutate returns: every field it assigned, even to the value
+// already stored.
+func (s *Server) patchCardPolicyFieldsForDevice(deviceID string, mutate func(*db.CardPolicy) ([]string, error)) (iccid string, applied bool, err error) {
+	return s.patchCardPolicyOnDevice(deviceID, mutate, true)
+}
+
+func (s *Server) patchCardPolicyOnDevice(deviceID string, mutate func(*db.CardPolicy) ([]string, error), report bool) (iccid string, applied bool, err error) {
 	worker := s.pool.GetWorker(deviceID)
 	if worker == nil {
 		return "", false, fmt.Errorf("设备未找到")
@@ -73,20 +98,32 @@ func (s *Server) patchCardPolicyForDeviceChecked(deviceID string, mutate func(*d
 	if iccid == "" {
 		return "", false, errCardPolicyIdentityUnavailable
 	}
-	p, err := s.cardPolicyStore().Get(iccid)
-	if errors.Is(err, db.ErrCardPolicyNotFound) {
-		// Keep the default in memory until the mutation has been validated.
-		p = db.DefaultCardPolicy(iccid)
-	} else if err != nil {
-		return iccid, false, fmt.Errorf("获取卡策略失败: %w", err)
-	}
-	if err := mutate(&p); err != nil {
+	// Read, changed and written under the card's commit lock: no other save of
+	// the card lands in between.
+	err = s.pool.WithCardPolicyCommit(iccid, func() error {
+		p, err := s.cardPolicyStore().Get(iccid)
+		if errors.Is(err, db.ErrCardPolicyNotFound) {
+			// Keep the default in memory until the mutation has been validated.
+			p = db.DefaultCardPolicy(iccid)
+		} else if err != nil {
+			return fmt.Errorf("获取卡策略失败: %w", err)
+		}
+		fields, err := mutate(&p)
+		if err != nil {
+			return err
+		}
+		p.Source = "user"
+		db.NormalizeCardPolicy(&p)
+		if err := s.cardPolicyStore().Upsert(p); err != nil {
+			return fmt.Errorf("保存卡策略失败: %w", err)
+		}
+		if report {
+			s.pool.NoteCardPolicySaved(iccid, fields...)
+		}
+		return nil
+	})
+	if err != nil {
 		return iccid, false, err
-	}
-	p.Source = "user"
-	db.NormalizeCardPolicy(&p)
-	if err := s.cardPolicyStore().Upsert(p); err != nil {
-		return iccid, false, fmt.Errorf("保存卡策略失败: %w", err)
 	}
 	return iccid, true, nil
 }
@@ -159,16 +196,6 @@ func (s *Server) usePutCardPolicy(c businessContext) {
 		return
 	}
 
-	pol, err := s.cardPolicyStore().Get(iccid)
-	if errors.Is(err, db.ErrCardPolicyNotFound) {
-		pol = db.DefaultCardPolicy(iccid)
-	} else if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "获取卡策略失败: " + err.Error()})
-		return
-	}
-	previousProxyID := pol.VowifiUpstreamProxyID
-	previousMWIMode := db.NormalizeMWIMode(pol.MWIMode)
-
 	class, classifyErr := s.classifyLebaraUKForICCID(businessRequestContext(c), iccid)
 	if classifyErr != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "识别 Lebara UK 射频策略失败: " + classifyErr.Error()})
@@ -191,31 +218,16 @@ func (s *Server) usePutCardPolicy(c businessContext) {
 		}
 	}
 
-	if req.NetworkEnabled != nil {
-		pol.NetworkEnabled = *req.NetworkEnabled
-	}
-	if req.VoWiFiEnabled != nil {
-		pol.VoWiFiEnabled = *req.VoWiFiEnabled
-	}
-	if req.AirplaneEnabled != nil {
-		pol.AirplaneEnabled = *req.AirplaneEnabled
-	}
+	// The request alone is checked first: the row is then read, changed and
+	// written under the card's commit lock, so no other save lands in between.
+	var ipVersion, proxyID, phone, mwiMode string
 	if req.IPVersion != nil {
 		normalized, err := normalizeCardPolicyIPVersion(*req.IPVersion)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		pol.IPVersion = normalized
-	}
-	if req.APN != nil {
-		pol.APN = strings.TrimSpace(*req.APN)
-	}
-	if req.PhoneMode != nil {
-		pol.PhoneMode = normalizePhoneMode(req.PhoneMode)
-	}
-	if req.DataStrategy != nil {
-		pol.DataStrategy = normalizeDataStrategy(req.DataStrategy)
+		ipVersion = normalized
 	}
 	if req.VowifiUpstreamProxyID != nil {
 		id, err := normalizeCardVoWiFiUpstreamProxyID(*req.VowifiUpstreamProxyID)
@@ -223,29 +235,88 @@ func (s *Server) usePutCardPolicy(c businessContext) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		pol.VowifiUpstreamProxyID = id
+		proxyID = id
 	}
 	if req.LocalPhoneOverride != nil {
-		phone, err := db.NormalizeManualPhoneNumber(*req.LocalPhoneOverride)
+		normalized, err := db.NormalizeManualPhoneNumber(*req.LocalPhoneOverride)
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		pol.LocalPhoneOverride = phone
+		phone = normalized
 	}
 	if req.MWIMode != nil {
-		mode := strings.ToLower(strings.TrimSpace(*req.MWIMode))
-		if db.NormalizeMWIMode(mode) != mode {
+		mwiMode = strings.ToLower(strings.TrimSpace(*req.MWIMode))
+		if db.NormalizeMWIMode(mwiMode) != mwiMode {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "mwi_mode 只能是 auto、on 或 off"})
 			return
 		}
-		pol.MWIMode = mode
 	}
-	pol.Source = "user"
 
-	if err := s.cardPolicyStore().Upsert(pol); err != nil {
+	var pol db.CardPolicy
+	var previousProxyID, previousMWIMode string
+	if err := s.pool.WithCardPolicyCommit(iccid, func() error {
+		var err error
+		pol, err = s.cardPolicyStore().Get(iccid)
+		if errors.Is(err, db.ErrCardPolicyNotFound) {
+			pol = db.DefaultCardPolicy(iccid)
+		} else if err != nil {
+			return fmt.Errorf("获取卡策略失败: %w", err)
+		}
+		previousProxyID = pol.VowifiUpstreamProxyID
+		previousMWIMode = db.NormalizeMWIMode(pol.MWIMode)
+		if req.NetworkEnabled != nil {
+			pol.NetworkEnabled = *req.NetworkEnabled
+		}
+		if req.VoWiFiEnabled != nil {
+			pol.VoWiFiEnabled = *req.VoWiFiEnabled
+		}
+		if req.AirplaneEnabled != nil {
+			pol.AirplaneEnabled = *req.AirplaneEnabled
+		}
+		if req.IPVersion != nil {
+			pol.IPVersion = ipVersion
+		}
+		if req.APN != nil {
+			pol.APN = strings.TrimSpace(*req.APN)
+		}
+		if req.PhoneMode != nil {
+			pol.PhoneMode = normalizePhoneMode(req.PhoneMode)
+		}
+		if req.DataStrategy != nil {
+			pol.DataStrategy = normalizeDataStrategy(req.DataStrategy)
+		}
+		if req.VowifiUpstreamProxyID != nil {
+			pol.VowifiUpstreamProxyID = proxyID
+		}
+		if req.LocalPhoneOverride != nil {
+			pol.LocalPhoneOverride = phone
+		}
+		if req.MWIMode != nil {
+			pol.MWIMode = mwiMode
+		}
+		pol.Source = "user"
+		if err := s.cardPolicyStore().Upsert(pol); err != nil {
+			return err
+		}
+		var fields []string
+		if req.AirplaneEnabled != nil {
+			fields = append(fields, cardPolicyFieldAirplane)
+		}
+		if req.VoWiFiEnabled != nil {
+			fields = append(fields, cardPolicyFieldVoWiFi)
+		}
+		if req.NetworkEnabled != nil {
+			fields = append(fields, cardPolicyFieldNetwork)
+		}
+		s.pool.NoteCardPolicySaved(iccid, fields...)
+		return nil
+	}); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	if s.cardPolicySavedHook != nil {
+		s.cardPolicySavedHook()
 	}
 
 	proxyChanged := req.VowifiUpstreamProxyID != nil && previousProxyID != pol.VowifiUpstreamProxyID && pol.VoWiFiEnabled

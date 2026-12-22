@@ -56,21 +56,37 @@ type guardedAT struct {
 }
 
 func (p *Pool) runGuardedAT(ctx context.Context, op guardedAT, run func(*Worker) (string, error)) (string, error) {
-	request, expected, gateWait := op.request, op.expected, op.wait
-	releaseOperation, err := p.AcquireDeviceOperation(request.DeviceID)
+	worker, release, err := p.acquireATFor(ctx, op)
 	if err != nil {
 		return "", err
 	}
-	defer releaseOperation()
+	defer release()
+	return run(worker)
+}
+
+// Acquire the operation lock and AT port together. Callers that also need
+// the policy effects lock must take it after this function returns.
+func (p *Pool) acquireATFor(ctx context.Context, op guardedAT) (*Worker, func(), error) {
+	request, expected, gateWait := op.request, op.expected, op.wait
+	releaseOperation, err := p.AcquireDeviceOperation(request.DeviceID)
+	if err != nil {
+		return nil, nil, err
+	}
+	held := false
+	defer func() {
+		if !held {
+			releaseOperation()
+		}
+	}()
 	if ctx == nil || request.Timeout <= 0 || strings.TrimSpace(request.Command) == "" || strings.ContainsAny(request.Command, "\r\n\x00") {
-		return "", fmt.Errorf("%w: 无效的 AT 请求", ErrATUnavailable)
+		return nil, nil, fmt.Errorf("%w: 无效的 AT 请求", ErrATUnavailable)
 	}
 	worker := p.GetWorker(strings.TrimSpace(request.DeviceID))
 	if worker == nil {
-		return "", fmt.Errorf("%w: 设备未找到或未运行", ErrATUnavailable)
+		return nil, nil, fmt.Errorf("%w: 设备未找到或未运行", ErrATUnavailable)
 	}
 	if expected != nil && worker != expected {
-		return "", fmt.Errorf("%w: 设备已被替换", ErrATUnavailable)
+		return nil, nil, fmt.Errorf("%w: 设备已被替换", ErrATUnavailable)
 	}
 	iccid := worker.CurrentICCID()
 	gateCtx := ctx
@@ -82,20 +98,25 @@ func (p *Pool) runGuardedAT(ctx context.Context, op guardedAT, run func(*Worker)
 	release, err := p.acquireDeviceAT(gateCtx, worker.ID)
 	if err != nil {
 		if gateWait > 0 {
-			return "", fmt.Errorf("等待 AT 口失败（上限 %s）: %w", gateWait, err)
+			return nil, nil, fmt.Errorf("等待 AT 口失败（上限 %s）: %w", gateWait, err)
 		}
-		return "", err
+		return nil, nil, err
 	}
-	defer release()
 	if p.GetWorker(worker.ID) != worker || worker.CurrentICCID() != iccid {
-		return "", fmt.Errorf("%w: 排队期间设备或 SIM 已更换", ErrATUnavailable)
+		release()
+		return nil, nil, fmt.Errorf("%w: 排队期间设备或 SIM 已更换", ErrATUnavailable)
 	}
 	select {
 	case <-worker.stop:
-		return "", fmt.Errorf("%w: 设备正在停止", ErrATUnavailable)
+		release()
+		return nil, nil, fmt.Errorf("%w: 设备正在停止", ErrATUnavailable)
 	default:
 	}
-	return run(worker)
+	held = true
+	return worker, func() {
+		release()
+		releaseOperation()
+	}, nil
 }
 
 func (p *Pool) executeWorkerAT(ctx context.Context, worker *Worker, request ATRequest) (string, error) {

@@ -10,6 +10,8 @@ type Policy struct {
 	APN             string
 	PhoneMode       string // wifi | cellular | volte
 	DataStrategy    string // always | on_demand
+	// Revision is the stored revision this policy was read at.
+	Revision uint64
 }
 
 // Resolver 把 ICCID 解析为策略；缺失实现方负责按默认模板自动建档。

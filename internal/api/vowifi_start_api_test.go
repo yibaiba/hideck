@@ -776,10 +776,11 @@ func TestCardPolicyReconnectWaitsForDeviceOperation(t *testing.T) {
 	})
 	tc.w.Config.VoWiFiEnabled = true
 	putDone := make(chan *httptest.ResponseRecorder, 1)
+	iccid := tc.store.policy.ICCID // read before the PUT races the store write
 	tc.hook.onUpsert = func() {
 		tc.hook.onUpsert = nil
 		go func() {
-			putDone <- tc.do(http.MethodPut, "/api/cards/"+tc.store.policy.ICCID+"/policy", `{"vowifi_enabled":true,"vowifi_upstream_proxy_id":"direct"}`)
+			putDone <- tc.do(http.MethodPut, "/api/cards/"+iccid+"/policy", `{"vowifi_enabled":true,"vowifi_upstream_proxy_id":"direct"}`)
 		}()
 		select {
 		case kind := <-kinds:
@@ -792,6 +793,68 @@ func TestCardPolicyReconnectWaitsForDeviceOperation(t *testing.T) {
 	case <-putDone:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the card policy PUT did not finish after the data start")
+	}
+}
+
+// hideck#132 review 4: the device management lock alone holds a card policy
+// reconnect back. The PUT has saved and released the card's commit lock when a
+// device operation takes the device; the reconnect waits for it, then runs, and
+// the PUT answers once it has.
+func TestCardPolicyReconnectWaitsForDeviceManagementLock(t *testing.T) {
+	previous := voWiFiStartWaitBudget
+	voWiFiStartWaitBudget = 2 * time.Second
+	defer func() { voWiFiStartWaitBudget = previous }()
+	kinds := make(chan vowifihost.LifecycleCommandKind, 8)
+	tc := newVoWiFiPatchTest(t, func(ctx context.Context, cmd vowifihost.LifecycleCommand) error {
+		kinds <- cmd.Kind
+		return nil
+	})
+	tc.w.Config.VoWiFiEnabled = true
+	iccid := tc.store.policy.ICCID
+	saved, resume := make(chan struct{}), make(chan struct{})
+	tc.s.cardPolicySavedHook = func() {
+		close(saved)
+		<-resume
+	}
+	putDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		putDone <- tc.do(http.MethodPut, "/api/cards/"+iccid+"/policy", `{"vowifi_enabled":true,"vowifi_upstream_proxy_id":"direct"}`)
+	}()
+	waitAPISignal(t, saved, "card policy saved")
+	if tc.pool.CardPolicyCommitHeldForTest(iccid) {
+		t.Fatal("the PUT still holds the card's commit lock after its save")
+	}
+
+	release := tc.pool.AcquireManagedDeviceMutation("test-phone") // a device operation runs
+	close(resume)
+	for deadline := time.Now().Add(5 * time.Second); tc.pool.ManagedDeviceMutationRefsForTest("test-phone") < 2; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the reconnect did not wait for the device's management lock")
+		}
+	}
+	select { // the reconnect now waits on the lock
+	case kind := <-kinds:
+		t.Errorf("a %v command ran while a device operation held the device", kind)
+	default:
+	}
+	release()
+
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-putDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the card policy PUT did not finish after the device operation")
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT status=%d body=%s; want 200 once its reconnect returned", rec.Code, rec.Body.String())
+	}
+	select {
+	case kind := <-kinds:
+		if kind != vowifihost.LifecycleCommandRestart {
+			t.Fatalf("command after the device operation = %v; want the reconnect", kind)
+		}
+	default:
+		t.Fatal("the PUT answered without its reconnect having run")
 	}
 }
 
