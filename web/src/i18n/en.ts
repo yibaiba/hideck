@@ -261,7 +261,9 @@ export const en: typeof zhCN = {
     uninstalling: 'Signing out and cleaning up…',
     uninstalled: 'Software uninstalled / service stopped',
     timeFailed: 'Could not sync device time',
-    disclaimerFailed: 'Could not load the disclaimer'
+    disclaimerFailed: 'Could not load the disclaimer',
+    phraseMismatch: 'The confirmation text does not match',
+    invalidRequest: 'The confirmation request was invalid'
   },
   health: {
     title: 'Wi-Fi Calling health',

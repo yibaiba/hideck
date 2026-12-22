@@ -16,7 +16,23 @@ const (
 	disclaimerConfirmationText = "我同意并确认"
 	disclaimerReadOperation    = "read"
 	disclaimerSaveOperation    = "save"
+
+	disclaimerInvalidRequestCode       = "disclaimer_invalid_request"
+	disclaimerConfirmationMismatchCode = "disclaimer_confirmation_mismatch"
 )
+
+// disclaimerConfirmationTexts holds the `disclaimer.phrase` of every web UI
+// locale. The UI asks for the phrase in the current language, so the gate has
+// to accept each of them, not only the Chinese source text.
+var disclaimerConfirmationTexts = map[string]struct{}{
+	disclaimerConfirmationText: {},
+	"I agree and confirm":      {},
+}
+
+func isDisclaimerConfirmation(text string) bool {
+	_, ok := disclaimerConfirmationTexts[text]
+	return ok
+}
 
 type disclaimerAcceptanceStore interface {
 	Status(context.Context, string) (time.Time, bool, error)
@@ -52,11 +68,11 @@ func (s *Server) handleGetDisclaimerStatus(c *gin.Context) {
 func (s *Server) handleAcceptDisclaimer(c *gin.Context) {
 	var request acceptDisclaimerRequest
 	if err := c.ShouldBindJSON(&request); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "参数错误"})
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": disclaimerInvalidRequestCode, "message": "参数错误"})
 		return
 	}
-	if request.Confirmation != disclaimerConfirmationText {
-		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "message": "确认文字不匹配"})
+	if !isDisclaimerConfirmation(request.Confirmation) {
+		c.JSON(http.StatusBadRequest, gin.H{"status": "error", "code": disclaimerConfirmationMismatchCode, "message": "确认文字不匹配"})
 		return
 	}
 	store := s.disclaimerAcceptances

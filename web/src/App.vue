@@ -6,6 +6,7 @@ import LoadingScreen from './components/LoadingScreen.vue'
 import ErrorState from './components/ErrorState.vue'
 import { ElMessage } from 'element-plus'
 import { systemService } from './services/system'
+import type { AppError } from './types/domain'
 import { configureDeviceTime, resetDeviceTime } from './utils/deviceTime'
 import {
   canRenderShell as resolveCanRenderShell,
@@ -75,6 +76,12 @@ async function loadDisclaimerStatus() {
   disclaimerState.value = 'ready'
 }
 
+function disclaimerAcceptErrorMessage(error: AppError): string {
+  if (error.code === 'disclaimer_confirmation_mismatch') return t('disclaimer.phraseMismatch')
+  if (error.code === 'disclaimer_invalid_request') return t('disclaimer.invalidRequest')
+  return error.message
+}
+
 async function acceptDisclaimer() {
   if (!canAccept.value) return
   acceptingDisclaimer.value = true
@@ -82,8 +89,9 @@ async function acceptDisclaimer() {
   const result = await systemService.acceptDisclaimer(confirmText.value)
   acceptingDisclaimer.value = false
   if (!result.ok) {
-    disclaimerActionError.value = result.error.message
-    ElMessage.error(result.error.message)
+    const message = disclaimerAcceptErrorMessage(result.error)
+    disclaimerActionError.value = message
+    ElMessage.error(message)
     return
   }
   confirmText.value = ''
