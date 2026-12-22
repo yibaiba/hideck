@@ -67,3 +67,24 @@ test('reconnect request carries the last applied event ID and authentication', a
     'Last-Event-ID': '37'
   })
 })
+
+test('a successful reconnect snapshot supersedes replay but retains new live events', async (context) => {
+  const originalFetch = globalThis.fetch
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => '' }, configurable: true })
+  context.after(() => {
+    globalThis.fetch = originalFetch
+    delete (globalThis as { localStorage?: unknown }).localStorage
+  })
+  globalThis.fetch = async () => new Response(
+    [4, 5, 6].map(id => 'data: ' + JSON.stringify(phoneEvent(id)) + '\n\n').join(''),
+    { headers: { 'X-Phone-Backlog-Last-ID': '5' } }
+  )
+  for (const synced of [true, false]) {
+    const events: number[] = []
+    await phoneService.events(3, new AbortController().signal, event => events.push(event.id), async (last) => {
+      assert.equal(last, 5)
+      return synced
+    })
+    assert.deepEqual(events, synced ? [6] : [4, 5, 6])
+  }
+})

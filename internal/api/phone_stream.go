@@ -24,6 +24,11 @@ func (s *Server) handlePhoneEvents(c *gin.Context) {
 	c.Header("Cache-Control", "no-cache")
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
+	// A client that fetched a fresh active-call snapshot after subscribing
+	// can distinguish the replay from events that arrived while it fetched.
+	if len(backlog) > 0 {
+		c.Header("X-Phone-Backlog-Last-ID", strconv.FormatUint(backlog[len(backlog)-1].ID, 10))
+	}
 	c.Status(http.StatusOK)
 	_, _ = fmt.Fprint(c.Writer, ": connected\n\n")
 	c.Writer.Flush()

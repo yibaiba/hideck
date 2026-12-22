@@ -1,5 +1,5 @@
-import { createRouter, createWebHashHistory, type RouteLocationNormalized } from 'vue-router'
-import { useAuthStore } from '../stores/auth'
+import { createRouter, createWebHashHistory } from 'vue-router'
+import { sessionGuard } from './session'
 import { debugCollector } from '../debug/collector'
 
 const router = createRouter({
@@ -71,12 +71,7 @@ const router = createRouter({
   ]
 })
 
-router.beforeEach((to: RouteLocationNormalized) => {
-  const authStore = useAuthStore()
-  if (to.meta?.requiresAuth && !authStore.isAuthenticated) {
-    return '/login'
-  }
-})
+router.beforeEach(sessionGuard)
 
 router.afterEach((to, from) => {
   debugCollector.recordRoute(to, from)

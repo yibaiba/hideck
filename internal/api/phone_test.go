@@ -238,6 +238,10 @@ func TestPhoneEventStreamDeliversCallEndedAfterSilentHangup(t *testing.T) {
 		t.Fatalf("X-Accel-Buffering = %q", response.Header.Get("X-Accel-Buffering"))
 	}
 
+	if last := response.Header.Get("X-Phone-Backlog-Last-ID"); last == "" || last == "0" {
+		t.Fatalf("missing backlog boundary: %q", last)
+	}
+
 	hangup := performPhoneRequest(router, http.MethodDelete, "/api/phone/calls/call-api-1", token, media.Lease, nil)
 	if hangup.Code != http.StatusNoContent {
 		t.Fatalf("hangup status=%d body=%s", hangup.Code, hangup.Body.String())

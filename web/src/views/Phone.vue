@@ -76,6 +76,7 @@ watch([callee, selectedDevice], ([value, deviceId]) => {
 
 onMounted(async () => {
   if (!phone.initialized) await phone.initialize()
+  else await phone.syncActiveCalls()
 })
 
 const statusAbort = new AbortController()

@@ -7,7 +7,7 @@ type ListenerCallbacks = {
   cursor: () => number
   onEvent: (event: PhoneEvent) => void
   onError: (message: string) => void
-  onOpen: () => void | Promise<void>
+  onOpen: (backlogEnd: number) => Promise<boolean>
 }
 
 export class PhoneEventListener {

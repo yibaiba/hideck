@@ -14,6 +14,7 @@ const ACTIVE_STATUSES = new Set(['calling', 'ringing', 'waiting', 'connected'])
 export type PhoneMediaMode = 'none' | 'listen-only' | 'two-way'
 
 type PhoneState = {
+  sessionRevision: number
   initialized: boolean
   loading: boolean
   devices: PhoneDevice[]
@@ -40,6 +41,7 @@ let eventListener: PhoneEventListener | null = null
 
 export const usePhoneStore = defineStore('phone', {
   state: (): PhoneState => ({
+    sessionRevision: 0,
     initialized: false,
     loading: false,
     devices: [],
@@ -88,25 +90,26 @@ export const usePhoneStore = defineStore('phone', {
       this.loading = true
       this.restoreControl()
       this.ensureMediaController()
+      const session = ++this.sessionRevision
       try {
-        const [devices, calls, history] = await Promise.all([
-          phoneService.devices(),
-          phoneService.active(this.lease),
-          phoneService.history()
-        ])
-        this.devices = devices
-        this.applyCallsSnapshot(calls)
-        this.history = history
+        await this.refresh()
       } catch (error) {
-        this.error = phoneErrorMessage(error, t('calls.store.loadFailed'))
-      } finally {
-        this.loading = false
+        if (this.sessionRevision === session) this.error = phoneErrorMessage(error, t('calls.store.loadFailed'))
       }
+      if (this.sessionRevision !== session) return
+      this.loading = false
       this.startEventStream()
       this.startClock()
     },
 
     dispose() {
+      this.sessionRevision += 1
+      this.callsSnapshotSequence += 1
+      this.calls = []
+      this.history = []
+      this.devices = []
+      this.lastEventId = 0
+      this.loading = false
       this.listening = false
       eventListener?.stop()
       eventListener = null
@@ -121,17 +124,37 @@ export const usePhoneStore = defineStore('phone', {
     },
 
     async refresh() {
-      const callsRevision = this.callsRevision
-      const snapshotSequence = ++this.callsSnapshotSequence
-      const [devices, calls, history] = await Promise.all([
-        phoneService.devices(), phoneService.active(this.lease), phoneService.history()
-      ])
+      await Promise.all([this.refreshActiveCalls(), this.refreshDetails()])
+    },
+
+    async refreshDetails() {
+      const session = this.sessionRevision
+      const [devices, history] = await Promise.all([phoneService.devices(), phoneService.history()])
+      if (this.sessionRevision !== session) return
       this.devices = devices
-      if (callsRevision === this.callsRevision && snapshotSequence === this.callsSnapshotSequence) {
-        this.applyCallsSnapshot(calls)
-        this.endingCallIds = this.endingCallIds.filter((callId) => calls.some((call) => call.call_id === callId))
-      }
       this.history = history
+    },
+
+    async refreshActiveCalls() {
+      const revision = this.callsRevision
+      const sequence = ++this.callsSnapshotSequence
+      const calls = await phoneService.active(this.lease)
+      if (revision !== this.callsRevision || sequence !== this.callsSnapshotSequence) return false
+      const owned = this.mediaId && this.calls.some(call => call.media_id === this.mediaId)
+      this.applyCallsSnapshot(calls)
+      if (owned && !calls.some(call => call.media_id === this.mediaId)) this.releaseMedia()
+      this.endingCallIds = this.endingCallIds.filter((id) => calls.some((call) => call.call_id === id))
+      return true
+    },
+
+    async syncActiveCalls() {
+      const session = this.sessionRevision
+      try {
+        return await this.refreshActiveCalls()
+      } catch (error) {
+        if (this.sessionRevision === session) this.eventError = phoneErrorMessage(error, t('calls.store.syncFailed'))
+        return false
+      }
     },
 
     applyCallsSnapshot(calls: PhoneCall[]) {
@@ -376,22 +399,27 @@ export const usePhoneStore = defineStore('phone', {
     startEventStream() {
       if (this.listening) return
       this.listening = true
+      const session = this.sessionRevision
       eventListener = new PhoneEventListener({
         cursor: () => this.lastEventId,
-        onEvent: (event) => this.handleEvent(event),
+        onEvent: (event) => {
+          if (this.sessionRevision === session) this.handleEvent(event)
+        },
         onError: (message) => {
           this.eventError = message
           void this.refresh().catch((error) => {
             this.eventError = phoneErrorMessage(error, message)
           })
         },
-        onOpen: async () => {
+        onOpen: async (backlogEnd) => {
+          if (this.sessionRevision !== session) return false
           this.eventError = ''
-          try {
-            await this.refresh()
-          } catch (error) {
-            this.eventError = phoneErrorMessage(error, t('calls.store.syncFailed'))
-          }
+          void this.refreshDetails().catch((error) => {
+            if (this.sessionRevision === session) this.eventError = phoneErrorMessage(error, t('calls.store.syncFailed'))
+          })
+          if (!await this.syncActiveCalls()) return false
+          if (backlogEnd) this.lastEventId = backlogEnd
+          return true
         }
       })
       eventListener.start()

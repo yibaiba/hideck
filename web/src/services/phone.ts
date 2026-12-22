@@ -167,7 +167,7 @@ export const phoneService = {
     afterId: number,
     signal: AbortSignal,
     onEvent: (event: PhoneEvent) => void,
-    onOpen?: () => void | Promise<void>
+    onOpen?: (backlogEnd: number) => Promise<boolean>
   ) {
     const token = localStorage.getItem('token') || ''
     const response = await fetch(`/api/phone/events?after_id=${afterId}`, {
@@ -180,7 +180,11 @@ export const phoneService = {
     if (!response.ok || !response.body) {
       throw new Error(t('calls.events.connectFailedHttp', { status: response.status }))
     }
-    await onOpen?.()
-    await readPhoneEvents(response.body, onEvent)
+    const last = Number(response.headers.get('X-Phone-Backlog-Last-ID'))
+    const backlogEnd = Number.isSafeInteger(last) && last > 0 ? last : 0
+    const synced = await onOpen?.(backlogEnd)
+    await readPhoneEvents(response.body, (event) => {
+      if (!signal.aborted && (!synced || event.id > backlogEnd)) onEvent(event)
+    })
   }
 }

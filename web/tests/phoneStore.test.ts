@@ -454,3 +454,41 @@ test('phone status and timestamps follow locale switches', () => {
     setLocale('zh-CN')
   }
 })
+
+test('an empty active response clears a stale call even when history fails', async () => {
+  await withRefreshServices(async () => [], async () => {
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    store.calls = [call('old', { status: 'calling' })]
+    store.mediaId = 'old'
+    store.lease = 'lease'
+    store.endingCallIds = ['call-1']
+    phoneService.history = async () => { throw new Error('history unavailable') }
+    await assert.rejects(store.refresh(), /history unavailable/)
+    assert.equal(store.currentCall, undefined)
+    assert.deepEqual(store.endingCallIds, [])
+    assert.equal(store.lease, '')
+  })
+})
+
+test('resume supersedes an older request and disposal invalidates a pending response', async () => {
+  const pending = deferred<PhoneCall[]>()
+  await withRefreshServices(() => pending.promise, async () => {
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    store.calls = [call('old')]
+    const first = store.refreshActiveCalls()
+    phoneService.active = async () => []
+    assert.equal(await store.syncActiveCalls(), true)
+    pending.resolve([call('old')])
+    await first
+    assert.equal(store.currentCall, undefined)
+    const late = deferred<PhoneCall[]>()
+    phoneService.active = () => late.promise
+    const resume = store.syncActiveCalls()
+    store.dispose()
+    late.resolve([call('late')])
+    assert.equal(await resume, false)
+    assert.equal(store.currentCall, undefined)
+  })
+})
