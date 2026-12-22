@@ -97,6 +97,19 @@
 - 国家代理按 MCC `204` 走 **NL**。
 - 余额短码：`STATUS` → `4000`。
 
+## 美国 Red Pocket（GSMA / GSMT，待实卡验证）
+
+按[官方卡号段说明](https://help.redpocket.com/how-to-set-up-call-forwarding-on-redpocket-mobile)和[网络说明](https://help.redpocket.com/what-networks-does-red-pocket-mobile-offer)区分宿主网络。SIM 的 SPN 或同一 ICCID 对应的 eSIM 配置名称还需要明确标识 Red Pocket。其他品牌也使用这些号段，不能只看卡号前缀。
+
+| Red Pocket 网络 | ICCID 前缀 | 实时 IMSI 归属 | HiDeck 使用的模板 |
+| --- | --- | --- | --- |
+| GSMA | `8901410`、`8901280` | `310410`、`310280` | AT&T，日志中的 310410 预设沿用 `LycaMobile_310410` 名称 |
+| GSMT | `8901240`、`8901260` | `310240`、`310260` | T-Mobile US |
+
+优先采用该网络下实时 IMSI 的三位 MNC。品牌、号段和归属不匹配时保留普通运营商选择流程。启动日志的 `plmn_source` 为 `red_pocket_gsma` 或 `red_pocket_gsmt` 时代表命中，注册结果仍需查看 IMS 状态。CDMA 暂无专用适配。
+
+按 [Red Pocket 开通说明](https://help.redpocket.com/what-is-wifi-calling-and-can-i-use-it-with-my-red-pocket-service)联系运营商开通 Wi-Fi Calling 并登记 E911 地址。设备概览提供官方说明入口。反馈时仅提供网络类型、匹配来源、模板和失败阶段，勿公开完整卡号、IMSI、手机号或地址。
+
 ## 菲律宾 DITO（515/66）
 
 - 新增预设 `dito_51566`。标准 ePDG `epdg.epc.mnc066.mcc515.pub.3gppnetwork.org`，`device_model=rmx3366`，IKE/ESP 用宽列表，REGISTER 带 `smsip`，403/500 允许 fallback。

@@ -271,6 +271,7 @@ export const zhCN = {
       copied: "已复制{label}",
       copy: "复制{label}",
       e911Address: "E911 地址",
+      redPocketSetup: "联系 Red Pocket 开通 Wi-Fi 通话并登记 E911 地址 ↗",
       identityEyebrow: "DEVICE IDENTITY",
       setAddress: "设置地址"
     },
@@ -602,6 +603,7 @@ export const en: typeof zhCN = {
       copied: "Copied {label}",
       copy: "Copy {label}",
       e911Address: "E911 address",
+      redPocketSetup: "Contact Red Pocket to enable Wi-Fi Calling and register an E911 address ↗",
       identityEyebrow: "DEVICE IDENTITY",
       setAddress: "Set address"
     },

@@ -401,6 +401,7 @@ type deviceMgmtOverviewLiteItem struct {
 	AudioDevice            string                            `json:"audio_device,omitempty"`
 	LocalPhone             string                            `json:"local_phone,omitempty"`
 	E911SetupAvailable     bool                              `json:"e911_setup_available,omitempty"`
+	RedPocketNetwork       string                            `json:"red_pocket_network,omitempty"`
 	ActiveESIMProfileName  string                            `json:"active_esim_profile_name,omitempty"`
 	RFLock                 string                            `json:"rf_lock,omitempty"`
 	LebaraIdentityStatus   string                            `json:"lebara_identity_status,omitempty"`
@@ -715,6 +716,7 @@ func (s *Server) buildOverviewLiteItemFromWorkerWithModem(w *device.Worker, cfg 
 		AudioDevice:            cfg.AudioDevice,
 		LocalPhone:             overviewLocalPhone(effectiveOverviewIMSI(w, status), strings.TrimSpace(status.ICCID)),
 		E911SetupAvailable:     e911.SetupAvailable(modemStatus),
+		RedPocketNetwork:       w.RedPocketVoWiFiTemplate(status).Network,
 		SMSEnabled:             cfg.SMSEnabled,
 		NetworkEnabled:         cfg.NetworkEnabled,
 		PhoneMode:              overviewPhoneMode(cfg.PhoneMode),

@@ -838,3 +838,19 @@ func TestHandleEsimRetryNotificationMapsStatusCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestBuildOverviewLiteItemRedPocketNetwork(t *testing.T) {
+	initDeviceMgmtPhoneTestDB(t)
+	p := device.NewPool(&config.Config{})
+	server := &Server{pool: p}
+	w := &device.Worker{ID: "test"}
+	cfg := config.DeviceConfig{ID: w.ID}
+	status := modem.DeviceStatus{IMSI: "310410123456789", ICCID: "8901410123456789012", NativeSPN: "Red Pocket"}
+	if got := server.buildOverviewLiteItemFromWorker(w, cfg, status, nil); got.RedPocketNetwork != "GSMA" {
+		t.Fatalf("network=%q", got.RedPocketNetwork)
+	}
+	status.NativeSPN = "AT&T"
+	if got := server.buildOverviewLiteItemFromWorker(w, cfg, status, nil); got.RedPocketNetwork != "" || !got.E911SetupAvailable {
+		t.Fatalf("network=%q E911=%t", got.RedPocketNetwork, got.E911SetupAvailable)
+	}
+}

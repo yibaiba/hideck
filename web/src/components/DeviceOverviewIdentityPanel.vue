@@ -136,7 +136,18 @@ function copyFact(fact: IdentityFact) {
         </dd>
       </div>
 
-      <div v-if="device?.e911_setup_available" class="identity-fact identity-e911">
+      <div v-if="device?.red_pocket_network" class="identity-fact identity-e911">
+        <dt>Red Pocket · {{ device.red_pocket_network }}</dt>
+        <dd>
+          <a
+            class="text-primary hover:underline"
+            href="https://help.redpocket.com/what-is-wifi-calling-and-can-i-use-it-with-my-red-pocket-service"
+            target="_blank"
+            rel="noopener noreferrer"
+          >{{ t('deviceOps.overviewIdentityPanel.redPocketSetup') }}</a>
+        </dd>
+      </div>
+      <div v-else-if="device?.e911_setup_available" class="identity-fact identity-e911">
         <dt>{{ t('deviceOps.overviewIdentityPanel.e911Address') }}</dt>
         <dd>
           <el-button

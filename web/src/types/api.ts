@@ -161,6 +161,7 @@ export type DeviceOverviewItem = {
   usb_path?: string
   local_phone?: string
   e911_setup_available?: boolean
+  red_pocket_network?: 'GSMA' | 'GSMT'
   active_esim_profile_name?: string
   rf_lock?: string
   lebara_identity_status?: string
