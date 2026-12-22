@@ -556,14 +556,14 @@ func TestHandleESIMSwitchAfterSubmitsSwitchEndThroughLifecycleController(t *test
 	}
 }
 
-func TestHandleESIMSwitchAfterRadioCycleOnlineThenSnapshotRestore(t *testing.T) {
+func TestHandleESIMSwitchAfterRadioCycleUsesTargetPolicy(t *testing.T) {
 	p := NewPool(&config.Config{})
 	p.SetPolicyResolver(&stubPolicyResolver{pol: cardpolicy.Policy{
 		ICCID: "460001234567890", IPVersion: "v4v6", APN: "new-card-apn",
 	}})
 	be := &esimSwitchRestoreBackendStub{
 		mode:      backend.BackendQMI,
-		getMode:   backend.ModeOnline,
+		getMode:   backend.ModeLowPower,
 		liveICCID: "460001234567890",
 		liveIMSI:  "460001234567890",
 	}
@@ -586,7 +586,7 @@ func TestHandleESIMSwitchAfterRadioCycleOnlineThenSnapshotRestore(t *testing.T) 
 
 	p.handleESIMSwitchAfter("dev-1", 0)
 
-	want := []backend.OperatingMode{backend.ModeOnline, backend.ModeRFOff}
+	want := []backend.OperatingMode{backend.ModeOnline}
 	if !reflect.DeepEqual(be.setCalls, want) {
 		t.Fatalf("setCalls=%v want %v", be.setCalls, want)
 	}
@@ -885,8 +885,8 @@ func TestHandleESIMSwitchAfterBlocksVoWiFiWhenSIMAuthStillNotReady(t *testing.T)
 	if len(got) != 0 {
 		t.Fatalf("unexpected lifecycle commands when SIMAuth is not ready: %v", got)
 	}
-	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeOnline {
-		t.Fatalf("setCalls=%v want [%v]", be.setCalls, backend.ModeOnline)
+	if hasOperatingMode(be.setCalls, backend.ModeOnline) {
+		t.Fatalf("authentication failure enabled RF: %v", be.setCalls)
 	}
 	if len(be.resolveSIMAuthApps) != 3 {
 		t.Fatalf("resolveSIMAuthApps len=%d want 3", len(be.resolveSIMAuthApps))
@@ -1011,6 +1011,7 @@ func TestSIMIdentityGenerationSeparatesRepeatedSwitchesToSameTarget(t *testing.T
 }
 
 func TestHandleESIMSwitchAfterVoWiFiUsesCurrentSwitch(t *testing.T) {
+	withFastPostSwitchIdentityPolling(t)
 	p := NewPool(&config.Config{})
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline}
 	w := &Worker{
@@ -1031,8 +1032,8 @@ func TestHandleESIMSwitchAfterVoWiFiUsesCurrentSwitch(t *testing.T) {
 
 	p.handleESIMSwitchAfter("dev-1", 0)
 
-	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeOnline {
-		t.Fatalf("expected data/radio fallback restore when VoWiFi identity gate blocks restore, got %v", be.setCalls)
+	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeRFOff {
+		t.Fatalf("expected radio off when VoWiFi identity gate blocks restore, got %v", be.setCalls)
 	}
 }
 
@@ -1041,7 +1042,7 @@ func TestHandleESIMSwitchAfterKeepsFlightWhenVoWiFiSwitchOff(t *testing.T) {
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline, liveICCID: "460001234567890", liveIMSI: "460001234567890"}
 	w := &Worker{
 		ID:      "dev-1",
-		Config:  config.DeviceConfig{ID: "dev-1", VoWiFiEnabled: false},
+		Config:  config.DeviceConfig{ID: "dev-1", VoWiFiEnabled: false, AirplaneEnabled: true},
 		Backend: be,
 	}
 	p.workers["dev-1"] = w
@@ -1197,6 +1198,7 @@ func TestHandleESIMSwitchAfterLogsIdentitySemanticsAndStageDurations(t *testing.
 }
 
 func TestHandleESIMSwitchAfterStrictICCIDGateBlocksVoWiFiRestore(t *testing.T) {
+	withFastPostSwitchIdentityPolling(t)
 	p := NewPool(&config.Config{})
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline, liveIMSI: "460001234567890"}
 	w := &Worker{
@@ -1209,12 +1211,13 @@ func TestHandleESIMSwitchAfterStrictICCIDGateBlocksVoWiFiRestore(t *testing.T) {
 
 	p.handleESIMSwitchAfter("dev-1", 0)
 
-	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeOnline {
-		t.Fatalf("expected data/radio fallback restore when identity gate blocks VoWiFi, got %v", be.setCalls)
+	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeRFOff {
+		t.Fatalf("expected radio off when identity gate blocks VoWiFi, got %v", be.setCalls)
 	}
 }
 
 func TestHandleESIMSwitchAfterStrictICCIDGateDoesNotScheduleDeferredRecover(t *testing.T) {
+	withFastPostSwitchIdentityPolling(t)
 	p := NewPool(&config.Config{})
 	defer p.cancel()
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline, liveIMSI: "460001234567890"}
@@ -1243,6 +1246,7 @@ func TestHandleESIMSwitchAfterStrictICCIDGateDoesNotScheduleDeferredRecover(t *t
 
 func TestHandleESIMSwitchAfterStrictICCIDGateIgnoresStaleCachedICCID(t *testing.T) {
 	logger.Setup(logger.LogConfig{Debug: true, Filename: filepath.Join(t.TempDir(), "app.log")})
+	withFastPostSwitchIdentityPolling(t)
 	p := NewPool(&config.Config{})
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeOnline, liveIMSI: "460001234567890"}
 	w := &Worker{
@@ -1260,8 +1264,8 @@ func TestHandleESIMSwitchAfterStrictICCIDGateIgnoresStaleCachedICCID(t *testing.
 
 	p.handleESIMSwitchAfter("dev-1", 0)
 
-	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeOnline {
-		t.Fatalf("expected data/radio fallback restore when identity gate blocks VoWiFi, got %v", be.setCalls)
+	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeRFOff {
+		t.Fatalf("expected radio off when identity gate blocks VoWiFi, got %v", be.setCalls)
 	}
 }
 
@@ -1377,6 +1381,7 @@ func TestRefreshPostSwitchIdentityClearsOldSIMMetadataWithoutReadingNewMetadata(
 		Config:  config.DeviceConfig{ID: "dev-1"},
 		Backend: be,
 	}
+	p.workers[w.ID] = w
 	w.cacheMu.Lock()
 	w.state.Identity.ICCID = "old-iccid"
 	w.state.Identity.IMSI = "old-imsi"
@@ -1473,6 +1478,7 @@ func TestRefreshPostSwitchIdentityRejectsStaleLiveIdentityWhenTargetKnown(t *tes
 		Config:  config.DeviceConfig{ID: "dev-1"},
 		Backend: be,
 	}
+	p.workers[w.ID] = w
 	w.cacheMu.Lock()
 	w.state.Identity.ICCID = "old-iccid"
 	w.state.Identity.IMSI = "old-imsi"
@@ -1701,7 +1707,7 @@ func TestHandleESIMSwitchAfterKeepsSwitchingFlagUntilFinalizeEnd(t *testing.T) {
 	}
 }
 
-func TestHandleESIMSwitchFailedClearsSwitchingAndRestoresRadioData(t *testing.T) {
+func TestHandleESIMSwitchFailedClearsSwitchingAndHoldsUnconfirmedRadio(t *testing.T) {
 	p := NewPool(&config.Config{})
 	defer p.cancel()
 	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeRFOff}
@@ -1726,15 +1732,15 @@ func TestHandleESIMSwitchFailedClearsSwitchingAndRestoresRadioData(t *testing.T)
 	if p.IsESIMSwitching("dev-1") {
 		t.Fatal("expected switching flag cleared after switch failure")
 	}
-	if len(be.setCalls) != 1 || be.setCalls[0] != backend.ModeOnline {
-		t.Fatalf("setCalls=%v want [%v]", be.setCalls, backend.ModeOnline)
+	if !w.cellularRadioIsSuppressed() || hasOperatingMode(be.setCalls, backend.ModeOnline) {
+		t.Fatalf("unknown SIM allowed radio: %v", be.setCalls)
 	}
 }
 
-func TestHandleESIMSwitchFailedRestoresPreviousIdentityBeforeLebaraCheck(t *testing.T) {
+func TestHandleESIMSwitchFailedRestoresVerifiedPreviousIdentity(t *testing.T) {
 	p := NewPool(&config.Config{})
 	defer p.cancel()
-	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeRFOff}
+	be := &esimSwitchRestoreBackendStub{mode: backend.BackendQMI, getMode: backend.ModeRFOff, liveICCID: "old-vodafone-iccid", liveIMSI: "234150000000001"}
 	w := &Worker{
 		ID:      "dev-1",
 		Config:  config.DeviceConfig{ID: "dev-1", NetworkEnabled: true},

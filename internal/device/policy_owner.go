@@ -37,6 +37,8 @@ type policyOwner struct {
 	worker             *Worker
 	iccid              string
 	identityGeneration uint64
+	imsi               string
+	protectedSIM       bool
 	switchEpoch        uint64
 }
 
@@ -51,7 +53,7 @@ func capturePolicyOwner(worker *Worker, transition *policyTransition) policyOwne
 	worker.cacheMu.RLock()
 	defer worker.cacheMu.RUnlock()
 	return policyOwner{worker: worker, iccid: strings.TrimSpace(worker.state.Identity.ICCID),
-		identityGeneration: worker.state.Identity.Generation, switchEpoch: transition.switchEpoch}
+		imsi: strings.TrimSpace(worker.state.Identity.IMSI), identityGeneration: worker.state.Identity.Generation, switchEpoch: transition.switchEpoch}
 }
 
 // Caller holds the device transition lock through effects, excluding removal,
@@ -65,7 +67,10 @@ func (p *Pool) validatePolicyOwner(owner policyOwner, transition *policyTransiti
 	w.cacheMu.RLock()
 	identity := w.state.Identity
 	w.cacheMu.RUnlock()
-	if strings.TrimSpace(identity.ICCID) != owner.iccid || identity.Generation != owner.identityGeneration {
+	if strings.TrimSpace(identity.ICCID) != owner.iccid || identity.Generation != owner.identityGeneration || strings.TrimSpace(identity.IMSI) != owner.imsi {
+		return errPolicyOwnerChanged
+	}
+	if identity.Phase == simIdentityPhaseDegraded || identity.Phase == simIdentityPhaseTransitioning {
 		return errPolicyOwnerChanged
 	}
 	if w.atDeviceRules().strictSIMIdentity && (!identity.Ready || identity.Phase != simIdentityPhaseReady ||

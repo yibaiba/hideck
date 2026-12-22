@@ -160,6 +160,10 @@ func (p *Pool) withOwnedPolicyEffect(owner policyOwner, transition *policyTransi
 			return errPolicyRevisionChanged
 		}
 	}
+	// The revision read can overlap an unsolicited SIM identity update.
+	if err := p.validatePolicyOwner(owner, transition); err != nil {
+		return err
+	}
 	return effect(p.workerConfig(owner.worker))
 }
 
@@ -183,6 +187,9 @@ func (p *Pool) policyDecisionCurrent(d policyDecision) error {
 	w := d.owner.worker
 	if p.GetWorker(w.ID) != w {
 		return fmt.Errorf("%w: 设备已被替换", errPolicyOwnerChanged)
+	}
+	if w.GetCachedIMSI() != d.owner.imsi {
+		return errPolicyOwnerChanged
 	}
 	if got := currentSIMOwnership(w); got != (simOwnership{iccid: d.owner.iccid, generation: d.owner.identityGeneration}) {
 		return fmt.Errorf("%w: SIM 身份已变（代数 %d → %d）", errPolicyOwnerChanged, d.owner.identityGeneration, got.generation)

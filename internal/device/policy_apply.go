@@ -11,10 +11,12 @@ import (
 )
 
 type policyApplyResult struct {
-	Applied bool
-	ICCID   string
-	Reason  string
-	Err     error
+	Applied       bool
+	revision      uint64
+	recoverVoWiFi bool
+	ICCID         string
+	Reason        string
+	Err           error
 	// pending comes with Reason policy_revision_pending: the device's policy
 	// coordination keeps applying the latest revision under the same owner.
 	pending *pendingPolicyApply
@@ -33,16 +35,6 @@ func policyLeftUnapplied(res policyApplyResult) bool {
 	return true
 }
 
-// policyLeftUnappliedBeforeIdentity is policyLeftUnapplied for an apply that
-// may run before the SIM identity is refreshed: no ICCID yet, or an owner the
-// refresh has yet to confirm, leaves the apply to the one after the refresh.
-// The finalize checks its own token and owner after each step.
-func policyLeftUnappliedBeforeIdentity(res policyApplyResult) bool {
-	return res.Reason != "iccid_empty" && res.Reason != "owner_changed" && policyLeftUnapplied(res)
-}
-
-// resolveAndApplyPolicy 解析 worker 当前 ICCID 的策略，投影并复用现有 apply 路径。
-// It captures the policy owner once and hands it to applyPolicyOwned.
 func (p *Pool) resolveAndApplyPolicy(worker *Worker, reason string) policyApplyResult {
 	if p == nil || worker == nil || p.policyResolver == nil {
 		return policyApplyResult{}
@@ -131,6 +123,10 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if err != nil {
 		logger.Warn("识别 Lebara UK 射频策略失败", "device", worker.ID, "iccid", iccid, "err", err)
 		return policyApplyResult{ICCID: iccid, Reason: "apply_failed", Err: err}
+	}
+	if owner.protectedSIM {
+		class.IsLebara = true
+		class.LiveFlipped = true
 	}
 	pol = effectiveCardPhonePolicy(worker, pol, class)
 	decision := policyDecision{owner: owner, revision: pol.Revision} // carried by the background starts below
@@ -274,6 +270,7 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if res, stopped := check(); stopped {
 		return res
 	}
+	var recoverVoWiFi bool
 	if nativeEnabled {
 		// Carrier policy can project a software IMS mode into native VoLTE.
 		if finishNativeTransition != nil {
@@ -284,7 +281,11 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 		p.scheduleNativeVoLTEFor(worker.ID, reason, &decision)
 	} else {
 		if PhoneServiceEnabled(effective) && !UsesModemPhoneControl(effective.PhoneMode) && !cellularSoftwarePhoneHeld(worker, pol) {
-			p.scheduleDesiredVoWiFiRecoverFor(worker.ID, reason, time.Now(), &decision)
+			if reason == "esim_switched" {
+				recoverVoWiFi = true
+			} else {
+				p.scheduleDesiredVoWiFiRecoverFor(worker.ID, reason, time.Now(), &decision)
+			}
 		} else {
 			p.clearDesiredVoWiFiRecoverState(worker.ID)
 		}
@@ -312,7 +313,7 @@ func (p *Pool) applyPolicyRound(req policyApplyRequest) policyApplyResult {
 	if dataRes.Reason != "" {
 		return dataRes
 	}
-	return policyApplyResult{Applied: true, ICCID: iccid, Reason: reason}
+	return policyApplyResult{Applied: true, ICCID: iccid, Reason: reason, revision: pol.Revision, recoverVoWiFi: recoverVoWiFi}
 }
 
 // policyKeepsRadioOff reports whether projecting pol leaves the cellular radio off.
@@ -344,15 +345,18 @@ func (p *Pool) policyRadioOff(owner policyOwner, transition *policyTransition, r
 // as an effect of the decision made on revision. A non-stopped result with a
 // Reason reports a data start that did not come up.
 func (p *Pool) policyRadioOnline(owner policyOwner, transition *policyTransition, revision uint64, reason string) (policyApplyResult, bool) {
-	if res, stopped := policyEffectStopped(owner.iccid, p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
-		if shouldSuppressCellularRadio(cfg) { // the config changed since, without a save
+	err := p.withOwnedPolicyEffect(owner, transition, revision, func(cfg config.DeviceConfig) error {
+		if shouldSuppressCellularRadio(cfg) {
 			logger.Info("当前配置要求关射频，不按策略退出飞行模式", "device", owner.worker.ID, "reason", reason)
 			return nil
 		}
-		p.exitAirplaneModeIfNeeded(owner.worker, reason)
-		return nil
-	})); stopped {
+		return p.exitAirplaneModeIfNeeded(owner, reason)
+	})
+	if res, stopped := policyEffectStopped(owner.iccid, err); stopped {
 		return res, true
+	}
+	if err != nil {
+		return policyApplyResult{ICCID: owner.iccid, Reason: "radio_online_failed", Err: err}, true
 	}
 	return p.policyNetworkPreference(owner, transition, revision)
 }

@@ -170,7 +170,7 @@ func (w *Worker) EnsureSIMIdentityTransition(targetICCID, reason string) uint64 
 	defer w.cacheMu.Unlock()
 	target := normalizeSIMIdentity(targetICCID)
 	currentTarget := normalizeSIMIdentity(w.state.Identity.TargetICCID)
-	if (w.state.Identity.Phase == simIdentityPhaseTransitioning || w.state.Identity.Phase == simIdentityPhaseDegraded) &&
+	if w.state.Identity.Generation != 0 && (w.state.Identity.Phase == simIdentityPhaseTransitioning || w.state.Identity.Phase == simIdentityPhaseDegraded) &&
 		currentTarget == target {
 		w.state.Identity.LastReason = strings.TrimSpace(reason)
 		w.state.Identity.LastError = ""

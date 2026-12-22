@@ -249,7 +249,7 @@ func TestSwitchOutcomesKeptOnlyWhileWatched(t *testing.T) {
 
 // A finalize the timeout guard ends before it reached the card policy gives
 // the switch's waiter a failure, not a success on the target SIM; a guard after
-// the policy was applied records none.
+// the policy was applied also means the remaining recovery did not finish.
 func TestSwitchTimeoutGuardReportsUnappliedPolicyToWaiter(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -257,7 +257,7 @@ func TestSwitchTimeoutGuardReportsUnappliedPolicyToWaiter(t *testing.T) {
 		wantErr     bool
 	}{
 		{"before policy", time.Time{}, true},
-		{"after policy", time.Now().Add(-time.Hour), false},
+		{"after policy", time.Now().Add(-time.Hour), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := NewPool(&config.Config{})

@@ -215,23 +215,31 @@ func (p *Pool) airplaneModeOverQMI(w *Worker, reason string) error {
 }
 
 // exitAirplaneModeIfNeeded 当设备当前处于飞行(RFOff/LowPower)且策略不要求飞行时，切回 Online。
-func (p *Pool) exitAirplaneModeIfNeeded(w *Worker, reason string) {
-	if w == nil {
-		return
+func (p *Pool) exitAirplaneModeIfNeeded(owner policyOwner, reason string) error {
+	w := owner.worker
+	if w == nil || resolvedBackendMode(w.Config) == backend.BackendPCSC {
+		return nil
 	}
 	ctrl, ok := w.Backend.(backend.OperatingModeController)
 	if !ok {
-		return
+		return nil
 	}
-	cur, err := ctrl.GetOperatingMode(p.ctx)
-	if err != nil || !isFlightOperatingMode(cur) {
-		return
+	cur, err := ctrl.GetOperatingMode(p.Context())
+	if err != nil {
+		return fmt.Errorf("读取飞行模式失败: %w", err)
 	}
-	if err := ctrl.SetOperatingMode(p.ctx, backend.ModeOnline); err != nil {
-		logger.Warn("退出飞行模式失败", "device", w.ID, "reason", reason, "err", err)
-		return
+	if !isFlightOperatingMode(cur) {
+		return nil
+	}
+	// A SIM indication may arrive while the modem reads its operating mode.
+	if err := p.validatePolicyOwner(owner, p.policyTransitionFor(w.ID)); err != nil {
+		return err
+	}
+	if err := ctrl.SetOperatingMode(p.Context(), backend.ModeOnline); err != nil {
+		return fmt.Errorf("退出飞行模式失败: %w", err)
 	}
 	logger.Info("已按策略退出飞行模式", "device", w.ID, "reason", reason)
+	return nil
 }
 
 // CurrentICCIDForDevice 返回指定设备当前 worker 的 ICCID（无 worker 或未就绪返回空串）。

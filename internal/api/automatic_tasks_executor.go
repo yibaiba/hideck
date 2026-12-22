@@ -442,9 +442,9 @@ func executePublicIP(worker *device.Worker, progress func(string) error) (string
 		return "", errors.New("device has no cellular network controller")
 	}
 	if !controller.IsConnected() {
-		if err := worker.StartNetwork(); err != nil {
-			return "", fmt.Errorf("start cellular network: %w", err)
-		}
+		// The task already requested data through ApplyCurrentCardPolicy.
+		// A later user policy or switch can have taken it down since then.
+		return "", errors.New("cellular data is no longer active for the task SIM")
 	}
 	publicV4, publicV6 := controller.GetPublicIPv4AndV6NoCache()
 	if strings.TrimSpace(publicV4) == "" && strings.TrimSpace(publicV6) == "" {

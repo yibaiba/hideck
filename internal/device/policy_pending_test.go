@@ -8,27 +8,11 @@ import (
 	"testing"
 	"time"
 
-	qmimanager "github.com/iniwex5/quectel-qmi-go/pkg/manager"
-	"github.com/iniwex5/quectel-qmi-go/pkg/qmi"
 	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/cardpolicy"
 	"github.com/yibaiba/hideck/internal/config"
 	"github.com/yibaiba/hideck/internal/modemvoice/host"
 )
-
-// switchPolicyBackend reports the switch target ready and takes radio commands.
-type switchPolicyBackend struct {
-	*workerStatusBackendStub
-	iccid string
-}
-
-func (b switchPolicyBackend) GetUIMReadiness(context.Context) (qmimanager.UIMReadiness, error) {
-	return qmimanager.UIMReadiness{
-		TransportReady: true, ControlReady: true, UIMReady: true,
-		SIMStatus: qmi.SIMReady, Reason: qmimanager.UIMReadinessReady,
-		ICCID: b.iccid, IMSI: "imsi-target",
-	}, nil
-}
 
 // savesDuringFirstRounds saves the policy on each of the first n reads: every
 // round then reads a policy that is no longer current when it checks it.
@@ -47,13 +31,13 @@ func TestPendingPolicyIsAppliedBeforeSwitchReady(t *testing.T) {
 	store := &revisionResolver{pol: cardpolicy.Policy{ICCID: iccid, AirplaneEnabled: true, Revision: 1}}
 	savesDuringFirstRounds(store, 2*maxPolicyApplyRounds) // a read and a check per round
 	stub := &workerStatusBackendStub{opMode: backend.ModeOnline}
-	p, w := policyRevisionPool(t, store, switchPolicyBackend{workerStatusBackendStub: stub, iccid: iccid})
+	p, w := policyRevisionPool(t, store, stub)
 	continued := 0
 	p.policyPendingRoundHook = func() { continued++ }
 
-	result := p.runPostSwitchConvergence(w.ID, 7, w, esimSwitchContext{TargetICCID: iccid})
+	result := p.applySwitchPolicy(capturePolicyOwner(w, p.policyTransitionFor(w.ID)), 0)
 
-	if !result.Ready || result.PolicyUnapplied {
+	if !result.Applied {
 		t.Fatalf("result = %+v; want ready once the latest revision is applied", result)
 	}
 	if continued == 0 {
@@ -64,21 +48,18 @@ func TestPendingPolicyIsAppliedBeforeSwitchReady(t *testing.T) {
 	}
 }
 
-// The continuation ends when its owner is gone; the switch's apply after the
-// identity refresh then reports the policy unapplied instead of ready. (Before
-// the refresh an owner change is left to the finalize's token and owner checks,
-// see TestPolicyBeforeIdentityLeavesUnconfirmedOwnerToRefresh.)
+// A continuation cannot complete after another switch takes ownership.
 func TestPendingPolicyEndsWhenOwnerChanges(t *testing.T) {
 	const iccid = "8986001111111111111"
 	store := &revisionResolver{pol: cardpolicy.Policy{ICCID: iccid, AirplaneEnabled: true, Revision: 1}}
 	savesDuringFirstRounds(store, 2*maxPolicyApplyRounds)
 	stub := &workerStatusBackendStub{opMode: backend.ModeOnline}
-	p, w := policyRevisionPool(t, store, switchPolicyBackend{workerStatusBackendStub: stub, iccid: iccid})
+	p, w := policyRevisionPool(t, store, stub)
 	p.policyPendingRoundHook = func() {
 		p.policyTransitionFor(w.ID).switchEpoch++ // a newer switch took the device
 	}
 
-	res := p.applySwitchPolicy(w.ID, 7, w)
+	res := p.applySwitchPolicy(capturePolicyOwner(w, p.policyTransitionFor(w.ID)), 0)
 
 	if !policyLeftUnapplied(res) || res.Reason != "owner_changed" {
 		t.Fatalf("result = %+v; want the policy reported unapplied for the owner change", res)
@@ -326,7 +307,7 @@ func TestSwitchPolicyApplyMarksPendingThroughout(t *testing.T) {
 	w.state.Identity.ICCID, w.state.Identity.Generation, w.state.Identity.Phase = "8986001111111111111", 1, simIdentityPhaseReady
 	p.updateESIMSwitchIdentityGeneration(w.ID, snapshot.SwitchToken, 1) // the switch confirmed this identity
 
-	p.applySwitchPolicy(w.ID, snapshot.SwitchToken, w)
+	p.applySwitchPolicy(capturePolicyOwner(w, p.policyTransitionFor(w.ID)), snapshot.SwitchToken)
 
 	current, _ := p.finishESIMSwitch(w.ID)
 	if !pendingDuringApply || current.PolicyPending || current.PolicyEndedAt.IsZero() {
@@ -410,27 +391,6 @@ func TestSwitchFinalizeSkipsSnapshotRestoreForUnappliedPolicy(t *testing.T) {
 	}
 }
 
-// hideck#132 round 3: an apply before the identity refresh that finds no ICCID
-// or an owner not yet confirmed leaves the policy to the apply after the
-// refresh; other outcomes still end the switch as unapplied.
-func TestPolicyBeforeIdentityLeavesUnconfirmedOwnerToRefresh(t *testing.T) {
-	for _, tc := range []struct {
-		res  policyApplyResult
-		want bool
-	}{
-		{policyApplyResult{Reason: "iccid_empty"}, false},
-		{policyApplyResult{Reason: "owner_changed", Err: errPolicyOwnerChanged}, false},
-		{policyApplyResult{Reason: "resolve_failed", Err: errors.New("database is locked")}, true},
-		{policyApplyResult{Reason: "policy_revision_pending", Err: errPolicyRevisionChanged}, true},
-	} {
-		if got := policyLeftUnappliedBeforeIdentity(tc.res); got != tc.want {
-			t.Errorf("%s: left unapplied = %v; want %v", tc.res.Reason, got, tc.want)
-		}
-	}
-}
-
-// hideck#132 round 3: a direct apply left pending by saves reports the
-// coordination's outcome, and a failure keeps its cause.
 func TestApplyCurrentCardPolicyWaitsForPendingApply(t *testing.T) {
 	const iccid = "8986001111111111111"
 	store := &revisionResolver{pol: cardpolicy.Policy{ICCID: iccid, Revision: 1}}

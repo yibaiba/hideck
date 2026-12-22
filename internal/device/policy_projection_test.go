@@ -515,7 +515,10 @@ func TestProjectionExitsAirplaneMode(t *testing.T) {
 	stub := &workerStatusBackendStub{opMode: backend.ModeRFOff}
 	w := &Worker{ID: "wwan0", Backend: stub}
 
-	p.exitAirplaneModeIfNeeded(w, "test")
+	p.workers = map[string]*Worker{w.ID: w}
+	if err := p.exitAirplaneModeIfNeeded(capturePolicyOwner(w, p.policyTransitionFor(w.ID)), "test"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(stub.setOpModeCalls) != 1 || stub.setOpModeCalls[0] != backend.ModeOnline {
 		t.Fatalf("应切回 Online: %+v", stub.setOpModeCalls)
@@ -528,7 +531,10 @@ func TestProjectionExitAirplaneSkipsWhenOnline(t *testing.T) {
 	stub := &workerStatusBackendStub{opMode: backend.ModeOnline}
 	w := &Worker{ID: "wwan0", Backend: stub}
 
-	p.exitAirplaneModeIfNeeded(w, "test")
+	p.workers = map[string]*Worker{w.ID: w}
+	if err := p.exitAirplaneModeIfNeeded(capturePolicyOwner(w, p.policyTransitionFor(w.ID)), "test"); err != nil {
+		t.Fatal(err)
+	}
 
 	if len(stub.setOpModeCalls) != 0 {
 		t.Fatalf("已在线不应切: %+v", stub.setOpModeCalls)

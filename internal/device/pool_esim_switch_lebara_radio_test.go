@@ -100,7 +100,7 @@ func TestESIMSwitchToProtectedTargetAbortsWhenRadioStaysOn(t *testing.T) {
 		{name: "plain current card", currentIMSI: "460001234567890", wantOnlineAfter: true, wantIMSIRestored: "460001234567890"},
 		{name: "current card is Lebara UK", currentIMSI: "234870000000009"},
 		{name: "current Lebara UK flipped to 20404", currentIMSI: "204040000000009", currentKnownLebara: true},
-		{name: "current IMSI 20404 without Lebara history", currentIMSI: "204040000000009"},
+		{name: "verified old card with 20404 and no Lebara history", currentIMSI: "204040000000009", wantOnlineAfter: true},
 		{name: "current identity unknown"},
 		{name: "target not classified", currentIMSI: "460001234567890", classifyFails: true, wantOnlineAfter: true},
 		{name: "QMI core branch", currentIMSI: "234870000000009", withQMICore: true},
@@ -123,6 +123,7 @@ func TestESIMSwitchToProtectedTargetAbortsWhenRadioStaysOn(t *testing.T) {
 			}
 			if tc.currentIMSI != "" {
 				setCurrentSIMIdentity(w, currentICCID, tc.currentIMSI)
+				stub.liveICCID, stub.liveIMSI = currentICCID, tc.currentIMSI
 			}
 			var qmiMgr *qmicore.Manager
 			if tc.withQMICore {

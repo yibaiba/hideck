@@ -46,6 +46,11 @@ func (p *Pool) buildVoWiFiStartProfile(ctx context.Context, worker *Worker, trac
 	if err != nil {
 		return identity.Profile{}, err
 	}
+	// Only this successful live read may advance the IMSI for this start.
+	// The card, generation and switch epoch still belong to the original request.
+	if persistIdentity {
+		owner.imsi = imsi
+	}
 	if !persistIdentity && db.DB != nil {
 		// The cache can already match the card while the database does not: an
 		// earlier write failed, or a status refresh updated only the cache after

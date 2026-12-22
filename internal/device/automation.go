@@ -77,34 +77,58 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 		return errors.New("device pool is unavailable")
 	}
 	deviceID = strings.TrimSpace(deviceID) // the switch callbacks key by the Worker's ID
+	worker := p.GetWorker(deviceID)
+	if worker == nil {
+		return fmt.Errorf("device %s is unavailable", deviceID)
+	}
+	return p.SwitchWorkerProfileAndWait(ctx, worker, ProfileTarget{ICCID: iccid, AID: aid})
+}
+
+// ProfileTarget identifies a profile from the selected worker's inventory.
+type ProfileTarget struct{ ICCID, AID string }
+
+// SwitchWorkerProfileAndWait keeps the worker that supplied the profile list
+// pinned even when the command runs asynchronously.
+func (p *Pool) SwitchWorkerProfileAndWait(ctx context.Context, worker *Worker, profile ProfileTarget) error {
+	if p == nil || worker == nil {
+		return errors.New("device unavailable")
+	}
+	deviceID := worker.ID
 	releaseOperation, err := p.AcquireDeviceOperation(deviceID)
 	if err != nil {
 		return err
 	}
 	defer releaseOperation()
-	target := normalizeAutomationICCID(iccid)
+	target := normalizeAutomationICCID(profile.ICCID)
 	if target == "" {
 		return errors.New("target ICCID is empty")
 	}
-	worker := p.GetWorker(strings.TrimSpace(deviceID))
-	if worker == nil {
-		return fmt.Errorf("device %s is unavailable", deviceID)
+	transition := p.policyTransitionFor(deviceID)
+	transition.Lock()
+	if p.GetWorker(deviceID) != worker {
+		transition.Unlock()
+		return errPolicyOwnerChanged
 	}
-	if normalizeAutomationICCID(worker.CurrentICCID()) == target && !p.IsESIMSwitching(deviceID) {
+	alreadyActive := !p.IsESIMSwitching(deviceID) && confirmedSwitchTarget(worker, target)
+	transition.Unlock()
+	if alreadyActive {
 		return nil
 	}
 	if worker.EsimMgr == nil {
 		return fmt.Errorf("device %s has no eSIM manager", deviceID)
 	}
 	owner := captureAutomationDeviceOwner(worker)
-	transition := p.policyTransitionFor(deviceID)
 	// Watch before asking: the initiator hands back its switch's token, and the
 	// switch's epoch and outcome stay on that token whatever begins after it.
 	watch, stopWatching := p.watchESIMSwitches(deviceID)
 	defer stopWatching()
 	started := &esimSwitchStarted{}
-	if err := switchProfileForWait(withESIMSwitchStarted(ctx, started), worker, target, strings.TrimSpace(aid)); err != nil {
-		return fmt.Errorf("switch device %s to profile %s: %w", deviceID, target, err)
+	if err := switchProfileForWait(withESIMSwitchStarted(ctx, started), worker, target, strings.TrimSpace(profile.AID)); err != nil {
+		if started.token != 0 {
+			_, _, recoveryErr := p.esimSwitchResult(deviceID, watch, started.token)
+			err = errors.Join(err, recoveryErr)
+		}
+		return fmt.Errorf("switch device %s profile: %w", deviceID, err)
 	}
 
 	ticker := time.NewTicker(automationStatePollInterval)
@@ -115,14 +139,14 @@ func (p *Pool) SwitchESIMProfileAndWait(ctx context.Context, deviceID, iccid, ai
 		}
 		done, err := p.switchWaitObserve(transition, deviceID, watch, started.token, owner, target)
 		if err != nil {
-			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, err)
+			return fmt.Errorf("wait for device %s profile: %w", deviceID, err)
 		}
 		if done {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("wait for device %s profile %s: %w", deviceID, target, ctx.Err())
+			return fmt.Errorf("wait for device %s profile: %w", deviceID, ctx.Err())
 		case <-ticker.C:
 		}
 	}
@@ -153,7 +177,7 @@ func (p *Pool) switchWaitObserve(transition *policyTransition, deviceID string, 
 	if current != nil && !owner.matches(current) {
 		return false, errors.New("physical device was replaced")
 	}
-	return current != nil && !switching && normalizeAutomationICCID(current.CurrentICCID()) == target, nil
+	return current != nil && !switching && confirmedSwitchTarget(current, target), nil
 }
 
 func captureAutomationDeviceOwner(worker *Worker) automationDeviceOwner {
@@ -197,4 +221,11 @@ func (p *Pool) DeviceOwnershipEpoch(deviceID string) uint64 {
 
 func normalizeAutomationICCID(value string) string {
 	return simidentity.CanonicalICCID(value)
+}
+
+func confirmedSwitchTarget(w *Worker, target string) bool {
+	w.cacheMu.RLock()
+	defer w.cacheMu.RUnlock()
+	id := w.state.Identity
+	return id.Ready && id.Phase == simIdentityPhaseReady && id.IMSI != "" && normalizeAutomationICCID(id.ICCID) == target
 }

@@ -86,6 +86,7 @@ type postSwitchSignalProbe interface {
 }
 
 type postSwitchConvergenceOptions struct {
+	Effect              func(func() error) error
 	TargetICCID         string
 	IdentityAttempts    int
 	ReloadAfterAttempts int
@@ -94,16 +95,30 @@ type postSwitchConvergenceOptions struct {
 	ReinitWindow        time.Duration // expected reinit window; service stalls inside it do not trigger whole-core recovery
 }
 
+func (opts postSwitchConvergenceOptions) runEffect(effect func() error) error {
+	if opts.Effect == nil {
+		return effect()
+	}
+	return opts.Effect(effect)
+}
+
+// Only the command is serialized with switch entry. Probes, reinit windows
+// and waits for core readiness do not hold the transition lock.
+func (r switchRecovery) convergenceEffect(effect func() error) error {
+	t := r.pool.policyTransitionFor(r.worker.ID)
+	t.Lock()
+	defer t.Unlock()
+	if r.snapshot.SwitchToken != 0 && (!r.currentLocked(t) || r.worker.SIMIdentityGeneration() != r.snapshot.IdentityGeneration) {
+		return errPolicyOwnerChanged
+	}
+	return effect()
+}
+
 type postSwitchConvergenceResult struct {
 	Ready    bool
 	Degraded bool
 	Reason   string
 	Slot     uint8
-	// PolicyErr: the error the unapplied policy ended with, if any.
-	PolicyErr error
-	// PolicyUnapplied: the SIM converged but the latest card policy is not
-	// applied (Reason says why); the switch must not finish as if it were.
-	PolicyUnapplied bool
 }
 
 const (
@@ -233,7 +248,13 @@ func convergePostSwitch(ctx context.Context, readiness postSwitchReadinessProvid
 			consecutiveServiceStalls++
 			if consecutiveServiceStalls >= opts.CoreStallThreshold {
 				if recoverer, ok := reloader.(postSwitchCoreRecoveryRequester); ok {
-					requested := recoverer.RequestCoreRecovery("post_switch_qmi_service_stalled")
+					var requested bool
+					if err := opts.runEffect(func() error {
+						requested = recoverer.RequestCoreRecovery("post_switch_qmi_service_stalled")
+						return nil
+					}); err != nil {
+						return postSwitchConvergenceResult{Degraded: true, Reason: err.Error()}
+					}
 					stalls := consecutiveServiceStalls
 					consecutiveServiceStalls = 0
 					if requested {
@@ -291,7 +312,12 @@ func convergePostSwitch(ctx context.Context, readiness postSwitchReadinessProvid
 		if attempt == opts.ReloadAfterAttempts && r.TransportReady && r.ControlReady {
 			if composite, ok := reloader.(postSwitchSIMReloader); ok {
 				// power-cycle 后由 UIMPostSwitchReload 内部统一收敛 provisioning。
-				slot, err := composite.UIMPostSwitchReload(ctx, r, qmimanager.UIMPostSwitchReloadOptions{DefaultSlot: 1})
+				var slot uint8
+				err := opts.runEffect(func() error {
+					var reloadErr error
+					slot, reloadErr = composite.UIMPostSwitchReload(ctx, r, qmimanager.UIMPostSwitchReloadOptions{DefaultSlot: 1})
+					return reloadErr
+				})
 				if err != nil {
 					return postSwitchConvergenceResult{Degraded: true, Reason: "reload_degraded", Slot: slot}
 				}
@@ -302,7 +328,7 @@ func convergePostSwitch(ctx context.Context, readiness postSwitchReadinessProvid
 				if r.SlotKnown && r.ActiveSlot != 0 {
 					targetSlot = r.ActiveSlot
 				}
-				if err := triggerPowerCycleFallback(ctx, power, targetSlot); err != nil {
+				if err := opts.runEffect(func() error { return triggerPowerCycleFallback(ctx, power, targetSlot) }); err != nil {
 					return postSwitchConvergenceResult{Degraded: true, Reason: "reload_degraded", Slot: targetSlot}
 				}
 			}
@@ -359,6 +385,9 @@ func (p *Pool) convergePostSwitchOfflineSIM(deviceID string, token uint64, worke
 	if current == "" || current != normalizeSIMIdentityForCompare(snapshot.ICCIDBefore) {
 		return postSwitchConvergenceResult{Degraded: true, Reason: "unexpected_iccid_before_reload"}
 	}
+	if snapshot.IdentityGeneration != 0 && worker.SIMIdentityGeneration() != snapshot.IdentityGeneration {
+		return postSwitchConvergenceResult{Degraded: true, Reason: "switch_superseded"}
+	}
 	if err := reloader.ReloadSIMOffline(ctx); err != nil {
 		return postSwitchConvergenceResult{Degraded: true, Reason: fmt.Sprintf("offline SIM reload: %v", err)}
 	}
@@ -381,6 +410,7 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 	if !ok {
 		return postSwitchConvergenceResult{Degraded: true, Reason: "uim_readiness_not_supported"}
 	}
+	recovery := switchRecovery{pool: p, worker: worker, snapshot: snapshot}
 	var reloader any = worker.Backend
 	reinitWindow := effectivePostSwitchReinitWindow(worker.Config.ESIMSwitch)
 	if worker.Config.ESIMSwitch.EventGatedConverge {
@@ -392,7 +422,7 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 		}
 		defer func() {
 			if src != nil {
-				worker.setSwitchEventSource(nil)
+				worker.switchEvents.CompareAndSwap(src, nil)
 				src.Close()
 			}
 		}()
@@ -404,9 +434,6 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 				"switch_token", token,
 				"target_iccid", snapshot.TargetICCID,
 				"reinit_window", reinitWindow.String())
-			if res := p.applySwitchPolicy(deviceID, token, worker); policyLeftUnappliedBeforeIdentity(res) {
-				return postSwitchConvergenceResult{Reason: res.Reason, PolicyErr: res.Err, PolicyUnapplied: true}
-			}
 			return postSwitchConvergenceResult{Ready: true, Reason: "ready"}
 		case reinitTimeout:
 			if power, ok := reloader.(postSwitchSIMPowerController); ok {
@@ -416,7 +443,11 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 					slot = r.ActiveSlot
 				}
 				cancel()
-				if err := triggerPowerCycleFallback(context.Background(), power, slot); err != nil {
+				err := recovery.convergenceEffect(func() error { return triggerPowerCycleFallback(p.Context(), power, slot) })
+				if errors.Is(err, errPolicyOwnerChanged) {
+					return postSwitchConvergenceResult{Degraded: true, Reason: "switch_superseded"}
+				}
+				if err != nil {
 					logger.Warn("eSIM 切卡后事件门控超时，受控 UIM 重启失败",
 						"device", deviceID,
 						"switch_token", token,
@@ -432,6 +463,7 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 		}
 	}
 	result := convergePostSwitch(context.Background(), readiness, reloader, postSwitchConvergenceOptions{
+		Effect:              recovery.convergenceEffect,
 		TargetICCID:         snapshot.TargetICCID,
 		IdentityAttempts:    20,
 		ReloadAfterAttempts: 6,
@@ -444,28 +476,12 @@ func (p *Pool) runPostSwitchConvergence(deviceID string, token uint64, worker *W
 		"degraded", result.Degraded,
 		"reason", result.Reason,
 		"slot", result.Slot)
-	if result.Ready {
-		if res := p.applySwitchPolicy(deviceID, token, worker); policyLeftUnappliedBeforeIdentity(res) {
-			return postSwitchConvergenceResult{Reason: res.Reason, PolicyErr: res.Err, Slot: result.Slot, PolicyUnapplied: true}
-		}
-	}
 	return result
 }
 
-// applySwitchPolicy applies the card policy for the switch. Left pending by
-// repeated saves, it waits in the current phase, marked policy pending, while
-// the device's policy coordination applies the latest revision.
-// The switch is marked policy pending for the whole apply, so the timeout guard
-// does not clear it meanwhile.
-func (p *Pool) applySwitchPolicy(deviceID string, token uint64, worker *Worker) policyApplyResult {
-	p.setESIMSwitchPolicyPendingIfToken(deviceID, token, true)
-	defer p.setESIMSwitchPolicyPendingIfToken(deviceID, token, false)
-	res := p.resolveAndApplyPolicy(worker, "esim_switched")
-	if res.pending == nil {
-		return res
+func (p *Pool) isCurrentConvergence(w *Worker, s esimSwitchContext) bool {
+	if s.SwitchToken == 0 {
+		return true
 	}
-	logger.Info("切卡收尾等待最新卡策略应用", "device", deviceID, "switch_token", token, "iccid", res.ICCID)
-	res = res.pending.wait()
-	logger.Info("切卡收尾等到卡策略应用结果", "device", deviceID, "switch_token", token, "iccid", res.ICCID, "applied", res.Applied, "result", res.Reason, "err", res.Err)
-	return res
+	return p.isLatestSwitchToken(w.ID, s.SwitchToken) && p.esimSwitchOwnerCurrent(w.ID, w, s) && w.SIMIdentityGeneration() == s.IdentityGeneration
 }
