@@ -32,6 +32,7 @@ func (s *Server) mcpFileTools() []mcpserver.Tool {
 		{Name: "hideck_phone_auto_answer_audio", Destructive: true, Description: "上传自动接听音频（WAV、AMR、AMR-WB、MP3），沿用网页 16 MiB 限制和转换流程。提供 base64 文件内容。", Schema: json.RawMessage(`{"type":"object","required":["filename","content_base64"],"properties":{"filename":{"type":"string"},"content_base64":{"type":"string"}},"additionalProperties":false}`), Execute: s.mcpAutoAnswerAudio},
 		{Name: "hideck_contact_import", Destructive: true, Description: "导入 vcf 或 csv 联系人。提供文件名和 base64 文件内容，沿用网页导入规则与 8 MiB 限制。", Schema: json.RawMessage(`{"type":"object","required":["filename","content_base64"],"properties":{"filename":{"type":"string"},"content_base64":{"type":"string"},"device_id":{"type":"string"}},"additionalProperties":false}`), Execute: s.mcpImportContacts},
 		{Name: "hideck_mbn_file_upload", Description: "上传原始 MBN 文件到现有文件库。提供 base64 文件内容，不接受服务器路径。", Schema: json.RawMessage(`{"type":"object","required":["filename","content_base64"],"properties":{"filename":{"type":"string"},"content_base64":{"type":"string"},"model":{"type":"string"},"firmware":{"type":"string"},"source":{"type":"string"}},"additionalProperties":false}`), Execute: s.mcpUploadMBN},
+		s.mcpAnnouncementTool(),
 	}
 }
 func mcpDecodeFile(raw json.RawMessage) (mcpFileInput, []byte, error) {

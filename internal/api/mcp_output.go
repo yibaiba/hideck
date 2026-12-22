@@ -13,6 +13,7 @@ import (
 	"github.com/yibaiba/hideck/internal/db"
 	"github.com/yibaiba/hideck/internal/esim"
 	"github.com/yibaiba/hideck/internal/mbn"
+	"github.com/yibaiba/hideck/internal/phone"
 )
 
 func mcpOutputSchema(spec map[string]any, op mcpOperation) (json.RawMessage, error) {
@@ -154,6 +155,12 @@ func mcpSpecialOutput(name string) (json.RawMessage, error) {
 		return mcpOutputVariants([]any{mcpResponseEnvelope(map[string]any{"const": 200}, body)})
 	case "hideck_phone_auto_answer_audio":
 		return mcpOutputVariants([]any{mcpResponseEnvelope(map[string]any{"type": "integer", "minimum": 200, "maximum": 299}, map[string]any{"type": "object"})})
+	case "hideck_phone_announce":
+		body, err := schemaForMCPOutput(phone.CallView{})
+		if err != nil {
+			return nil, err
+		}
+		return mcpOutputVariants([]any{mcpResponseEnvelope(map[string]any{"const": 202}, body)})
 	default:
 		return nil, fmt.Errorf("%s: 缺少输出契约", name)
 	}

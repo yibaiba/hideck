@@ -39,7 +39,7 @@ USB モデム、セルラープロキシ、SMS、WiFi calling / IMS 音声、eSI
 
 ## MCP / AI アシスタント
 
-HiDeck は、デバイス、ネットワーク、SMS、連絡先、電話、eSIM、MBN、プロキシ、コマンド、残高、タスク、診断を扱う 125 個の MCP ツールを提供します。サービスは初期状態では無効です。設定の「MCP 接入」で有効にし、専用トークンを作成してください。トークンの平文は作成時に一度だけ表示されます。
+HiDeck は、デバイス、ネットワーク、SMS、連絡先、電話、eSIM、MBN、プロキシ、コマンド、残高、タスク、診断を扱う 126 個の MCP ツールを提供します。サービスは初期状態では無効です。設定の「MCP 接入」で有効にし、専用トークンを作成してください。トークンの平文は作成時に一度だけ表示されます。
 
 Codex、Claude Code、Cursor、Gemini CLI、Hermes Agent、DeepSeek dsh、Pi Agent、Grok Build の設定テンプレートを用意しています。設定をコピーするか、「复制给 Agent」でローカル設定を変更できる Agent に渡してください。既存の HiDeck に Streamable HTTP で接続するため、Agent 側に別の HiDeck MCP サーバーをインストールする必要はありません。
 

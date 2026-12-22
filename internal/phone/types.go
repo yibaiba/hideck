@@ -163,6 +163,8 @@ type StartCallRequest struct {
 	Callee   string
 	MediaID  string
 	Lease    string
+	// announcement is set only for headless announcement calls.
+	announcement *announcementPlayback
 }
 
 type ControlRequest struct {
@@ -205,11 +207,14 @@ type activeCall struct {
 	mixedAttempted  bool
 	autoAnswered    bool
 	autoAnswerTimer *time.Timer
-	controlPending  bool
-	terminalDone    chan struct{}
-	terminalOnce    sync.Once
-	finalizedDone   chan struct{}
-	finalizedOnce   sync.Once
+	announcement    *announcementPlayback
+	// announcementTimer hangs up an unanswered announcement call, or one whose prompt and listen window finished.
+	announcementTimer *time.Timer
+	controlPending    bool
+	terminalDone      chan struct{}
+	terminalOnce      sync.Once
+	finalizedDone     chan struct{}
+	finalizedOnce     sync.Once
 }
 
 // unbound reports whether no browser has taken this call yet. A call the modem

@@ -3746,6 +3746,54 @@ paths:
         '503':
           $ref: '#/components/responses/PhoneError'
 
+  /phone/devices/{device_id}/announcements:
+    post:
+      tags: [phone]
+      summary: 发起无需浏览器的通知电话
+      description: |
+        拨打被叫，接通后播放上传的音频（播放超过 2 分钟的部分截断）并录音，
+        在收听窗口结束后自动挂断；60 秒未接通自动结束。无需网页音频连接，沿用外呼限制。
+        202 只表示已开始呼叫，结果通过电话事件流或通话记录查询。
+      parameters:
+        - $ref: '#/components/parameters/DeviceIDPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [callee, file]
+              properties:
+                callee:
+                  type: string
+                  pattern: '^\+?[0-9]{1,32}$'
+                file:
+                  type: string
+                  format: binary
+                  description: WAV、AMR、AMR-WB 或 MP3，不超过 16 MiB
+                listen_seconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 60
+                  description: 音频播放结束后保持通话的秒数；省略或 0 表示 5 秒
+      responses:
+        '202':
+          description: 已开始呼叫
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PhoneCall'
+        '400':
+          $ref: '#/components/responses/PhoneError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/PhoneError'
+        '422':
+          $ref: '#/components/responses/PhoneError'
+        '503':
+          $ref: '#/components/responses/PhoneError'
+
   /phone/calls/active:
     get:
       tags: [phone]

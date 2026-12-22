@@ -53,7 +53,7 @@ func (s *Service) ConfigureAutoAnswerDevice(deviceID string, config AutoAnswerDe
 	var sampleRate int
 	var err error
 	if config.Enabled {
-		pcm, sampleRate, err = s.decodeAutoAnswerAudio(audioPath)
+		pcm, sampleRate, err = s.decodePromptAudio(audioPath)
 		if err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ func (s *Service) RemoveAutoAnswerDevice(deviceID string) {
 
 func (s *Service) ConfigureAutoAnswerAudio(path string) error {
 	path = strings.TrimSpace(path)
-	pcm, sampleRate, err := s.decodeAutoAnswerAudio(path)
+	pcm, sampleRate, err := s.decodePromptAudio(path)
 	if err != nil {
 		return err
 	}
@@ -116,7 +116,7 @@ func (s *Service) rescheduleAutoAnswerDeviceLocked(deviceID string, config AutoA
 }
 
 func (s *Service) ValidateAutoAnswerAudio(path string) error {
-	_, _, err := s.decodeAutoAnswerAudio(strings.TrimSpace(path))
+	_, _, err := s.decodePromptAudio(strings.TrimSpace(path))
 	return err
 }
 
@@ -134,12 +134,16 @@ type audioPromptConverter interface {
 // 自动应答的播放链路只接受单声道 PCM16 WAV（8 kHz 或 16 kHz），这里顺带混单声道、
 // 归一采样率并截断到 30 秒，运行时就不必关心来源格式。
 func (s *Service) ConvertAutoAnswerAudio(sourcePath, targetPath string) error {
+	return s.convertPromptAudio(sourcePath, targetPath, autoAnswerMaxDuration)
+}
+
+func (s *Service) convertPromptAudio(sourcePath, targetPath string, maxDuration time.Duration) error {
 	converter, ok := s.promptDecoder.(audioPromptConverter)
 	if !ok {
 		return errors.New("phone: 当前音频解码器不支持格式转换")
 	}
 	return converter.ToPCM16WAVWithin(
-		s.ctx, strings.TrimSpace(sourcePath), strings.TrimSpace(targetPath), autoAnswerMaxDuration,
+		s.ctx, strings.TrimSpace(sourcePath), strings.TrimSpace(targetPath), maxDuration,
 	)
 }
 
@@ -177,7 +181,7 @@ func (s *Service) loadAutoAnswer(config AutoAnswerConfig) (autoAnswerRuntime, er
 	if runtime.audioPath == "" {
 		return autoAnswerRuntime{}, errors.New("phone: auto-answer audio file is required")
 	}
-	pcm, sampleRate, err := s.decodeAutoAnswerAudio(runtime.audioPath)
+	pcm, sampleRate, err := s.decodePromptAudio(runtime.audioPath)
 	if err != nil {
 		return autoAnswerRuntime{}, err
 	}
@@ -214,16 +218,16 @@ func cloneAutoAnswerDevices(devices map[string]AutoAnswerDeviceConfig) map[strin
 	return result
 }
 
-func (s *Service) decodeAutoAnswerAudio(path string) ([]int16, int, error) {
+func (s *Service) decodePromptAudio(path string) ([]int16, int, error) {
 	if s.promptDecoder == nil {
-		return nil, 0, errors.New("phone: auto-answer audio decoder is unavailable")
+		return nil, 0, errors.New("phone: prompt audio decoder is unavailable")
 	}
 	pcm, sampleRate, err := s.promptDecoder.DecodePCM(s.ctx, path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("phone: decode auto-answer audio: %w", err)
+		return nil, 0, fmt.Errorf("phone: decode prompt audio: %w", err)
 	}
 	if len(pcm) == 0 || (sampleRate != 8000 && sampleRate != 16000) {
-		return nil, 0, errors.New("phone: auto-answer WAV must contain mono PCM16 audio at 8 or 16 kHz")
+		return nil, 0, errors.New("phone: prompt WAV must contain mono PCM16 audio at 8 or 16 kHz")
 	}
 	return pcm, sampleRate, nil
 }

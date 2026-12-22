@@ -39,7 +39,7 @@
 
 ## MCP / AI 도우미
 
-HiDeck은 장치, 네트워크, SMS, 연락처, 전화, eSIM, MBN, 프록시, 명령, 잔액, 작업, 진단을 위한 MCP 도구 125개를 제공합니다. 기본적으로 비활성화되어 있습니다. 설정의 「MCP 接入」에서 활성화하고 전용 토큰을 만드세요. 토큰 원문은 생성할 때 한 번만 표시됩니다.
+HiDeck은 장치, 네트워크, SMS, 연락처, 전화, eSIM, MBN, 프록시, 명령, 잔액, 작업, 진단을 위한 MCP 도구 126개를 제공합니다. 기본적으로 비활성화되어 있습니다. 설정의 「MCP 接入」에서 활성화하고 전용 토큰을 만드세요. 토큰 원문은 생성할 때 한 번만 표시됩니다.
 
 Codex, Claude Code, Cursor, Gemini CLI, Hermes Agent, DeepSeek dsh, Pi Agent, Grok Build용 설정 템플릿을 제공합니다. 설정을 복사하거나 「复制给 Agent」를 통해 로컬 설정을 수정할 수 있는 Agent에 전달하세요. 실행 중인 HiDeck에 Streamable HTTP로 연결하므로 Agent 컴퓨터에 별도의 HiDeck MCP 서버를 설치할 필요가 없습니다.
 

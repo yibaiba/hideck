@@ -39,7 +39,7 @@ Protokollnotizen: [VoWiFi](../docs/vowifi-protocol-alignment.md) · [VoLTE](../d
 
 ## MCP / KI-Assistenten
 
-HiDeck bietet 125 MCP-Werkzeuge für Geräte, Netzwerke, SMS, Kontakte, Anrufe, eSIM, MBN, Proxys, Befehle, Guthaben, Aufgaben und Diagnose. Der Dienst ist standardmäßig deaktiviert. Aktivieren Sie ihn unter „MCP 接入“ in den Einstellungen und erstellen Sie ein eigenes Token. Der vollständige Tokenwert wird nur einmal angezeigt.
+HiDeck bietet 126 MCP-Werkzeuge für Geräte, Netzwerke, SMS, Kontakte, Anrufe, eSIM, MBN, Proxys, Befehle, Guthaben, Aufgaben und Diagnose. Der Dienst ist standardmäßig deaktiviert. Aktivieren Sie ihn unter „MCP 接入“ in den Einstellungen und erstellen Sie ein eigenes Token. Der vollständige Tokenwert wird nur einmal angezeigt.
 
 Konfigurationsvorlagen gibt es für Codex, Claude Code, Cursor, Gemini CLI, Hermes Agent, DeepSeek dsh, Pi Agent und Grok Build. Kopieren Sie die Konfiguration oder übergeben Sie sie mit „复制给 Agent“ an einen Agent mit Zugriff auf die lokale Konfiguration. Die Verbindung erfolgt über Streamable HTTP zur laufenden HiDeck-Instanz; ein zusätzlicher HiDeck-MCP-Server auf dem Rechner des Agents ist nicht nötig.
 

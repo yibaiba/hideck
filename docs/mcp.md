@@ -1,6 +1,6 @@
 # HiDeck MCP 接入
 
-HiDeck 通过 MCP 向 CLI 和 IDE 中的 AI 助手提供 125 个业务工具。服务默认关闭，在网页「设置 → MCP 接入」开启，使用独立令牌连接。
+HiDeck 通过 MCP 向 CLI 和 IDE 中的 AI 助手提供 126 个业务工具。服务默认关闭，在网页「设置 → MCP 接入」开启，使用独立令牌连接。
 
 ## 连接
 
@@ -58,7 +58,7 @@ SDK 保留 DNS 重绑定保护，外围使用 Go 的跨源保护。CLI 请求不
 - 结果同时提供 `structuredContent` 和 JSON 文本。一般结果为 `{"status_code": 200, "data": ...}`；真实业务错误保留状态、原因和已有业务错误码，并设置 `isError`。
 - 发送短信、外呼、切换 SIM 等写操作不会自动重试。遇到连接中断或超时，应先查询设备、短信投递或通话状态，再决定是否重新操作。
 
-全部 125 项工具均声明 `outputSchema`。普通业务结果包含 `status_code` 和 `data`，204 的 `data` 为 `null`。部分业务数据仍为通用结构，应以对应工具的 Schema 为准。识别激活码、上传 MBN、查询网页音频连接分别返回 `{activation}`、`{asset}`、`{connections}`。
+全部 126 项工具均声明 `outputSchema`。普通业务结果包含 `status_code` 和 `data`，204 的 `data` 为 `null`。部分业务数据仍为通用结构，应以对应工具的 Schema 为准。识别激活码、上传 MBN、查询网页音频连接分别返回 `{activation}`、`{asset}`、`{connections}`。
 
 Schema 同时覆盖业务失败和 `{error}` 工具错误。输出不符合契约时会明确报告错误；操作可能已经发生，应先查询真实状态，不能据此自动重试或声称已回滚。
 

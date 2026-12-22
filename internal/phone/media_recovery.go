@@ -56,6 +56,12 @@ func (s *Service) finishMediaRefresh(current *activeCall, request RefreshRequest
 		s.mu.Unlock()
 		return CallView{}, "", err
 	}
+	// The browser now owns both media and hangup.
+	if call.announcementTimer != nil {
+		call.announcementTimer.Stop()
+		call.announcementTimer = nil
+	}
+	call.announcement = nil
 	call.owner, call.lease, call.mediaID = request.Owner, media.Lease, request.MediaID
 	call.view.MediaID = request.MediaID
 	delete(s.mediaCalls, oldMediaID)
