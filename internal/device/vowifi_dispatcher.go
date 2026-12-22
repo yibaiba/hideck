@@ -51,7 +51,7 @@ func (d poolVoWiFiRuntimeDispatcher) Dispatch(ctx context.Context, e eventhost.E
 		}
 		if err == nil && !res.Suppressed {
 			// Storage, observers and the notifier below all read this event.
-			v.Time = correctSMSCTimestamp(v.DevID, receivedOn.IMSI, v.Time, time.Now())
+			v.Time = receivedOn.correctSMSCTimestamp(v.DevID, v.Time, time.Now())
 			e = v
 		}
 		if err == nil && !res.Suppressed {

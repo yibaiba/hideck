@@ -682,7 +682,7 @@ func completeATMultipart(key string, fragments []db.SMSInboundFragment) (string,
 }
 
 func (state *atSMSParts) commit(part atInboxPart, content string) (bool, *InboundSMS, error) {
-	timestamp := correctSMSCTimestamp(state.scope.DeviceID, state.scope.IMSI, part.Timestamp, time.Now())
+	timestamp := (SMSIdentity{ICCID: state.scope.ICCID, IMSI: state.scope.IMSI}).correctSMSCTimestamp(state.scope.DeviceID, part.Timestamp, time.Now())
 	result, err := db.SaveReceivedMultipartSMS(db.ReceivedMultipartSMS{
 		ICCID: state.scope.ICCID, IMSI: state.scope.IMSI,
 		Sender: part.Sender, Content: content, Timestamp: timestamp, FragmentSessionKey: part.key,
