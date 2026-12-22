@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yibaiba/hideck/internal/phone"
 	"github.com/yibaiba/hideck/pkg/logger"
 )
 
@@ -15,12 +16,8 @@ import (
 // 所以必须留足余量。
 const alsaOpenBudget = 3 * time.Second
 
-func openALSAPCMBounded(device string, budget time.Duration) (PCMPort, error) {
-	return openPCMBounded(context.Background(), func() (PCMPort, error) { return openALSAPCM(device) }, budget)
-}
-
-func openCallSoundCard(ctx context.Context, device string) (PCMPort, error) {
-	return openPCMBounded(ctx, func() (PCMPort, error) { return openALSAPCM(device) }, alsaOpenBudget)
+func openCallSoundCard(ctx context.Context, device string, format pcmFormat) (PCMPort, error) {
+	return openPCMBounded(ctx, func() (PCMPort, error) { return openALSAPCM(device, format) }, alsaOpenBudget)
 }
 
 func openPCMBounded(ctx context.Context, open func() (PCMPort, error), budget time.Duration) (PCMPort, error) {
@@ -62,6 +59,7 @@ func openPCMBounded(ctx context.Context, open func() (PCMPort, error), budget ti
 }
 
 type pcmOpenRequest struct {
+	format           pcmFormat
 	ctx              context.Context
 	deviceID, callID string
 }
@@ -92,14 +90,14 @@ func (c *Controller) acquireCallPCM(request pcmOpenRequest) (PCMPort, error) {
 	if err != nil {
 		return nil, err
 	}
-	pcm, err := c.openPCM(request.ctx, device)
+	pcm, err := c.openPCM(request.ctx, device, request.format)
 	if err != nil {
 		return nil, fmt.Errorf("volte: open sound card %s: %w", device, err)
 	}
 	return pcm, nil
 }
 
-func (c *Controller) callPCM(deviceID string) PCMPort {
+func (c *Controller) callPCM(ctx context.Context, deviceID string) PCMPort {
 	if c == nil || c.host == nil {
 		return nullPCM{}
 	}
@@ -118,7 +116,11 @@ func (c *Controller) callPCM(deviceID string) PCMPort {
 		logger.Info("VoLTE 无模组声卡，本次通话无音频", "device", deviceID)
 		return nullPCM{}
 	}
-	pcm, err := openALSAPCMBounded(dev, alsaOpenBudget)
+	var format pcmFormat
+	if phone.NativeWidebandRequested(ctx) {
+		format = c.usbFormat(dev)
+	}
+	pcm, err := c.openPCM(ctx, dev, format)
 	if err != nil {
 		c.markALSAUnavailable(deviceID)
 		logger.Warn("VoLTE 打开模组声卡失败，本次通话无音频，后续不再打开",

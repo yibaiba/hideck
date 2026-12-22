@@ -104,13 +104,22 @@ func buildICEServers(urls []string) []webrtc.ICEServer {
 }
 
 func (s *Service) CreateMedia(ctx context.Context, owner, offer, accessHost string) (MediaAnswer, error) {
-	if strings.TrimSpace(owner) == "" {
+	return s.CreateBrowserMedia(ctx, MediaRequest{Owner: owner, AccessHost: accessHost, BrowserOffer: BrowserOffer{SDP: offer}})
+}
+
+type MediaRequest struct {
+	Owner, AccessHost string
+	BrowserOffer
+}
+
+func (s *Service) CreateBrowserMedia(ctx context.Context, req MediaRequest) (MediaAnswer, error) {
+	if strings.TrimSpace(req.Owner) == "" {
 		return MediaAnswer{}, errors.New("phone: authenticated owner is required")
 	}
-	if strings.TrimSpace(offer) == "" {
+	if strings.TrimSpace(req.SDP) == "" {
 		return MediaAnswer{}, errors.New("phone: WebRTC SDP offer is required")
 	}
-	return s.media.Create(ctx, owner, offer, accessHost)
+	return s.media.createBrowser(ctx, req)
 }
 
 func (s *Service) CancelMedia(owner, mediaID, lease string) error {

@@ -16,6 +16,7 @@ import {
   Play24Regular,
   Speaker224Regular
 } from '@vicons/fluent'
+import PhoneAudioSettings from '../components/phone/PhoneAudioSettings.vue'
 import PageHeader from '../components/PageHeader.vue'
 import { t } from '../i18n'
 import PhoneCallHistory from '../components/PhoneCallHistory.vue'
@@ -469,6 +470,7 @@ async function sendDTMF(digit: string) {
   <div class="app-page phone-page">
     <PageHeader :title="t('phone.title')" :subtitle="t('phone.subtitle')">
       <template #actions>
+        <PhoneAudioSettings />
         <PhoneMcpConnection />
         <span class="media-state" :class="`is-${phone.mediaState}`">
           <span aria-hidden="true" />{{ phone.mediaReady

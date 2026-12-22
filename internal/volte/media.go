@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/yibaiba/hideck/internal/phone"
 )
 
 type callMedia struct {
@@ -19,20 +21,35 @@ type callMedia struct {
 }
 
 func (c *Controller) startIncomingMedia(deviceID, callID string) (*callMedia, error) {
-	pcm := newDeferredPCM(func(ctx context.Context) (PCMPort, error) {
-		return c.acquireCallPCM(pcmOpenRequest{ctx: ctx, deviceID: deviceID, callID: callID})
+	pcm := newDeferredPCM(func(ctx context.Context, format pcmFormat) (PCMPort, error) {
+		return c.acquireCallPCM(pcmOpenRequest{ctx: ctx, format: format, deviceID: deviceID, callID: callID})
 	})
+	if c.host != nil && c.usbFormat != nil {
+		pcm.format = c.usbFormat(strings.TrimSpace(c.host.AudioDevice(deviceID)))
+	}
 	media, err := startCallMedia("", pcm, false)
 	if err != nil {
 		return nil, err
 	}
 	media.deferred = pcm
+	media.sdp = pcm.format.incomingOffer(media.conn.LocalAddr().(*net.UDPAddr).Port)
 	return media, nil
 }
 
-func (m *callMedia) activate(ctx context.Context) error {
+func (m *callMedia) currentSDP() string {
+	if m.deferred == nil || !m.deferred.active() {
+		return m.sdp
+	}
+	return m.deferred.pcmFormat().offer(m.conn.LocalAddr().(*net.UDPAddr).Port)
+}
+
+func (m *callMedia) activate(ctx context.Context, sdp string) error {
 	if m.deferred != nil {
-		return m.deferred.activate(ctx)
+		rate, err := phone.NativeAudioRate(sdp)
+		if err != nil {
+			return err
+		}
+		return m.deferred.activate(ctx, pcmFormat{wide: rate != pcmuClockRate})
 	}
 	return nil
 }
@@ -42,10 +59,7 @@ func (m *callMedia) active() bool {
 }
 
 func pcmuOfferSDP(port int) string {
-	return fmt.Sprintf(
-		"v=0\r\no=hideck 0 0 IN IP4 127.0.0.1\r\ns=HiDeck VoLTE\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio %d RTP/AVP 0 101\r\na=rtpmap:0 PCMU/8000\r\na=rtpmap:101 telephone-event/8000\r\na=fmtp:101 0-15\r\na=ptime:20\r\na=sendrecv\r\n",
-		port,
-	)
+	return (pcmFormat{}).offer(port)
 }
 
 func rtpPortFromSDP(sdp string) (int, error) {
@@ -77,7 +91,7 @@ func (nullPCM) Close() error             { return nil }
 func startCallMedia(browserSDP string, pcm PCMPort, listenOnly bool) (*callMedia, error) {
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
-		return nil, fmt.Errorf("volte: listen PCMU: %w", err)
+		return nil, fmt.Errorf("volte: listen RTP: %w", err)
 	}
 	port := conn.LocalAddr().(*net.UDPAddr).Port
 	var remote net.Addr
@@ -91,7 +105,7 @@ func startCallMedia(browserSDP string, pcm PCMPort, listenOnly bool) (*callMedia
 		listenOnly = true
 	}
 	bridge := NewPCMBridge(conn, remote, pcm, listenOnly)
-	return &callMedia{bridge: bridge, conn: conn, sdp: pcmuOfferSDP(port), pcm: pcm}, nil
+	return &callMedia{bridge: bridge, conn: conn, sdp: formatForPCM(pcm).offer(port), pcm: pcm}, nil
 }
 
 func (m *callMedia) Close() error {

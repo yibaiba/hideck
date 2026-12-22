@@ -49,6 +49,12 @@ func TestPhoneRoutesEnforceAuthenticationAndControlLease(t *testing.T) {
 	token := testSessionToken(t, "secret", time.Now().Add(time.Hour))
 	offer, closePeer := browserPhoneOffer(t)
 	defer closePeer()
+	invalidGain := performPhoneRequest(router, http.MethodPost, "/api/phone/media", token, "", map[string]any{
+		"sdp": offer, "audio": map[string]int{"mic_gain_db": 13},
+	})
+	if invalidGain.Code != http.StatusBadRequest || !strings.Contains(invalidGain.Body.String(), "gain") {
+		t.Fatalf("gain status=%d body=%s", invalidGain.Code, invalidGain.Body.String())
+	}
 	mediaResponse := performPhoneRequest(router, http.MethodPost, "/api/phone/media", token, "", map[string]string{"sdp": offer})
 	if mediaResponse.Code != http.StatusCreated {
 		t.Fatalf("media status=%d body=%s", mediaResponse.Code, mediaResponse.Body.String())
@@ -92,8 +98,8 @@ func TestPhoneRoutesEnforceAuthenticationAndControlLease(t *testing.T) {
 
 	releaseOffer, closeReleasePeer := browserPhoneOffer(t)
 	defer closeReleasePeer()
-	releaseResponse := performPhoneRequest(router, http.MethodPost, "/api/phone/media", token, "", map[string]string{"sdp": releaseOffer})
-	if releaseResponse.Code != http.StatusCreated {
+	releaseResponse := performPhoneRequest(router, http.MethodPost, "/api/phone/media", token, "", map[string]any{"sdp": releaseOffer, "audio": map[string]any{"wideband": true, "speaker_gain_db": -6}})
+	if releaseResponse.Code != http.StatusCreated || !strings.Contains(strings.ToLower(releaseResponse.Body.String()), "opus/48000/2") {
 		t.Fatalf("release media status=%d body=%s", releaseResponse.Code, releaseResponse.Body.String())
 	}
 	var disposable struct {

@@ -101,6 +101,7 @@ declare module 'vue' {
     NotificationQrConnect: typeof import('./components/settings/NotificationQrConnect.vue')['default']
     OperatorSelectionDialog: typeof import('./components/OperatorSelectionDialog.vue')['default']
     PageHeader: typeof import('./components/PageHeader.vue')['default']
+    PhoneAudioSettings: typeof import('./components/phone/PhoneAudioSettings.vue')['default']
     PhoneCallBar: typeof import('./components/PhoneCallBar.vue')['default']
     PhoneCallHistory: typeof import('./components/PhoneCallHistory.vue')['default']
     PhoneContactsDrawer: typeof import('./components/PhoneContactsDrawer.vue')['default']

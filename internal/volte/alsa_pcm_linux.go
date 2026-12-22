@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,7 @@ type alsaStream struct {
 }
 
 type alsaPCM struct {
+	format      pcmFormat
 	device      string
 	play        alsaStream
 	capt        alsaStream
@@ -47,29 +49,33 @@ type alsaPCM struct {
 	unrecovered atomic.Uint64
 }
 
-func openALSAPCM(device string) (PCMPort, error) {
+func (p *alsaPCM) pcmFormat() pcmFormat { return p.format }
+
+func openALSAPCM(device string, format pcmFormat) (PCMPort, error) {
 	card, pcmDev, err := parseALSADevice(device)
 	if err != nil {
 		return nil, err
 	}
 	// 先激活再打开正式流：模组冷启动（重启/USB 重新枚举）后 USB 等时端点
 	// 停在 idle，此时直接实时写会从第二帧起全部 -EPIPE，上行全程静默。
-	if err := activatePlaybackEndpoint(device); err != nil {
+
+	if err := activatePlaybackEndpoint(device, format); err != nil {
 		return nil, fmt.Errorf("volte: activate playback endpoint: %w", err)
 	}
-	play, err := openALSAStream(fmt.Sprintf("/dev/snd/pcmC%dD%dp", card, pcmDev), true)
+	play, err := openALSAStream(fmt.Sprintf("/dev/snd/pcmC%dD%dp", card, pcmDev), true, format)
 	if err != nil {
 		return nil, err
 	}
-	capt, err := openALSAStream(fmt.Sprintf("/dev/snd/pcmC%dD%dc", card, pcmDev), false)
+	capt, err := openALSAStream(fmt.Sprintf("/dev/snd/pcmC%dD%dc", card, pcmDev), false, format)
 	if err != nil {
 		_ = play.close()
 		return nil, err
 	}
-	return &alsaPCM{device: device, play: play, capt: capt}, nil
+	logger.Info("VoLTE USB 声卡已打开", "device", device, "sample_rate", format.rate())
+	return &alsaPCM{format: format, device: device, play: play, capt: capt}, nil
 }
 
-func openALSAStream(path string, playback bool) (alsaStream, error) {
+func openALSAStream(path string, playback bool, format pcmFormat) (alsaStream, error) {
 	flag := unix.O_RDONLY
 	if playback {
 		flag = unix.O_WRONLY
@@ -78,21 +84,21 @@ func openALSAStream(path string, playback bool) (alsaStream, error) {
 	if err != nil {
 		return alsaStream{}, fmt.Errorf("volte: open %s: %w", path, err)
 	}
-	if err := configureALSA(f); err != nil {
+	if err := configureALSA(f, format); err != nil {
 		_ = f.Close()
 		return alsaStream{}, fmt.Errorf("volte: configure %s: %w", path, err)
 	}
 	return alsaStream{f: f}, nil
 }
 
-func configureALSA(f *os.File) error {
+func configureALSA(f *os.File, format pcmFormat) error {
 	params := newALSAHWParams()
 	constrainALSAMask(&params, alsaParamAccess, alsaAccessRWInter)
 	constrainALSAMask(&params, alsaParamFormat, alsaFormatS16LE)
 	constrainALSAInterval(&params, alsaParamChannels, 1)
-	constrainALSAInterval(&params, alsaParamRate, uint32(pcmuClockRate))
-	constrainALSAInterval(&params, alsaParamPeriodSz, uint32(pcmuFrameSamples))
-	constrainALSAInterval(&params, alsaParamBufferSz, uint32(pcmuFrameSamples*alsaPlayBufferFrames))
+	constrainALSAInterval(&params, alsaParamRate, uint32(format.rate()))
+	constrainALSAInterval(&params, alsaParamPeriodSz, uint32(format.samples()))
+	constrainALSAInterval(&params, alsaParamBufferSz, uint32(format.samples()*alsaPlayBufferFrames))
 	if err := ioctl(f, alsaIoctlHWRefine, unsafe.Pointer(&params[0])); err != nil {
 		return err
 	}
@@ -134,7 +140,7 @@ const alsaPlayWarmupAttempts = 2
 // 剩首帧一次）。差别在 aplay 还会设置 sw_params（start_threshold 等）并在
 // 退出时 hw_free —— 这些细节不值得在业务代码里对着内核协议猜，直接复用
 // 模组直拨路线已经在用的那条命令。
-func activatePlaybackEndpoint(device string) error {
+func activatePlaybackEndpoint(device string, format pcmFormat) error {
 	aplay, err := exec.LookPath("aplay")
 	if err != nil {
 		return errors.New("未找到 aplay，无法激活 VoLTE 声卡端点")
@@ -143,7 +149,7 @@ func activatePlaybackEndpoint(device string) error {
 	var lastErr error
 	var lastOut string
 	for attempt := 1; attempt <= alsaPlayWarmupAttempts; attempt++ {
-		err, out := runPlaybackWarmup(aplay, device)
+		err, out := runPlaybackWarmup(aplay, device, format)
 		if err == nil {
 			logger.Info("VoLTE 声卡端点已激活", "device", device,
 				"attempt", attempt, "ms", time.Since(start).Milliseconds())
@@ -158,12 +164,12 @@ func activatePlaybackEndpoint(device string) error {
 	return fmt.Errorf("端点激活失败: %w (output: %s)", lastErr, lastOut)
 }
 
-func runPlaybackWarmup(aplay, device string) (error, string) {
+func runPlaybackWarmup(aplay, device string, format pcmFormat) (error, string) {
 	ctx, cancel := context.WithTimeout(context.Background(), alsaPlayWarmupTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, aplay, "-D", device, "-f", "S16_LE",
-		"-r", "8000", "-c", "1", "-q")
-	cmd.Stdin = bytes.NewReader(make([]byte, pcmuFrameSamples*2*alsaPlayWarmupFrames))
+		"-r", strconv.Itoa(format.rate()), "-c", "1", "-q")
+	cmd.Stdin = bytes.NewReader(make([]byte, format.samples()*2*alsaPlayWarmupFrames))
 	out, err := cmd.CombinedOutput()
 	return err, strings.TrimSpace(string(out))
 }
@@ -173,12 +179,12 @@ func (p *alsaPCM) ReadFrame() ([]int16, error) {
 	if capt == nil {
 		return nil, fmt.Errorf("volte: capture closed")
 	}
-	buf := make([]byte, pcmuFrameSamples*2)
+	buf := make([]byte, p.format.samples()*2)
 	if _, err := capt.Read(buf); err != nil {
 		return nil, err
 	}
-	out := make([]int16, pcmuFrameSamples)
-	for i := 0; i < pcmuFrameSamples; i++ {
+	out := make([]int16, p.format.samples())
+	for i := 0; i < p.format.samples(); i++ {
 		out[i] = int16(buf[i*2]) | int16(buf[i*2+1])<<8
 	}
 	return out, nil
@@ -189,10 +195,10 @@ func (p *alsaPCM) WriteFrame(samples []int16) error {
 	if play == nil {
 		return nil
 	}
-	buf := make([]byte, pcmuFrameSamples*2)
+	buf := make([]byte, p.format.samples()*2)
 	n := len(samples)
-	if n > pcmuFrameSamples {
-		n = pcmuFrameSamples
+	if n > p.format.samples() {
+		n = p.format.samples()
 	}
 	for i := 0; i < n; i++ {
 		v := samples[i]
@@ -229,7 +235,7 @@ func (p *alsaPCM) WriteFrame(samples []int16) error {
 		// 补一帧静音，避免恢复瞬间缓冲仍空、下一帧再次欠载。
 		// 注意：这里只算"恢复动作发起成功"，recovered 统一由下面重写
 		// 成功时计数，否则一次恢复会被算成两次。
-		if _, perr := play.Write(make([]byte, pcmuFrameSamples*2)); perr != nil {
+		if _, perr := play.Write(make([]byte, p.format.samples()*2)); perr != nil {
 			p.unrecovered.Add(1)
 			return alsaRecoveryError("silence write", perr, err)
 		}

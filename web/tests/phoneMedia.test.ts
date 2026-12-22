@@ -8,9 +8,11 @@ import {
   type PhoneMediaState
 } from '../src/services/phone-media'
 import { phoneService } from '../src/services/phone'
+import { defaultPhoneAudio, readPhoneAudio, savePhoneAudio, supportsOpus, type PhoneAudio, type RelayAudio } from '../src/services/phone-audio'
 import { api } from '../src/stores/auth'
 
 const PCMU_OFFER = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=rtpmap:0 PCMU/8000\r\n'
+const OPUS_OFFER = 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 109\r\na=rtpmap:109 opus/48000/2\r\n'
 const RECVONLY_PCMU_OFFER = `${PCMU_OFFER}a=recvonly\r\n`
 
 type FakeTrack = MediaStreamTrack & { stopped: boolean }
@@ -34,7 +36,11 @@ function mediaFixture(secure = true, connectAutomatically = true, releaseError: 
   const requestedOffers: string[] = []
   const releasedMedia: Array<{ mediaId: string; lease: string }> = []
   const microphoneStoppedAtMediaCreation: boolean[] = []
+  let settings: PhoneAudio = { ...defaultPhoneAudio }
+  let audioOptions: RelayAudio | undefined
+  let offer = PCMU_OFFER
   const dependencies: PhoneMediaDependencies = {
+    audioSettings: () => settings,
     secureContext: () => secure,
     getUserMedia: async (constraints) => {
       requestedConstraints = constraints
@@ -42,16 +48,18 @@ function mediaFixture(secure = true, connectAutomatically = true, releaseError: 
     },
     createPeer: () => {
       const peer = new FakePeer()
+      peer.offer = offer
       peer.connectAutomatically = connectAutomatically
       peers.push(peer)
       return peer as unknown as RTCPeerConnection
     },
     createAudio: () => ({ autoplay: false, srcObject: null, play: async () => {} }) as unknown as HTMLAudioElement,
-    createMedia: async (sdp) => {
+    createMedia: async (sdp, audio) => {
+      audioOptions = audio
       requestedOffers.push(sdp)
       microphoneStoppedAtMediaCreation.push(track.stopped)
       const suffix = requestedOffers.length
-      return { media_id: `media-${suffix}`, lease: `lease-${suffix}`, sdp: PCMU_OFFER }
+      return { media_id: `media-${suffix}`, lease: `lease-${suffix}`, sdp: offer }
     },
     releaseMedia: async (mediaId, lease) => {
       releasedMedia.push({ mediaId, lease })
@@ -70,6 +78,8 @@ function mediaFixture(secure = true, connectAutomatically = true, releaseError: 
     track,
     peers,
     timers,
+    setAudio: (audio: PhoneAudio, nextOffer = PCMU_OFFER) => { settings = audio; offer = nextOffer },
+    audioOptions: () => audioOptions,
     constraints: () => requestedConstraints,
     offers: () => requestedOffers,
     releasedMedia: () => releasedMedia,
@@ -141,6 +151,7 @@ class FakePeer extends EventTarget {
   remoteDescription: RTCSessionDescription | null = null
   closed = false
   connectAutomatically = true
+  offer = PCMU_OFFER
   transceiverDirection = ''
   private readonly transceiver = { sender: {}, setCodecPreferences: () => {} } as unknown as RTCRtpTransceiver
 
@@ -151,7 +162,7 @@ class FakePeer extends EventTarget {
   }
   getTransceivers() { return [this.transceiver] }
   async createOffer() {
-    const sdp = this.transceiverDirection === 'recvonly' ? RECVONLY_PCMU_OFFER : PCMU_OFFER
+    const sdp = this.transceiverDirection === 'recvonly' ? RECVONLY_PCMU_OFFER : this.offer
     return { type: 'offer', sdp } as RTCSessionDescriptionInit
   }
   async setLocalDescription(description: RTCLocalSessionDescriptionInit) {
@@ -240,4 +251,42 @@ test('server media cleanup uses a bounded request', async () => {
     timeout: 5_000,
     lease: 'lease-1'
   })
+})
+
+test('phone audio preferences persist independently and reject invalid gains', () => {
+  let raw: string | null = null
+  const storage = { getItem: () => raw, setItem: (_key: string, value: string) => { raw = value } }
+  assert.deepEqual(readPhoneAudio(storage), defaultPhoneAudio)
+  const custom = { ...defaultPhoneAudio, micGainDB: 12, speakerGainDB: -12, autoGainControl: false }
+  savePhoneAudio(storage, custom)
+  assert.deepEqual(readPhoneAudio(storage), custom)
+  assert.throws(() => savePhoneAudio(storage, { ...custom, speakerGainDB: -13 }))
+  raw = JSON.stringify({ ...custom, micGainDB: 1.5 })
+  assert.throws(() => readPhoneAudio(storage))
+  raw = '{'
+  assert.throws(() => readPhoneAudio(storage))
+})
+
+test('Opus sends independent gains to the relay and processing preferences to the microphone', async () => {
+  const fixture = mediaFixture()
+  fixture.setAudio({
+    ...defaultPhoneAudio, wideband: true, micGainDB: 4, speakerGainDB: -6,
+    echoCancellation: false, autoGainControl: false
+  }, OPUS_OFFER)
+  await fixture.controller.prepare()
+  assert.deepEqual(fixture.offers(), [OPUS_OFFER])
+  assert.deepEqual(fixture.audioOptions(), { wideband: true, mic_gain_db: 4, speaker_gain_db: -6 })
+  assert.deepEqual(fixture.constraints()?.audio, {
+    channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: false
+  })
+  fixture.controller.close()
+})
+
+test('missing Opus reports an actionable error and releases the microphone', async () => {
+  assert.equal(supportsOpus('a=rtpmap:109 opus/16000/2'), false)
+  const fixture = mediaFixture()
+  fixture.setAudio({ ...defaultPhoneAudio, wideband: true })
+  await assert.rejects(fixture.controller.prepare(), /Opus/)
+  assert.equal(fixture.track.stopped, true)
+  assert.deepEqual(fixture.offers(), [])
 })

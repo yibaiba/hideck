@@ -46,7 +46,7 @@ func (c *Controller) AnswerIncomingCall(ctx context.Context, request voicehost.A
 	}
 	answer := voicehost.AnswerResult{CallID: request.CallID, State: "connected"}
 	if media != nil {
-		answer.OfferSDP = media.sdp
+		answer.OfferSDP = media.currentSDP()
 	}
 	return answer, nil
 }

@@ -282,6 +282,24 @@ export const zhCN = {
       connectFailed: '电话事件流连接失败',
       connectFailedHttp: '电话事件流连接失败（HTTP {status}）'
     },
+    audio: {
+      title: '通话音质',
+      wideband: '优先宽带语音',
+      opus: '浏览器使用 Opus，支持 16 kHz 语音。实际音质取决于网络和模组，只有 8 kHz 的声卡仍为窄带。',
+      pcmu: '浏览器使用 PCMU（8 kHz），保持原有通话模式。',
+      echoCancellation: '回声消除',
+      noiseSuppression: '降噪',
+      autoGainControl: '麦克风自动增益',
+      micGainDB: '麦克风增益（对方听到）',
+      speakerGainDB: '听筒增益（自己听到）',
+      hint: '设置保存在当前浏览器，下次连接听筒时生效。麦克风处理取决于浏览器支持，增益过高可能造成失真。',
+      invalid: '无法读取音质设置，请恢复默认后保存。',
+      noOpus: '浏览器未提供 Opus，请在通话音质中关闭优先宽带语音。',
+      saveError: '音质设置保存失败，请检查浏览器存储权限。',
+      saved: '音质设置已保存，下次连接听筒时生效',
+      reset: '恢复默认',
+      save: '保存'
+    },
     media: {
       httpsRequired: '浏览器未处于受信任的 HTTPS 安全上下文，无法启用麦克风',
       noTrack: '浏览器没有返回可用的麦克风音轨',
@@ -608,6 +626,24 @@ export const en: typeof zhCN = {
       closed: 'Phone event stream closed',
       connectFailed: 'Could not connect to the phone event stream',
       connectFailedHttp: 'Could not connect to the phone event stream (HTTP {status})'
+    },
+    audio: {
+      title: 'Call audio',
+      wideband: 'Prefer wideband speech',
+      opus: 'Opus supports 16 kHz speech. Quality depends on the modem and network. An 8 kHz audio device remains narrowband.',
+      pcmu: 'Use the original PCMU (8 kHz) browser audio path.',
+      echoCancellation: 'Echo cancellation',
+      noiseSuppression: 'Noise suppression',
+      autoGainControl: 'Automatic microphone gain',
+      micGainDB: 'Microphone gain (what they hear)',
+      speakerGainDB: 'Speaker gain (what you hear)',
+      hint: 'Saved in this browser for the next audio connection. Microphone processing depends on browser support. High gain can cause distortion.',
+      invalid: 'Cannot read audio settings. Restore defaults and save.',
+      noOpus: 'This browser did not offer Opus. Turn off wideband in Call audio.',
+      saveError: 'Cannot save audio settings. Check browser storage permissions.',
+      saved: 'Saved for the next audio connection',
+      reset: 'Restore defaults',
+      save: 'Save'
     },
     media: {
       httpsRequired: 'The microphone cannot be enabled without a trusted HTTPS connection',

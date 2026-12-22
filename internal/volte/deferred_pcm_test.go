@@ -9,7 +9,7 @@ import (
 )
 
 func TestDeferredPCMWaitsForAClaimAndCloseUnblocksReaders(t *testing.T) {
-	pcm := newDeferredPCM(func(context.Context) (PCMPort, error) {
+	pcm := newDeferredPCM(func(context.Context, pcmFormat) (PCMPort, error) {
 		t.Error("unclaimed sound card was opened")
 		return nil, errors.New("unexpected open")
 	})
@@ -36,13 +36,13 @@ func TestDeferredPCMWaitsForAClaimAndCloseUnblocksReaders(t *testing.T) {
 func TestDeferredPCMClosesASoundCardThatOpensAfterRetirement(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	port := &rebindPCM{written: make(chan []int16, 1), closed: make(chan struct{})}
-	pcm := newDeferredPCM(func(context.Context) (PCMPort, error) {
+	pcm := newDeferredPCM(func(context.Context, pcmFormat) (PCMPort, error) {
 		close(entered)
 		<-release
 		return port, nil
 	})
 	activated := make(chan error, 1)
-	go func() { activated <- pcm.activate(context.Background()) }()
+	go func() { activated <- pcm.activate(context.Background(), pcmFormat{}) }()
 	<-entered
 	if err := pcm.Close(); err != nil {
 		t.Fatal(err)

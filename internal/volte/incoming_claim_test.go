@@ -50,7 +50,7 @@ func TestIncomingMediaClaimOpensOnceAndKeepsTheOffer(t *testing.T) {
 	request.SDP = rebindSDP(remote)
 	pcm := &rebindPCM{written: make(chan []int16, 128), closed: make(chan struct{})}
 	var opens atomic.Int32
-	controller.openPCM = func(context.Context, string) (PCMPort, error) { opens.Add(1); return pcm, nil }
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) { opens.Add(1); return pcm, nil }
 	before := controller.media.get(request.CallID).sdp
 	answer, err := controller.AnswerIncomingCall(context.Background(), request)
 	if err != nil || answer.OfferSDP != before || opens.Load() != 1 || host.answers.Load() != 1 {
@@ -75,7 +75,7 @@ func TestIncomingMediaBusyFailureDoesNotAnswerOrDisableFutureAudio(t *testing.T)
 	remote := rebindUDP(t)
 	request.SDP = rebindSDP(remote)
 	failure := errors.New("sound card is busy")
-	controller.openPCM = func(context.Context, string) (PCMPort, error) { return nil, failure }
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) { return nil, failure }
 	if _, err := controller.AnswerIncomingCall(context.Background(), request); !errors.Is(err, failure) {
 		t.Fatalf("sound card failure was hidden: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestIncomingMediaBusyFailureDoesNotAnswerOrDisableFutureAudio(t *testing.T)
 		t.Fatal("unopened PCM emitted synthetic audio")
 	}
 	pcm := &rebindPCM{written: make(chan []int16, 128), closed: make(chan struct{})}
-	controller.openPCM = func(context.Context, string) (PCMPort, error) { return pcm, nil }
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) { return pcm, nil }
 	if _, err := controller.AnswerIncomingCall(context.Background(), request); err != nil {
 		t.Fatalf("explicit answer retry did not acquire the available card: %v", err)
 	}
@@ -98,7 +98,7 @@ func TestIncomingAnswerFailureReleasesOnlyItsMedia(t *testing.T) {
 	controller, host, request := incomingClaimFixture(t)
 	request.SDP = rebindSDP(rebindUDP(t))
 	pcm := &rebindPCM{written: make(chan []int16, 128), closed: make(chan struct{})}
-	controller.openPCM = func(context.Context, string) (PCMPort, error) { return pcm, nil }
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) { return pcm, nil }
 	host.failure = errors.New("QMI answer rejected")
 	if _, err := controller.AnswerIncomingCall(context.Background(), request); !errors.Is(err, host.failure) {
 		t.Fatalf("modem error was hidden: %v", err)
@@ -113,7 +113,7 @@ func TestIncomingAnswerFailureReleasesOnlyItsMedia(t *testing.T) {
 	}
 	host.failure = nil
 	nextPCM := &rebindPCM{written: make(chan []int16, 128), closed: make(chan struct{})}
-	controller.openPCM = func(context.Context, string) (PCMPort, error) { return nextPCM, nil }
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) { return nextPCM, nil }
 	answer, err := controller.AnswerIncomingCall(context.Background(), request)
 	if err != nil || answer.OfferSDP == "" {
 		t.Fatalf("answer retry did not return its recreated endpoint: %+v %v", answer, err)
@@ -124,7 +124,7 @@ func TestIncomingMediaRejectsBadSDPAndCanceledAnswerBeforeOpening(t *testing.T) 
 	for _, scenario := range []string{"SDP", "canceled"} {
 		t.Run(scenario, func(t *testing.T) {
 			controller, host, request := incomingClaimFixture(t)
-			controller.openPCM = func(context.Context, string) (PCMPort, error) {
+			controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) {
 				t.Error("invalid request opened sound card")
 				return nil, errors.New("unexpected open")
 			}
@@ -146,7 +146,7 @@ func TestIncomingMediaRetirementCancelsAnOpeningSoundCard(t *testing.T) {
 	controller, host, request := incomingClaimFixture(t)
 	request.SDP = rebindSDP(rebindUDP(t))
 	entered := make(chan struct{})
-	controller.openPCM = func(ctx context.Context, _ string) (PCMPort, error) {
+	controller.openPCM = func(ctx context.Context, _ string, _ pcmFormat) (PCMPort, error) {
 		close(entered)
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -187,7 +187,7 @@ func TestRetiredIncomingCallCannotPrepareAudioOnAReplacementSession(t *testing.T
 		t.Fatal(err)
 	}
 	before := countFakeCommands(host.FakeModem, qpcmvCommand)
-	controller.openPCM = func(context.Context, string) (PCMPort, error) {
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) {
 		t.Error("retired call opened replacement session's sound card")
 		return nil, errors.New("unexpected open")
 	}

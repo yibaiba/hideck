@@ -24,6 +24,10 @@ func rtpPCMUPayload(raw []byte) ([]byte, bool) {
 }
 
 func parsePCMURTP(raw []byte) (*rtp.Packet, bool) {
+	return (pcmFormat{}).parseRTP(raw)
+}
+
+func (f pcmFormat) parseRTP(raw []byte) (*rtp.Packet, bool) {
 	// Pion keeps Payload slices backed by its input. Buffered packets must own
 	// immutable storage because the UDP reader reuses its receive buffer.
 	owned := append([]byte(nil), raw...)
@@ -31,7 +35,10 @@ func parsePCMURTP(raw []byte) (*rtp.Packet, bool) {
 	if err := packet.Unmarshal(owned); err != nil {
 		return nil, false
 	}
-	if packet.Version != 2 || packet.PayloadType != pcmuPayloadType || len(packet.Payload) == 0 {
+	if packet.Version != 2 || packet.PayloadType != f.payloadType() || len(packet.Payload) == 0 {
+		return nil, false
+	}
+	if f.wide && len(packet.Payload) != f.samples()*2 {
 		return nil, false
 	}
 	if firstPacketOnce.CompareAndSwap(false, true) {
@@ -42,9 +49,13 @@ func parsePCMURTP(raw []byte) (*rtp.Packet, bool) {
 }
 
 func encodePCMURTP(sequence uint16, timestamp uint32, payload []byte) []byte {
+	return (pcmFormat{}).encodeRTP(sequence, timestamp, payload)
+}
+
+func (f pcmFormat) encodeRTP(sequence uint16, timestamp uint32, payload []byte) []byte {
 	packet := make([]byte, 12+len(payload))
 	packet[0] = 0x80
-	packet[1] = pcmuPayloadType
+	packet[1] = f.payloadType()
 	binary.BigEndian.PutUint16(packet[2:], sequence)
 	binary.BigEndian.PutUint32(packet[4:], timestamp)
 	binary.BigEndian.PutUint32(packet[8:], 0x48444543)

@@ -18,7 +18,8 @@ type Controller struct {
 	provision      *Provisioner
 	audio          *AudioRuntime
 	media          mediaTable
-	openPCM        func(context.Context, string) (PCMPort, error)
+	openPCM        func(context.Context, string, pcmFormat) (PCMPort, error)
+	usbFormat      func(string) pcmFormat
 	lteWait        time.Duration
 	imsWait        time.Duration
 	mu             sync.Mutex
@@ -84,7 +85,7 @@ func NewController(host Host) *Controller {
 }
 
 func NewControllerWithBackup(host Host, backupDir string) *Controller {
-	c := &Controller{host: host, openPCM: openCallSoundCard, sess: make(map[string]*session), locks: make(map[string]*sync.Mutex)}
+	c := &Controller{host: host, openPCM: openCallSoundCard, usbFormat: readUSBFormat, sess: make(map[string]*session), locks: make(map[string]*sync.Mutex)}
 	c.provision = NewProvisioner(host, &FileStore{Dir: backupDir})
 	return c
 }

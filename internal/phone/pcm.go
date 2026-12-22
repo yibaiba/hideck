@@ -2,6 +2,8 @@ package phone
 
 import (
 	"fmt"
+	"math"
+
 	"github.com/yibaiba/hideck/pkg/g711"
 )
 
@@ -50,10 +52,68 @@ func upsamplePCM(pcm []int16) []int16 {
 	return result
 }
 
-func downsamplePCM(pcm []int16) []int16 {
-	result := make([]int16, len(pcm)/2)
-	for index := range result {
-		result[index] = int16((int(pcm[index*2]) + int(pcm[index*2+1])) / 2)
+// 81-tap Blackman-windowed sinc. At 16 kHz the 2.5 ms group delay keeps
+// speech up to 3.4 kHz while rejecting frequencies above the new Nyquist limit.
+const (
+	lowpassTaps = 81
+	cutoffHz    = 3600
+)
+
+var lowpassKernel = makeLowpassKernel()
+
+func makeLowpassKernel() [lowpassTaps]float64 {
+	var kernel [lowpassTaps]float64
+	const midpoint = (lowpassTaps - 1) / 2
+	const bandwidth = 2.0 * cutoffHz / wideRate
+	var sum float64
+	for i := range kernel {
+		x := math.Pi * float64(i-midpoint)
+		sinc := bandwidth
+		if x != 0 {
+			sinc = math.Sin(bandwidth*x) / x
+		}
+		phase := math.Pi * float64(i) / midpoint
+		window := 0.42 - 0.5*math.Cos(phase) + 0.08*math.Cos(2*phase)
+		kernel[i] = sinc * window
+		sum += kernel[i]
 	}
+	for i := range kernel {
+		kernel[i] /= sum
+	}
+	return kernel
+}
+
+// Each direction owns its filter history. Reuse it across packet boundaries.
+type halfRateFilter struct {
+	history [lowpassTaps - 1]int16
+	started bool
+}
+
+func (f *halfRateFilter) process(pcm []int16) []int16 {
+	if len(pcm) == 0 {
+		return nil
+	}
+	if !f.started {
+		for i := range f.history {
+			f.history[i] = pcm[0]
+		}
+		f.started = true
+	}
+	data := append(f.history[:], pcm...)
+	result := make([]int16, len(pcm)/2)
+	for i := range result {
+		window := data[2*i : 2*i+lowpassTaps]
+		sum := 0.0
+		for j, c := range lowpassKernel {
+			sum += float64(window[j]) * c
+		}
+		result[i] = int16(max(math.MinInt16, min(math.MaxInt16, math.Round(sum))))
+	}
+	copy(f.history[:], data[len(pcm):])
 	return result
+}
+
+func downsamplePCM(pcm []int16) []int16 {
+	var f halfRateFilter
+	return f.process(pcm)
 }

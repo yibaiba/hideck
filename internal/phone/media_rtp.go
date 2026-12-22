@@ -18,6 +18,7 @@ const (
 )
 
 func (s *MediaSession) forwardBrowserRTP(track *webrtc.TrackRemote) {
+	mic := microphoneStream{session: s}
 	for {
 		packet, _, err := track.ReadRTP()
 		if err != nil {
@@ -27,39 +28,18 @@ func (s *MediaSession) forwardBrowserRTP(track *webrtc.TrackRemote) {
 		if count == 1 {
 			logger.Info("浏览器首个音频包", "media_id", s.ID, "codec", track.Codec().MimeType, "payload_bytes", len(packet.Payload))
 		}
-		for _, sample := range decodePCMU(packet.Payload) {
-			magnitude := int64(sample)
-			if magnitude < 0 {
-				magnitude = -magnitude
-			}
-			for old := s.browserPeak.Load(); uint64(magnitude) > old; old = s.browserPeak.Load() {
-				if s.browserPeak.CompareAndSwap(old, uint64(magnitude)) {
-					break
-				}
-			}
-		}
 		endpoint, codec, ok := s.endpoint()
 		if !ok {
 			continue
 		}
-		s.recordMixedFrame(mixToIMS, packet.Payload)
 		payloadBytes := len(packet.Payload)
-		packet.Payload, err = browserPayloadForIMS(packet.Payload, endpoint, codec)
+		err = mic.relay(packet, audioTarget{endpoint, codec})
 		if err != nil {
 			if s.browserRejected.Add(1) == 1 {
 				logger.Warn("浏览器音频包未转发", "media_id", s.ID, "payload_bytes", payloadBytes, "err", err)
 			}
 			s.lost.Add(1)
 			continue
-		}
-		packet.PayloadType = endpoint.PayloadType
-		packet.Timestamp = scaleTimestamp(packet.Timestamp, browserClockRate, endpoint.ClockRate)
-		raw, err := packet.Marshal()
-		if err != nil {
-			continue
-		}
-		if _, err := s.rtpConn.WriteToUDP(raw, endpoint.Address); err == nil {
-			s.toIMS.Add(1)
 		}
 	}
 }
@@ -70,7 +50,7 @@ func (s *MediaSession) forwardIMSRTP() {
 	ticker := time.NewTicker(jitterTick)
 	defer ticker.Stop()
 	buffer := newIMSJitterBuffer()
-	var clock browserRTPClock
+	player := browserPlayout{session: s}
 	for {
 		select {
 		case packet := <-packets:
@@ -80,6 +60,7 @@ func (s *MediaSession) forwardIMSRTP() {
 				// Its slot was already counted as lost when it was skipped.
 				s.imsLate.Add(1)
 			case imsStreamRestarted:
+				player.reset()
 				if s.imsRestarts.Add(1) == 1 {
 					logger.Info("IMS 下行语音换流，重新排队", "media_id", s.ID,
 						"previous_ssrc", previousSSRC, "ssrc", packet.SSRC,
@@ -87,18 +68,7 @@ func (s *MediaSession) forwardIMSRTP() {
 				}
 			}
 		case <-ticker.C:
-			packet, gap := buffer.pop()
-			var played []byte
-			switch {
-			case gap:
-				s.lost.Add(1)
-				clock.skip()
-			case packet == nil:
-				clock.idle()
-			default:
-				played = s.writeBrowserRTP(packet, &clock)
-			}
-			s.deliverHeadlessFrame(played)
+			s.deliverHeadlessFrame(player.tick(buffer))
 		case <-s.closed:
 			return
 		}
@@ -195,40 +165,8 @@ func (c *browserRTPClock) skip() {
 // idle accounts for a tick with nothing to play.
 func (c *browserRTPClock) idle() {
 	if c.started {
-		c.timestamp += browserSamplesPerFrame
+		c.timestamp += c.frameSamples
 	}
-}
-
-// writeBrowserRTP plays one far-end packet. It returns the frame as PCMU when
-// it was decoded, so a headless session can hand it to its PCM consumer.
-func (s *MediaSession) writeBrowserRTP(packet *rtp.Packet, clock *browserRTPClock) []byte {
-	endpoint, codec, ok := s.endpoint()
-	if !ok {
-		return nil
-	}
-	payloadBytes := len(packet.Payload)
-	payload, err := imsPayloadForBrowser(packet.Payload, endpoint, codec)
-	if err != nil {
-		if s.imsRejected.Add(1) == 1 {
-			logger.Warn("IMS 下行语音包未转发", "media_id", s.ID, "codec", endpoint.Codec, "payload_type", packet.PayloadType, "payload_bytes", payloadBytes, "err", err)
-		}
-		s.lost.Add(1)
-		clock.skip()
-		return nil
-	}
-	packet.Payload = payload
-	s.recordMixedFrame(mixFromIMS, payload)
-	if s.track == nil {
-		s.fromIMS.Add(1)
-		return payload
-	}
-	packet.PayloadType = pcmPayloadType
-	packet.Timestamp = scaleTimestamp(packet.Timestamp, endpoint.ClockRate, browserClockRate)
-	clock.stamp(packet, len(payload))
-	if err := s.track.WriteRTP(packet); err == nil {
-		s.fromIMS.Add(1)
-	}
-	return payload
 }
 
 func (s *MediaSession) recordMixedFrame(direction mixDirection, payload []byte) {
@@ -360,32 +298,19 @@ func browserPayloadForIMS(payload []byte, endpoint rtpEndpoint, codec RealtimeCo
 	return codec.Encode(pcm)
 }
 
-func imsPayloadForBrowser(payload []byte, endpoint rtpEndpoint, codec RealtimeCodec) ([]byte, error) {
-	if endpoint.Codec == "PCMU" {
-		if len(payload) != browserSamplesPerFrame {
-			return nil, errors.New("phone: IMS PCMU packet must contain one 20ms frame")
-		}
-		return payload, nil
+func g711ForBrowser(payload []byte, codec string) ([]byte, error) {
+	if len(payload) != browserSamplesPerFrame {
+		return nil, errors.New("phone: IMS G.711 packet must contain one 20ms frame")
 	}
-	if endpoint.Codec == "PCMA" {
-		if len(payload) != browserSamplesPerFrame {
-			return nil, errors.New("phone: IMS PCMA packet must contain one 20ms frame")
-		}
+	switch codec {
+	case "PCMU":
+		return payload, nil
+	case "PCMA":
 		transcodeG711(payload, "PCMA", "PCMU")
 		return payload, nil
-	}
-	if codec == nil {
+	default:
 		return nil, errors.New("phone: realtime decoder is unavailable")
 	}
-	pcm, err := codec.Decode(payload)
-	if err != nil {
-		return nil, err
-	}
-	pcm, err = resamplePCM(pcm, codec.SampleRate(), browserClockRate)
-	if err != nil {
-		return nil, err
-	}
-	return encodePCMU(pcm), nil
 }
 
 func scaleTimestamp(timestamp uint32, fromRate, toRate int) uint32 {

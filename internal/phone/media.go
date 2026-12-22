@@ -43,6 +43,7 @@ type MediaStats struct {
 
 type MediaManager struct {
 	api              *webrtc.API
+	publicIPs        []string
 	mux              ice.UDPMux
 	publicHost       *webRTCPublicHost
 	iceServers       []webrtc.ICEServer
@@ -80,29 +81,24 @@ func NewMediaManager(options MediaOptions) (*MediaManager, error) {
 			publicHost = nil // a literal never changes; the startup API serves every call
 		}
 	}
-	api, err := newWebRTCAPI(mux, publicIPs)
+	api, err := newWebRTCAPI(mux, publicIPs, BrowserAudio{})
 	if err != nil {
 		_ = mux.Close()
 		return nil, err
 	}
 	return &MediaManager{
-		api: api, mux: mux, publicHost: publicHost, iceServers: options.ICEServers,
+		api: api, publicIPs: publicIPs, mux: mux, publicHost: publicHost, iceServers: options.ICEServers,
 		realtimeCodecs:   append([]string(nil), options.RealtimeCodecs...),
 		newRealtimeCodec: options.NewRealtimeCodec,
 		onState:          options.OnState, sessions: make(map[string]*MediaSession),
 	}, nil
 }
 
-func newWebRTCAPI(mux ice.UDPMux, publicIPs []string) (*webrtc.API, error) {
+func newWebRTCAPI(mux ice.UDPMux, publicIPs []string, audio BrowserAudio) (*webrtc.API, error) {
 	mediaEngine := &webrtc.MediaEngine{}
-	err := mediaEngine.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{
-			MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1,
-		},
-		PayloadType: pcmPayloadType,
-	}, webrtc.RTPCodecTypeAudio)
-	if err != nil {
-		return nil, fmt.Errorf("phone: register PCMU codec: %w", err)
+	codec := audio.codec()
+	if err := mediaEngine.RegisterCodec(codec, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, fmt.Errorf("phone: register %s codec: %w", codec.MimeType, err)
 	}
 	settings := webrtc.SettingEngine{}
 	settings.SetICEUDPMux(mux)
@@ -121,18 +117,28 @@ func newWebRTCAPI(mux ice.UDPMux, publicIPs []string) (*webrtc.API, error) {
 // callAPI returns the API for one call. With webrtc_public_host set it is built
 // from a fresh lookup, so a dynamic-DNS name follows the WAN address after a
 // redial instead of keeping the address resolved at startup (hideck#93).
-func (m *MediaManager) callAPI(ctx context.Context) (*webrtc.API, error) {
+func (m *MediaManager) callAPI(ctx context.Context, audio BrowserAudio) (*webrtc.API, error) {
 	if m.publicHost == nil {
-		return m.api, nil
+		if !audio.Wideband {
+			return m.api, nil
+		}
+		return newWebRTCAPI(m.mux, m.publicIPs, audio)
 	}
 	publicIPs, err := m.publicHost.resolve(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return newWebRTCAPI(m.mux, publicIPs)
+	return newWebRTCAPI(m.mux, publicIPs, audio)
 }
 
 func (m *MediaManager) Create(ctx context.Context, owner, offer, accessHost string) (MediaAnswer, error) {
+	return m.createBrowser(ctx, MediaRequest{Owner: owner, AccessHost: accessHost, BrowserOffer: BrowserOffer{SDP: offer}})
+}
+
+func (m *MediaManager) createBrowser(ctx context.Context, req MediaRequest) (MediaAnswer, error) {
+	if err := req.Audio.validate(); err != nil {
+		return MediaAnswer{}, err
+	}
 	if m == nil || m.api == nil {
 		return MediaAnswer{}, errors.New("phone: media manager is unavailable")
 	}
@@ -144,12 +150,12 @@ func (m *MediaManager) Create(ctx context.Context, owner, offer, accessHost stri
 	if err != nil {
 		return MediaAnswer{}, err
 	}
-	api, err := m.callAPI(ctx)
+	api, err := m.callAPI(ctx, req.Audio)
 	if err != nil {
 		return MediaAnswer{}, err
 	}
 	session, answer, err := newMediaSession(ctx, mediaSessionOptions{
-		ID: mediaID, Lease: lease, Owner: owner, Offer: offer, AccessHost: accessHost,
+		ID: mediaID, Lease: lease, Owner: req.Owner, Offer: req.SDP, AccessHost: req.AccessHost, Audio: req.Audio,
 		API: api, ICEServers: m.iceServers, RealtimeCodecs: m.realtimeCodecs,
 		NewRealtimeCodec: m.newRealtimeCodec, OnState: m.onState,
 	})

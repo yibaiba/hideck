@@ -17,6 +17,7 @@ import (
 )
 
 type mediaSessionOptions struct {
+	Audio                   BrowserAudio
 	ID, Lease, Owner, Offer string
 	API                     *webrtc.API
 	ICEServers              []webrtc.ICEServer
@@ -30,6 +31,7 @@ type mediaSessionOptions struct {
 }
 
 type MediaSession struct {
+	audio            browserAudioStream
 	ID, Lease, Owner string
 	peer             *webrtc.PeerConnection
 	track            *webrtc.TrackLocalStaticRTP
@@ -67,6 +69,10 @@ func newMediaSession(ctx context.Context, options mediaSessionOptions) (*MediaSe
 	if err != nil {
 		return nil, "", err
 	}
+	audio, err := newBrowserAudioStream(options.Audio)
+	if err != nil {
+		return nil, "", err
+	}
 	connection, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		return nil, "", fmt.Errorf("phone: listen RTP bridge: %w", err)
@@ -78,7 +84,7 @@ func newMediaSession(ctx context.Context, options mediaSessionOptions) (*MediaSe
 	}
 	session := &MediaSession{
 		ID: options.ID, Lease: options.Lease, Owner: options.Owner,
-		peer: peer, rtpConn: connection, onState: options.OnState,
+		audio: audio, peer: peer, rtpConn: connection, onState: options.OnState,
 		realtimeCodecs:   append([]string(nil), options.RealtimeCodecs...),
 		newRealtimeCodec: options.NewRealtimeCodec, receiveOnly: receiveOnly, accessHost: options.AccessHost,
 		closed: make(chan struct{}),
@@ -107,9 +113,7 @@ func newHeadlessMediaSession(options mediaSessionOptions) (*MediaSession, error)
 }
 
 func (s *MediaSession) negotiate(ctx context.Context, offer string) (string, error) {
-	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{
-		MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1,
-	}, "audio", "hideck-phone")
+	track, err := webrtc.NewTrackLocalStaticRTP(s.audio.codec().RTPCodecCapability, "audio", "hideck-phone")
 	if err != nil {
 		return "", fmt.Errorf("phone: create browser audio track: %w", err)
 	}
@@ -169,8 +173,8 @@ func (s *MediaSession) PlainSDP() string {
 }
 
 func (s *MediaSession) Attach(remoteSDP string) error {
-	supported := append([]string{"PCMU", "PCMA"}, s.realtimeCodecs...)
-	endpoint, err := parseRTPEndpoint(remoteSDP, supported...)
+	supported := append([]string{"PCMU", "PCMA", "L16"}, s.realtimeCodecs...)
+	endpoint, err := parseMediaEndpoint(remoteSDP, supported, s.audio.Wideband)
 	if err != nil {
 		return err
 	}
@@ -195,6 +199,9 @@ func (s *MediaSession) Attach(remoteSDP string) error {
 }
 
 func (s *MediaSession) createRealtimeCodec(endpoint rtpEndpoint) (RealtimeCodec, error) {
+	if endpoint.Codec == "L16" {
+		return LinearPCM{}, nil
+	}
 	if endpoint.Codec != "AMR" && endpoint.Codec != "AMR-WB" && endpoint.Codec != "EVS" {
 		return nil, nil
 	}

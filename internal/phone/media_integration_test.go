@@ -115,20 +115,20 @@ func testWebRTCBridge(t *testing.T, imsCodec string, imsPayloadType uint8) {
 
 func newPCMUBrowserPeer(t *testing.T) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, <-chan *webrtc.TrackRemote) {
 	t.Helper()
+	return newAudioBrowserPeer(t, BrowserAudio{}.codec())
+}
+
+func newAudioBrowserPeer(t *testing.T, codec webrtc.RTPCodecParameters) (*webrtc.PeerConnection, *webrtc.TrackLocalStaticRTP, <-chan *webrtc.TrackRemote) {
+	t.Helper()
 	engine := &webrtc.MediaEngine{}
-	if err := engine.RegisterCodec(webrtc.RTPCodecParameters{
-		RTPCodecCapability: webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1},
-		PayloadType:        0,
-	}, webrtc.RTPCodecTypeAudio); err != nil {
+	if err := engine.RegisterCodec(codec, webrtc.RTPCodecTypeAudio); err != nil {
 		t.Fatal(err)
 	}
 	peer, err := webrtc.NewAPI(webrtc.WithMediaEngine(engine)).NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{
-		MimeType: webrtc.MimeTypePCMU, ClockRate: 8000, Channels: 1,
-	}, "microphone", "browser")
+	track, err := webrtc.NewTrackLocalStaticRTP(codec.RTPCodecCapability, "microphone", "browser")
 	if err != nil {
 		t.Fatal(err)
 	}

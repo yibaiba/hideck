@@ -63,6 +63,8 @@
 }
 .phone-lebara-retry:disabled { opacity: 0.6; cursor: default; }
 .console-loading { min-height: 560px; display: grid; place-items: center; color: var(--ui-text-muted); }
+.phone-page :deep(.page-actions) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.phone-page :deep(.page-actions .el-button + .el-button) { margin-left: 0; }
 .media-state { min-height: 36px; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--ui-border); border-radius: var(--ui-radius-pill); background: var(--ui-surface); color: var(--ui-text-muted); font-size: 11px; font-weight: 600; }
 .media-state > span, .selected-device-status > span { width: 7px; height: 7px; border-radius: 50%; background: var(--ui-text-muted); }
 .media-state.is-connected > span, .media-state.is-connecting > span, .selected-device-status.is-ready > span { background: var(--ui-success); }

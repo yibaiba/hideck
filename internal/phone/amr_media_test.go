@@ -28,10 +28,15 @@ func TestAMRMediaPayloadConversionAndClockScaling(t *testing.T) {
 			if len(codec.encodedPCM) != test.pcmSamples || string(toIMS) != "encoded" {
 				t.Fatalf("encoded samples=%d payload=%q", len(codec.encodedPCM), toIMS)
 			}
-			fromIMS, err := imsPayloadForBrowser([]byte("frame"), endpoint, codec)
+			player := browserPlayout{session: &MediaSession{}}
+			if err := player.queueDecoded([]byte("frame"), codec); err != nil {
+				t.Fatal(err)
+			}
+			pkt, err := player.playPCM(player.pending)
 			if err != nil {
 				t.Fatal(err)
 			}
+			fromIMS := pkt.Payload
 			if len(fromIMS) != 160 {
 				t.Fatalf("browser samples=%d, want 160", len(fromIMS))
 			}

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,6 +38,7 @@ type endpointSelection struct {
 	codecs       map[int]rtpCodec
 	fmtps        map[int]string
 	supported    []string
+	preferWide   bool
 }
 
 func plainAudioSDP(port int, realtimeCodecs []string) string {
@@ -102,6 +104,20 @@ func advertisedAudioCodecs(realtimeCodecs []string) ([]string, []string) {
 }
 
 func parseRTPEndpoint(raw string, supported ...string) (rtpEndpoint, error) {
+	return parseMediaEndpoint(raw, supported, false)
+}
+
+func parseMediaEndpoint(raw string, supported []string, preferWide bool) (rtpEndpoint, error) {
+	selection := readAudioDescription(raw)
+	if selection.host == "" || selection.port <= 0 {
+		return rtpEndpoint{}, errors.New("phone: SDP has no usable RTP endpoint")
+	}
+	selection.supported = supported
+	selection.preferWide = preferWide
+	return selectRTPEndpoint(selection)
+}
+
+func readAudioDescription(raw string) endpointSelection {
 	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
 	host, port := "", 0
 	var payloadTypes []int
@@ -120,13 +136,7 @@ func parseRTPEndpoint(raw string, supported ...string) (rtpEndpoint, error) {
 			parseEndpointFMTP(line, fmtps)
 		}
 	}
-	if host == "" || port <= 0 {
-		return rtpEndpoint{}, errors.New("phone: SDP has no usable RTP endpoint")
-	}
-	return selectRTPEndpoint(endpointSelection{
-		host: host, port: port, payloadTypes: payloadTypes,
-		codecs: codecs, fmtps: fmtps, supported: supported,
-	})
+	return endpointSelection{host: host, port: port, payloadTypes: payloadTypes, codecs: codecs, fmtps: fmtps}
 }
 
 func appendPayloadTypes(destination []int, fields []string) []int {
@@ -148,6 +158,9 @@ func parseRTPMap(line string, codecs map[int]rtpCodec) {
 	if err != nil || len(encoding) < 2 {
 		return
 	}
+	if strings.EqualFold(encoding[0], "L16") && len(encoding) > 2 && (len(encoding) != 3 || encoding[2] != "1") {
+		return
+	}
 	clockRate, err := strconv.Atoi(encoding[1])
 	if err == nil {
 		codecs[payloadType] = rtpCodec{name: strings.ToUpper(encoding[0]), clockRate: clockRate}
@@ -165,27 +178,44 @@ func parseEndpointFMTP(line string, fmtps map[int]string) {
 	}
 }
 
+func (selection endpointSelection) audioCodec(pt int) (rtpCodec, bool) {
+	codec := selection.codecs[pt]
+	if codec.name == "" {
+		switch pt {
+		case 0:
+			return rtpCodec{name: "PCMU", clockRate: browserClockRate}, true
+		case 8:
+			return rtpCodec{name: "PCMA", clockRate: browserClockRate}, true
+		}
+	}
+	switch codec.name {
+	case "PCMU", "PCMA", "AMR", "AMR-WB", "EVS":
+		return codec, true
+	case "L16":
+		return codec, localLinearEndpoint(selection, pt, codec)
+	default:
+		return rtpCodec{}, false
+	}
+}
+
 func selectRTPEndpoint(selection endpointSelection) (rtpEndpoint, error) {
 	allowed := supportedCodecSet(selection.supported)
 	unavailableAMR := ""
-	for _, payloadType := range selection.payloadTypes {
-		codec := selection.codecs[payloadType]
-		if payloadType == 0 && codec.name == "" {
-			codec = rtpCodec{name: "PCMU", clockRate: 8000}
-		}
-		if payloadType == 8 && codec.name == "" {
-			codec = rtpCodec{name: "PCMA", clockRate: 8000}
-		}
-		if codec.name != "PCMU" && codec.name != "PCMA" && codec.name != "AMR" && codec.name != "AMR-WB" && codec.name != "EVS" {
+	payloads := selection.payloadTypes
+	if selection.preferWide && localLinearEndpoint(selection, LinearPayloadType, selection.codecs[LinearPayloadType]) && slices.Contains(payloads, LinearPayloadType) {
+		payloads = []int{LinearPayloadType}
+	}
+	for _, payloadType := range payloads {
+		codec, ok := selection.audioCodec(payloadType)
+		if !ok {
 			continue
 		}
-		if len(allowed) > 0 {
-			if _, ok := allowed[codec.name]; !ok {
-				if codec.name == "AMR" || codec.name == "AMR-WB" || codec.name == "EVS" {
-					unavailableAMR = codec.name
-				}
-				continue
+		if _, supported := allowed[codec.name]; len(allowed) > 0 && !supported {
+			switch codec.name {
+			case "AMR", "AMR-WB", "EVS":
+				unavailableAMR = codec.name
 			}
+			continue
 		}
 		address, err := net.ResolveUDPAddr("udp", net.JoinHostPort(strings.Trim(selection.host, "[]"), strconv.Itoa(selection.port)))
 		if err != nil {

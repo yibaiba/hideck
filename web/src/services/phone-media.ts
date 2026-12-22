@@ -1,5 +1,6 @@
 import { t } from '../i18n'
 import { phoneService } from './phone'
+import { defaultPhoneAudio, microphoneConstraints, microphoneOptions, readPhoneAudio, relayAudio, supportsOpus, type PhoneAudio } from './phone-audio'
 
 export type PhoneMediaState = 'idle' | 'requesting' | 'connecting' | 'connected' | 'disconnected' | 'failed'
 
@@ -9,6 +10,7 @@ type MediaCallbacks = {
 }
 
 export type PhoneMediaDependencies = {
+  audioSettings?: () => PhoneAudio
   secureContext: () => boolean
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>
   createPeer: () => RTCPeerConnection
@@ -30,6 +32,7 @@ const ICE_GATHERING_TIMEOUT_MS = 10_000
 const MEDIA_CONNECTION_TIMEOUT_MS = 15_000
 
 export class PhoneMediaController {
+  private settings: PhoneAudio = defaultPhoneAudio
   private microphone: MediaStream | null = null
   private peer: RTCPeerConnection | null = null
   private readonly audio: HTMLAudioElement
@@ -50,12 +53,17 @@ export class PhoneMediaController {
     let peer: RTCPeerConnection | null = null
     let answer: Awaited<ReturnType<typeof phoneService.createMedia>> | null = null
     try {
+      const settings = this.dependencies.audioSettings?.() ?? defaultPhoneAudio
+      if (microphoneOptions.some(key => settings[key] !== this.settings[key])) {
+        this.releaseMicrophone()
+      }
+      this.settings = settings
       const microphone = useMicrophone ? await this.getMicrophone() : null
       peer = this.createPeer(microphone)
       this.replacePeer(peer)
       const offer = await this.createOffer(peer)
       this.callbacks.onState('connecting')
-      answer = await this.dependencies.createMedia(offer)
+      answer = await this.dependencies.createMedia(offer, relayAudio(settings))
       await peer.setRemoteDescription({ type: 'answer', sdp: answer.sdp })
       await waitForMediaConnection(peer, this.dependencies)
       return { mediaId: answer.media_id, lease: answer.lease }
@@ -90,12 +98,7 @@ export class PhoneMediaController {
   private async getMicrophone() {
     if (this.microphone?.active) return this.microphone
     this.microphone = await this.dependencies.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      },
+      audio: microphoneConstraints(this.settings),
       video: false
     })
     return this.microphone
@@ -107,7 +110,7 @@ export class PhoneMediaController {
       const transceiver = microphone
         ? this.addMicrophone(peer, microphone)
         : peer.addTransceiver('audio', { direction: 'recvonly' })
-      this.preferPCMU(transceiver)
+      this.preferAudioCodec(transceiver)
       peer.addEventListener('track', (event) => this.attachRemoteAudio(event))
       peer.addEventListener('connectionstatechange', () => this.reportPeerState(peer))
       return peer
@@ -126,10 +129,12 @@ export class PhoneMediaController {
     return transceiver
   }
 
-  private preferPCMU(transceiver: RTCRtpTransceiver) {
+  private preferAudioCodec(transceiver: RTCRtpTransceiver) {
     const capabilities = typeof RTCRtpSender === 'undefined' ? null : RTCRtpSender.getCapabilities?.('audio')
     if (!transceiver.setCodecPreferences) return
-    const codecs = selectPCMUCodecs(capabilities)
+    const codecs = this.settings.wideband
+      ? capabilities?.codecs.filter(codec => codec.mimeType.toLowerCase() === 'audio/opus') || []
+      : selectPCMUCodecs(capabilities)
     if (codecs.length > 0) transceiver.setCodecPreferences(codecs)
   }
 
@@ -138,7 +143,8 @@ export class PhoneMediaController {
     await waitForICEGathering(peer, this.dependencies)
     const sdp = peer.localDescription?.sdp
     if (!sdp) throw new Error(t('calls.media.noSdp'))
-    if (!supportsPCMU(sdp)) throw new Error(t('calls.media.noPcmu'))
+    if (this.settings.wideband && !supportsOpus(sdp)) throw new Error(t('calls.audio.noOpus'))
+    if (!this.settings.wideband && !supportsPCMU(sdp)) throw new Error(t('calls.media.noPcmu'))
     return sdp
   }
 
@@ -221,6 +227,7 @@ function waitForICEGathering(peer: RTCPeerConnection, dependencies: PhoneMediaDe
 
 function browserMediaDependencies(): PhoneMediaDependencies {
   return {
+    audioSettings: () => readPhoneAudio(window.localStorage),
     secureContext: () => isTrustedHTTPSContext(
       window.location.protocol,
       window.isSecureContext,
@@ -229,7 +236,7 @@ function browserMediaDependencies(): PhoneMediaDependencies {
     getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
     createPeer: () => new RTCPeerConnection(),
     createAudio: () => new Audio(),
-    createMedia: (sdp) => phoneService.createMedia(sdp),
+    createMedia: (sdp, audio) => phoneService.createMedia(sdp, audio),
     releaseMedia: (mediaId, lease) => phoneService.releaseMedia(mediaId, lease),
     setTimer: (handler, timeout) => window.setTimeout(handler, timeout),
     clearTimer: (timer) => window.clearTimeout(timer)

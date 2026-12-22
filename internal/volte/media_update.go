@@ -32,7 +32,7 @@ func (c *Controller) updateCallMedia(request mediaUpdate) error {
 	if err != nil {
 		return err
 	}
-	if err := media.activate(request.ctx); err != nil {
+	if err := media.activate(request.ctx, sdp); err != nil {
 		return fmt.Errorf("volte: activate call %s media: %w", callID, err)
 	}
 	// Never wait for media I/O with the device lock held: teardown needs that

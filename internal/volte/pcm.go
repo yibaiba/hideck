@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/pion/rtp"
-	"github.com/yibaiba/hideck/internal/phone"
 	"github.com/yibaiba/hideck/pkg/logger"
 )
 
@@ -44,6 +43,7 @@ func diagnosticsForPCM(pcm PCMPort) pcmDiagnostics {
 }
 
 type PCMBridge struct {
+	format     pcmFormat
 	conn       net.PacketConn
 	mediaMu    sync.Mutex
 	remote     net.Addr
@@ -79,11 +79,32 @@ type pcmWriteLogState struct {
 }
 
 func NewPCMBridge(conn net.PacketConn, remote net.Addr, pcm PCMPort, listenOnly bool) *PCMBridge {
-	b := &PCMBridge{conn: conn, remote: remote, pcm: pcm, listenOnly: listenOnly, closed: make(chan struct{}), buffer: newAdaptivePCMBuffer()}
+	b := &PCMBridge{format: formatForPCM(pcm), conn: conn, remote: remote, pcm: pcm, listenOnly: listenOnly, closed: make(chan struct{}), buffer: newAdaptivePCMBuffer()}
+	if deferred, ok := pcm.(*deferredPCM); ok {
+		b.workers.Add(1)
+		go b.startAfterClaim(deferred)
+	} else {
+		b.startWorkers()
+	}
+	return b
+}
+
+// Neither RTP worker may inspect the format until the answer has selected
+// a rate. Close releases an unanswered claim and waits for this goroutine too.
+func (b *PCMBridge) startAfterClaim(deferred *deferredPCM) {
+	defer b.workers.Done()
+	port, err := deferred.port()
+	if err != nil {
+		return
+	}
+	b.format = formatForPCM(port)
+	b.startWorkers()
+}
+
+func (b *PCMBridge) startWorkers() {
 	b.workers.Add(2)
 	go b.downlink()
 	go b.uplink()
-	return b
 }
 
 func (b *PCMBridge) Stats() (toPCM, fromPCM, silent, lost, overflow uint64) {
@@ -162,7 +183,7 @@ func (b *PCMBridge) readDownlink(destination chan<- pcmRTPArrival) {
 			}
 			return
 		}
-		packet, ok := parsePCMURTP(buf[:n])
+		packet, ok := b.format.parseRTP(buf[:n])
 		if !ok {
 			b.lost.Add(1)
 			continue
@@ -185,9 +206,14 @@ func (b *PCMBridge) playDownlink(packet *rtp.Packet, kind pcmPlayoutKind, state 
 	if kind == pcmPlayoutWaiting || b.pcm == nil {
 		return
 	}
-	samples := make([]int16, pcmuFrameSamples)
+	samples := make([]int16, b.format.samples())
 	if packet != nil {
-		copy(samples, phone.DecodePCMU(packet.Payload))
+		frame, err := b.format.decode(packet.Payload)
+		if err != nil {
+			b.lost.Add(1)
+			return
+		}
+		copy(samples, frame)
 	} else if kind == pcmPlayoutGap {
 		b.lost.Add(1)
 	}
@@ -238,25 +264,33 @@ func (b *PCMBridge) uplink() {
 			if b.conn == nil || remote == nil {
 				continue
 			}
-			samples := make([]int16, pcmuFrameSamples)
-			if b.listenOnly || b.pcm == nil {
-				b.silent.Add(1)
-			} else {
-				frame, err := b.pcm.ReadFrame()
-				if err != nil {
-					b.lost.Add(1)
-				} else {
-					copy(samples, frame)
-					b.fromPCM.Add(1)
-				}
+			payload, err := b.format.encode(b.captureFrame())
+			if err != nil {
+				logger.Error("VoLTE RTP 编码失败", "err", err)
+				return
 			}
-			payload := phone.EncodePCMU(samples)
-			pkt := encodePCMURTP(b.seq, b.ts, payload)
+			pkt := b.format.encodeRTP(b.seq, b.ts, payload)
 			b.seq++
-			b.ts += pcmuFrameSamples
+			b.ts += uint32(b.format.samples())
 			if err := b.writeUplink(pkt, generation); err != nil {
 				return
 			}
 		}
 	}
+}
+
+func (b *PCMBridge) captureFrame() []int16 {
+	samples := make([]int16, b.format.samples())
+	if b.listenOnly || b.pcm == nil {
+		b.silent.Add(1)
+		return samples
+	}
+	frame, err := b.pcm.ReadFrame()
+	if err != nil {
+		b.lost.Add(1)
+		return samples
+	}
+	copy(samples, frame)
+	b.fromPCM.Add(1)
+	return samples
 }

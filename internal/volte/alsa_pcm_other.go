@@ -4,7 +4,7 @@ package volte
 
 import "fmt"
 
-func openALSAPCM(device string) (PCMPort, error) {
+func openALSAPCM(device string, format pcmFormat) (PCMPort, error) {
 	if err := validateALSADevice(device); err != nil {
 		return nil, err
 	}

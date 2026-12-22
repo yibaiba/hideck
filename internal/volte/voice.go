@@ -283,7 +283,7 @@ func (c *Controller) beginCall(ctx context.Context, request voicehost.BeginCallR
 	if id == "" {
 		id = newPersistentCallID(deviceID, qmiID)
 	}
-	media, mediaErr := startCallMedia(request.SDP, c.callPCM(deviceID), sdpHasRecvOnly(request.SDP))
+	media, mediaErr := startCallMedia(request.SDP, c.callPCM(ctx, deviceID), sdpHasRecvOnly(request.SDP))
 	sdp := ""
 	if mediaErr != nil {
 		logger.Warn("VoLTE 媒体端点未建立", "device", deviceID, "err", mediaErr)
@@ -322,6 +322,9 @@ func (c *Controller) ActiveCall(deviceID string) *voicehost.CallSnapshot {
 		CallID: call.ID, DeviceID: deviceID, State: call.State, Direction: call.Direction,
 		Peer: call.Peer, StartTime: call.Start, Duration: time.Since(call.Start),
 		ClientSDP: call.ClientSDP, Held: call.Held,
+	}
+	if media := c.media.get(call.ID); media != nil {
+		snap.ClientSDP = media.currentSDP()
 	}
 	return &snap
 }

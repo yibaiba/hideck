@@ -19,7 +19,7 @@ func TestIncomingOfferAndRecordingDoNotAcquireSoundCard(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { controller.Disable("wwan1") })
-	controller.openPCM = func(context.Context, string) (PCMPort, error) {
+	controller.openPCM = func(context.Context, string, pcmFormat) (PCMPort, error) {
 		t.Error("ringing or an external answer opened the sound card")
 		return nil, errors.New("unexpected audio claim")
 	}

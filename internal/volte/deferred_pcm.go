@@ -10,7 +10,8 @@ import (
 // SDP and its RTP socket can exist while ringing without owning the sound card.
 // Only an explicit media claim activates PCM; reads wait rather than emit audio.
 type deferredPCM struct {
-	open      func(context.Context) (PCMPort, error)
+	format    pcmFormat
+	open      func(context.Context, pcmFormat) (PCMPort, error)
 	startMu   sync.Mutex
 	mu        sync.Mutex
 	pcm       PCMPort
@@ -21,11 +22,20 @@ type deferredPCM struct {
 	cancel    context.CancelFunc
 }
 
-func newDeferredPCM(open func(context.Context) (PCMPort, error)) *deferredPCM {
+func (p *deferredPCM) pcmFormat() pcmFormat {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.pcm != nil {
+		return formatForPCM(p.pcm)
+	}
+	return p.format
+}
+
+func newDeferredPCM(open func(context.Context, pcmFormat) (PCMPort, error)) *deferredPCM {
 	return &deferredPCM{open: open, ready: make(chan struct{}), closed: make(chan struct{})}
 }
 
-func (p *deferredPCM) activate(ctx context.Context) error {
+func (p *deferredPCM) activate(ctx context.Context, selected pcmFormat) error {
 	p.startMu.Lock()
 	defer p.startMu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -39,14 +49,22 @@ func (p *deferredPCM) activate(ctx context.Context) error {
 	default:
 	}
 	if p.pcm != nil {
+		active := formatForPCM(p.pcm)
 		p.mu.Unlock()
+		if active != selected {
+			return errors.New("volte: active PCM format differs from the requested media")
+		}
 		return nil
+	}
+	if selected.wide && !p.format.wide {
+		p.mu.Unlock()
+		return errors.New("volte: sound card did not offer wideband PCM")
 	}
 	openCtx, cancel := context.WithCancel(ctx)
 	p.cancel = cancel
 	p.mu.Unlock()
 	defer cancel()
-	pcm, err := p.open(openCtx)
+	pcm, err := p.open(openCtx, selected)
 	if err != nil {
 		if pcm != nil {
 			return errors.Join(err, pcm.Close())
@@ -55,6 +73,9 @@ func (p *deferredPCM) activate(ctx context.Context) error {
 	}
 	if pcm == nil {
 		return errors.New("volte: sound card opener returned no PCM")
+	}
+	if selected != formatForPCM(pcm) {
+		return errors.Join(errors.New("volte: USB sound card rate changed while ringing"), pcm.Close())
 	}
 	return p.finishActivation(openCtx, pcm)
 }

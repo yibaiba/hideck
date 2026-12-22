@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/pion/rtp"
+	"github.com/yibaiba/hideck/internal/phone"
 )
 
 const (
@@ -144,6 +145,10 @@ func (b *adaptivePCMBuffer) resetStream(packet *rtp.Packet, arrival time.Time, r
 func (b *adaptivePCMBuffer) updateTarget(packet *rtp.Packet, arrival time.Time) {
 	arrivalTicks := float64(arrival.Sub(b.firstArrival)) * float64(pcmuClockRate) / float64(time.Second)
 	rtpTicks := float64(int32(packet.Timestamp - b.firstTimestamp))
+	// Keep the estimator in 8 kHz units even when the local L16 clock is 16 kHz.
+	if packet.PayloadType == phone.LinearPayloadType {
+		rtpTicks /= 2
+	}
 	transit := arrivalTicks - rtpTicks
 	if b.estimatorReady {
 		delta := math.Abs(transit - b.previousTransit)

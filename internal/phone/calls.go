@@ -39,7 +39,7 @@ func (s *Service) beginOutboundCall(request StartCallRequest, media *MediaSessio
 		return CallView{}, err
 	}
 	startedAt := time.Now()
-	snapshot, err := s.gateway.BeginCall(s.ctx, voicehost.BeginCallRequest{
+	snapshot, err := s.gateway.BeginCall(media.dialContext(s.ctx), voicehost.BeginCallRequest{
 		DeviceID: request.DeviceID, Callee: request.Callee, SDP: media.PlainSDP(),
 		CaptureBasePath: s.captureBase(request.DeviceID, startedAt),
 	})
