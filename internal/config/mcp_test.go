@@ -37,3 +37,20 @@ func TestMCPConfigDefaultsOffAndPersistsWithoutOtherChanges(t *testing.T) {
 		t.Fatalf("disable: %s %v", data, err)
 	}
 }
+
+func TestMCPSettingsPreserveTrustedHosts(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("mcp:\n  enabled: false\n  trusted_hosts: [mcp.example.org:8443]\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UpdateMCPInFile(path, MCPConfig{Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.MCP.Enabled || len(cfg.MCP.TrustedHosts) != 1 || cfg.MCP.TrustedHosts[0] != "mcp.example.org:8443" {
+		t.Fatalf("%+v", cfg.MCP)
+	}
+}

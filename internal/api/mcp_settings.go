@@ -51,7 +51,7 @@ func (s *Server) handleMCPSettingsPut(c *gin.Context) {
 	}
 	// Notification settings copy the complete config under this existing lock.
 	s.notificationConfigMu.Lock()
-	s.fullCfg.MCP = next
+	s.fullCfg.MCP.Enabled = next.Enabled
 	s.notificationConfigMu.Unlock()
 	if !next.Enabled && s.mcpConnections != nil {
 		s.mcpConnections.Clear()

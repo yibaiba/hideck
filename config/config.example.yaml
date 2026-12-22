@@ -162,3 +162,7 @@ wecom:
 # MCP 与现有 HTTP/HTTPS 共用端口，令牌在网页设置中管理。
 mcp:
   enabled: false
+  # 反向代理使用外部域名时，填写客户端发来的完整 Host（包括非默认端口）。
+  # 例如 ["mcp.example.com:8443"]。不含协议、路径或通配符。修改后重启。
+  # 非空时仅接受列表内的 Host 和本机回环地址。空列表保留 SDK 默认校验。
+  trusted_hosts: []

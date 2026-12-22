@@ -36,6 +36,7 @@ type Tool struct {
 	Execute      func(context.Context, json.RawMessage, Progress) (Result, error)
 }
 type Options struct {
+	TrustedHosts  []string
 	Tokens        *Tokens
 	Enabled       func() bool
 	Tools         []Tool
@@ -85,7 +86,10 @@ func New(options Options) (*Handler, error) {
 			return &mcp.ReadResourceResult{Contents: []*mcp.ResourceContents{{URI: req.Params.URI, MIMEType: "audio/mpeg", Blob: data}}}, nil
 		})
 	}
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true, PropagateRequestCancellation: true, MaxRequestBodyBytes: -1})
+	handler, err := streamableHandler(server, options.TrustedHosts)
+	if err != nil {
+		return nil, err
+	}
 	protected := http.NewCrossOriginProtection().Handler(handler)
 	return &Handler{Handler: authenticate(protected, options), info: info}, nil
 }

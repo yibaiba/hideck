@@ -71,7 +71,11 @@ func (s *Server) newMCPHandler() (*mcpserver.Handler, error) {
 		}
 		tools[i] = prepared
 	}
-	return mcpserver.New(mcpserver.Options{Tokens: s.mcpTokens, Enabled: s.mcpEnabled, Tools: tools,
+	var trustedHosts []string
+	if s.fullCfg != nil {
+		trustedHosts = s.fullCfg.MCP.TrustedHosts
+	}
+	return mcpserver.New(mcpserver.Options{TrustedHosts: trustedHosts, Tokens: s.mcpTokens, Enabled: s.mcpEnabled, Tools: tools,
 		ReadRecording: s.readMCPRecording, Logger: slog.New(logger.NewSlogHandler(logger.ZapLogger())), Version: global.Version, Instructions: mcpInstructions})
 }
 
