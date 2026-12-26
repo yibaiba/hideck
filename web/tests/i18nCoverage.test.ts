@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { catalogs, t } from '../src/i18n/index.ts'
 
@@ -35,7 +36,7 @@ test('zh-CN and en catalogs define the same keys and placeholders', () => {
   }
 })
 
-const sourceRoot = new URL('../src/', import.meta.url).pathname
+const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
 const cjk = /[\u4e00-\u9fff]/
 const comment = /^\s*(\/\/|\*|\/\*|<!--)/
 // Lines that must keep Chinese for non-UI reasons (parsing carrier/backend data)
