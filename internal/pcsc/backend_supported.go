@@ -16,13 +16,16 @@ import (
 )
 
 const (
-	pcscScopeSystem   = 2
-	pcscShareShared   = 2
-	pcscShareDirect   = 3
-	pcscProtocolAny   = 3
-	pcscLeaveCard     = 0
-	pcscResetCard     = 1
-	pcscAttrChannelID = 0x00020110
+	pcscScopeSystem          = 2
+	pcscShareShared          = 2
+	pcscShareDirect          = 3
+	pcscProtocolAny          = 3
+	pcscProtocolT0           = 1
+	pcscLeaveCard            = 0
+	pcscResetCard            = 1
+	pcscAttrChannelID        = 0x00020110
+	pcscErrProtoMismatch     = 0x8010000F
+	pcscWarnUnresponsiveCard = 0x80100066
 )
 
 type systemBackend struct {
@@ -104,6 +107,27 @@ func (api *winscardAPI) bind() error {
 		}
 	}
 	return nil
+}
+
+// connectShared first asks PC/SC to negotiate T=0 or T=1. Some macOS CCID
+// readers report an unresponsive card during that negotiation even though
+// the card is present and answers when explicitly opened with T=0. Retry only
+// those protocol/reset failures so normal no-card and reader errors remain
+// visible to the caller.
+func (api *winscardAPI) connectShared(contextHandle pcscLong, readerName string) (pcscLong, pcscDword, pcscLong) {
+	var card pcscLong
+	var protocol pcscDword
+	result := api.connect(contextHandle, readerName+"\x00", pcscShareShared, pcscProtocolAny, &card, &protocol)
+	if result == 0 || !shouldRetryConnectWithT0(result) {
+		return card, protocol, result
+	}
+	result = api.connect(contextHandle, readerName+"\x00", pcscShareShared, pcscProtocolT0, &card, &protocol)
+	return card, protocol, result
+}
+
+func shouldRetryConnectWithT0(result pcscLong) bool {
+	code := uint32(result)
+	return code == pcscErrProtoMismatch || code == pcscWarnUnresponsiveCard
 }
 
 type pcscError struct {
@@ -217,15 +241,14 @@ func readerProduct(name string) string {
 }
 
 func (api *winscardAPI) enrichReader(contextHandle pcscLong, reader *Reader) {
-	var card pcscLong
-	var protocol pcscDword
-	result := api.connect(contextHandle, reader.Name+"\x00", pcscShareShared, pcscProtocolAny, &card, &protocol)
+	card, _, result := api.connectShared(contextHandle, reader.Name)
 	if result == 0 {
 		reader.CardPresent = true
 		api.readCardDetails(card, reader)
 		_ = api.disconnect(card, pcscLeaveCard)
 		return
 	}
+	var protocol pcscDword
 	result = api.connect(contextHandle, reader.Name+"\x00", pcscShareDirect, 0, &card, &protocol)
 	if result == 0 {
 		api.readUSBPath(card, reader)
@@ -281,9 +304,7 @@ func (backend *systemBackend) Open(ctx context.Context, selector Selector) (Card
 	if err != nil {
 		return nil, err
 	}
-	var cardHandle pcscLong
-	var protocol pcscDword
-	result := api.connect(contextHandle, reader.Name+"\x00", pcscShareShared, pcscProtocolAny, &cardHandle, &protocol)
+	cardHandle, protocol, result := api.connectShared(contextHandle, reader.Name)
 	if err := checkPCSC("SCardConnect", result); err != nil {
 		_ = api.releaseContext(contextHandle)
 		return nil, err

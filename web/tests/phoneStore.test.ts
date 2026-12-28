@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setLocale } from '../src/i18n/index.ts'
 import { createPinia, setActivePinia } from 'pinia'
-import { phoneService, type PhoneCall, type PhoneEvent, type PhoneRecord } from '../src/services/phone'
+import { phoneService, type PhoneCall, type PhoneDevice, type PhoneEvent, type PhoneRecord } from '../src/services/phone'
 import { usePhoneStore } from '../src/stores/phone'
 import {
   formatCallTime,
@@ -496,6 +496,25 @@ test('an empty active response clears a stale call even when history fails', asy
     assert.deepEqual(store.endingCallIds, [])
     assert.equal(store.lease, '')
   })
+})
+
+test('refreshDevices reloads device changes when returning to the phone page', async () => {
+  const originalDevices = phoneService.devices
+  const device: PhoneDevice = {
+    id: 'reader-1', name: 'SIM reader', iccid: '', voice: { ready: true }, phone_mode: 'wifi'
+  }
+  try {
+    phoneService.devices = async () => [device]
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    store.devices = []
+
+    await store.refreshDevices()
+
+    assert.deepEqual(store.devices, [device])
+  } finally {
+    phoneService.devices = originalDevices
+  }
 })
 
 test('resume supersedes an older request and disposal invalidates a pending response', async () => {

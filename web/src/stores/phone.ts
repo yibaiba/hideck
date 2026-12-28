@@ -135,6 +135,13 @@ export const usePhoneStore = defineStore('phone', {
       this.history = history
     },
 
+    async refreshDevices() {
+      const session = this.sessionRevision
+      const devices = await phoneService.devices()
+      if (this.sessionRevision !== session) return
+      this.devices = devices
+    },
+
     async refreshActiveCalls() {
       const revision = this.callsRevision
       const sequence = ++this.callsSnapshotSequence
