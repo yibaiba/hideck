@@ -23,7 +23,6 @@ import PhoneCallHistory from '../components/PhoneCallHistory.vue'
 import PhoneContactsPanel from '../components/PhoneContactsPanel.vue'
 import PhoneDialPad from '../components/PhoneDialPad.vue'
 import type { PhoneCall, PhoneDevice } from '../services/phone'
-import { phoneService } from '../services/phone'
 import { devicesService } from '../services/devices'
 import { usePhoneStore } from '../stores/phone'
 import { usePhoneIdentity } from '../composables/usePhoneIdentity'
@@ -87,19 +86,26 @@ watch([callee, selectedDevice], ([value, deviceId]) => {
   if (value && !dialNumberError(value, selected.value?.phone_region)) void identities.resolve(value, deviceId)
 })
 
-onMounted(async () => {
-  if (!phone.initialized) await phone.initialize()
-  else {
-    try { await phone.refreshDevices() }
-    catch (error) { phone.error = phoneErrorMessage(error, t('calls.store.loadFailed')) }
-    await phone.syncActiveCalls()
-  }
-})
-
 const statusAbort = new AbortController()
 let statusPending = false
-let modeRevision = 0
 let pollError = ''
+
+onMounted(async () => {
+  if (!phone.initialized) return phone.initialize()
+  await Promise.all([phone.syncActiveCalls(), refreshPhoneDevices()])
+})
+
+async function refreshPhoneDevices() {
+  try {
+    if (!await phone.refreshDevices(statusAbort.signal)) return
+    if (pollError && phone.error === pollError) phone.clearError()
+    pollError = ''
+  } catch (error) {
+    pollError = phoneErrorMessage(error, t('calls.phone.refreshFailed'))
+    phone.error = pollError
+  }
+}
+
 const statusTimer = window.setInterval(async () => {
   const device = selected.value
   // Modem voice, and a software IMS start that answered 202 and is still
@@ -111,19 +117,8 @@ const statusTimer = window.setInterval(async () => {
   const connecting = device?.vowifi_enabled === true && softwareIMS && !isDeviceReady(device)
   if ((device?.phone_mode !== 'modem_voice' && !connecting) || statusPending || modePending.value) return
   statusPending = true
-  const revision = modeRevision
   try {
-    const devices = await phoneService.devices(statusAbort.signal)
-    if (!statusAbort.signal.aborted && !modePending.value && revision === modeRevision) {
-      phone.devices = devices
-      if (pollError && phone.error === pollError) phone.clearError()
-      pollError = ''
-    }
-  } catch (error) {
-    if (!statusAbort.signal.aborted && !modePending.value && revision === modeRevision) {
-      pollError = phoneErrorMessage(error, t('calls.phone.refreshFailed'))
-      phone.error = pollError
-    }
+    await refreshPhoneDevices()
   } finally { statusPending = false }
 }, 2_000)
 onUnmounted(() => { window.clearInterval(statusTimer); statusAbort.abort() })
@@ -196,6 +191,11 @@ const selectedModeBlocked = computed(() => selectedDeviceModeReasons.value
 const selectedStrategy = computed(() => selected.value?.data_strategy === 'always' ? 'always' : 'on_demand')
 const modePending = ref(false)
 
+function beginModeChange() {
+  modePending.value = true
+  phone.invalidateDeviceRequests()
+}
+
 function lebaraIdentityBusy(device?: PhoneDevice) {
   const status = device?.lebara_identity_status
   return status === 'recovering' || status === 'waiting_identity'
@@ -204,8 +204,7 @@ function lebaraIdentityBusy(device?: PhoneDevice) {
 async function retryLebaraIdentity() {
   const iccid = selected.value?.lebara_identity_iccid || selected.value?.iccid
   if (!selectedDevice.value || !iccid || modePending.value) return
-  modePending.value = true
-  modeRevision++
+  beginModeChange()
   phone.clearError()
   try {
     const result = await devicesService.recoverLebaraIdentity(selectedDevice.value, iccid)
@@ -222,10 +221,9 @@ async function retryLebaraIdentity() {
 // A failed enable can still have saved the policy (old task exiting,
 // superseded, start error): reload the devices in the background to show it.
 function voWiFiChangeError(result: { error?: { message?: string } }, fallback: string) {
-  const revision = modeRevision
-  void phoneService.devices(statusAbort.signal).then((devices) => {
-    if (revision === modeRevision) phone.devices = devices
-  }).catch(() => undefined)
+  void phone.refreshDevices(statusAbort.signal).catch((error) => {
+    phone.eventError = phoneErrorMessage(error, t('calls.phone.refreshFailed'))
+  })
   return new Error(result.error?.message || fallback)
 }
 
@@ -233,8 +231,7 @@ async function toggleWifiCalling(rawVal: string | number | boolean) {
   const enabled = rawVal === true
   if (!selectedDevice.value || !!call.value || modePending.value) return
   if (enabled === (selected.value?.vowifi_enabled === true)) return
-  modePending.value = true
-  modeRevision++
+  beginModeChange()
   phone.clearError()
   try {
     const result = enabled
@@ -271,8 +268,7 @@ async function changePhoneMode(mode: string | number | boolean | undefined) {
     if (mode === 'wifi') return
     if (selected.value && (isDeviceReady(selected.value) || selected.value.vowifi_active)) return
   }
-  modePending.value = true
-  modeRevision++
+  beginModeChange()
   phone.clearError()
   try {
     let connecting = false
@@ -314,8 +310,7 @@ async function changePhoneMode(mode: string | number | boolean | undefined) {
 
 async function changeDataStrategy(strategy: string) {
   if (!selectedDevice.value || !!call.value || modePending.value) return
-  modePending.value = true
-  modeRevision++
+  beginModeChange()
   phone.clearError()
   try {
     const result = await devicesService.enableVoWiFi(selectedDevice.value, {

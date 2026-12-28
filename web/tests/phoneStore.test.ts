@@ -538,3 +538,51 @@ test('resume supersedes an older request and disposal invalidates a pending resp
     assert.equal(store.currentCall, undefined)
   })
 })
+
+test('late device list cannot overwrite a newer mode or a newer page refresh', async () => {
+  await withRefreshServices(async () => [], async () => {
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    const stale: PhoneDevice = {
+      id: 'wwan0', name: 'Modem', iccid: '', voice: { ready: true }, phone_mode: 'wifi'
+    }
+    for (const initial of ['page', 'details']) {
+      const pending = deferred<PhoneDevice[]>()
+      phoneService.devices = () => pending.promise
+      const old = initial === 'page' ? store.refreshDevices() : store.refreshDetails()
+      phoneService.devices = async () => [{ ...stale, phone_mode: 'volte' }]
+      if (initial === 'page') await store.refreshDetails()
+      else await store.refreshDevices()
+      pending.resolve([stale])
+      await old
+      assert.equal(store.devices[0]?.phone_mode, 'volte')
+    }
+  })
+})
+
+test('device refresh ignores cancelled, superseded and disposed requests', async () => {
+  await withRefreshServices(async () => [], async () => {
+    setActivePinia(createPinia())
+    const store = usePhoneStore()
+    const pending = deferred<PhoneDevice[]>()
+    phoneService.devices = () => pending.promise
+    const controller = new AbortController()
+    const cancelled = store.refreshDevices(controller.signal)
+    controller.abort()
+    pending.resolve([])
+    assert.equal(await cancelled, false)
+
+    const delayed = deferred<PhoneDevice[]>()
+    phoneService.devices = () => delayed.promise
+    const outdated = store.refreshDevices()
+    store.invalidateDeviceRequests()
+    delayed.resolve([])
+    assert.equal(await outdated, false)
+
+    const late = store.refreshDevices()
+    store.dispose()
+    assert.equal(await late, false)
+    phoneService.devices = async () => { throw new Error('device error') }
+    await assert.rejects(store.refreshDevices(), /device error/)
+  })
+})

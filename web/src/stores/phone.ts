@@ -17,6 +17,7 @@ type PhoneState = {
   sessionRevision: number
   initialized: boolean
   loading: boolean
+  deviceRequestSequence: number
   devices: PhoneDevice[]
   calls: PhoneCall[]
   callsRevision: number
@@ -44,6 +45,7 @@ export const usePhoneStore = defineStore('phone', {
     sessionRevision: 0,
     initialized: false,
     loading: false,
+    deviceRequestSequence: 0,
     devices: [],
     calls: [],
     callsRevision: 0,
@@ -129,17 +131,29 @@ export const usePhoneStore = defineStore('phone', {
 
     async refreshDetails() {
       const session = this.sessionRevision
-      const [devices, history] = await Promise.all([phoneService.devices(), phoneService.history()])
+      const [, history] = await Promise.all([this.refreshDevices(), phoneService.history()])
       if (this.sessionRevision !== session) return
-      this.devices = devices
       this.history = history
     },
 
-    async refreshDevices() {
+    invalidateDeviceRequests() {
+      this.deviceRequestSequence += 1
+    },
+
+    async refreshDevices(signal?: AbortSignal) {
       const session = this.sessionRevision
-      const devices = await phoneService.devices()
-      if (this.sessionRevision !== session) return
-      this.devices = devices
+      const sequence = ++this.deviceRequestSequence
+      const stale = () => signal?.aborted || this.sessionRevision !== session
+        || this.deviceRequestSequence !== sequence
+      try {
+        const devices = await phoneService.devices(signal)
+        if (stale()) return false
+        this.devices = devices
+        return true
+      } catch (error) {
+        if (stale()) return false
+        throw error
+      }
     },
 
     async refreshActiveCalls() {
