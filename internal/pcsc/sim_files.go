@@ -41,7 +41,7 @@ func (session *Session) readIdentity(ctx context.Context, pin string) (Identity,
 		identity.MNCLength = readMNCLength(ctx, card)
 	}
 	if reselectUSIM(ctx, card, identity.USIMAID) {
-		identity.SPN = readSPN(ctx, card)
+		identity.SPN, _ = readSPN(ctx, card)
 	}
 	if reselectUSIM(ctx, card, identity.USIMAID) {
 		identity.SMSC = readSMSC(ctx, card)
