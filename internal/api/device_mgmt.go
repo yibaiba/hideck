@@ -1206,6 +1206,10 @@ type discoveredDevice struct {
 	StableUSBPath  string   `json:"stable_usb_path,omitempty"` // 不含总线号，新增 PC/SC 设备时存进 pcsc_usb_path
 	CardPresent    bool     `json:"card_present,omitempty"`
 	ATR            string   `json:"atr,omitempty"`
+	// 以下三项用来分辨同型号读卡器里的卡，只在 pcsc_only=1 时读取，号码只给后 4 位
+	CardOperator string `json:"card_operator,omitempty"`
+	PhoneTail    string `json:"phone_tail,omitempty"`
+	ICCIDTail    string `json:"iccid_tail,omitempty"`
 }
 
 var discoverQMIForMgmtFn = device.DiscoverQMIDevices
@@ -1216,6 +1220,7 @@ var probeIMEIViaMBIMForMgmtFn = device.ProbeIMEIViaMBIM
 var discoverPCSCReadersForMgmtFn = func(ctx context.Context) ([]pcsc.Reader, error) {
 	return pcsc.New().Readers(ctx)
 }
+var readPCSCCardForMgmtFn = (*device.Pool).ReadPCSCCard
 
 func ensureAddDeviceIMEI(cfg config.DeviceConfig, probe func(string) (string, error)) (config.DeviceConfig, error) {
 	if strings.TrimSpace(cfg.ControlDevice) == "" || config.NormalizeIMEI(cfg.ModemIMEI) != "" {
@@ -1235,6 +1240,16 @@ func (s *Server) handleDeviceMgmtDiscovered(c *gin.Context) {
 
 func (s *Server) useDeviceMgmtDiscovered(c businessContext) {
 	pcscReaders, pcscErr := discoverPCSCReadersForMgmtFn(businessRequestContext(c))
+	if strings.TrimSpace(c.Query("pcsc_only")) == "1" {
+		// 重新绑定读卡器用：不探测模组
+		readers := []discoveredDevice{}
+		if pcscErr == nil {
+			readers = buildDiscoveredPCSCDevices(pcscReaders, config.ListDevices())
+			s.identifyPCSCCards(businessRequestContext(c), pcscReaders, readers)
+		}
+		c.JSON(http.StatusOK, discoveredResponse(readers, pcscErr))
+		return
+	}
 	discoveredQMI, err := discoverQMIForMgmtFn()
 	if err != nil {
 		discoveredQMI = nil
@@ -1336,11 +1351,15 @@ func (s *Server) useDeviceMgmtDiscovered(c businessContext) {
 		out = append(out, buildDiscoveredPCSCDevices(pcscReaders, managed)...)
 	}
 
-	response := gin.H{"devices": out}
+	c.JSON(http.StatusOK, discoveredResponse(out, pcscErr))
+}
+
+func discoveredResponse(devices []discoveredDevice, pcscErr error) gin.H {
+	response := gin.H{"devices": devices}
 	if pcscErr != nil {
 		response["pcsc_error"] = pcscErr.Error()
 	}
-	c.JSON(http.StatusOK, response)
+	return response
 }
 
 func buildDiscoveredPCSCDevices(readers []pcsc.Reader, managed []config.DeviceConfig) []discoveredDevice {
@@ -1373,6 +1392,33 @@ func buildDiscoveredPCSCDevices(readers []pcsc.Reader, managed []config.DeviceCo
 	}
 	return result
 }
+
+// identifyPCSCCards 读出每个读卡器里的卡，供用户分辨同型号读卡器。devices 与 readers 顺序一致。
+func (s *Server) identifyPCSCCards(ctx context.Context, readers []pcsc.Reader, devices []discoveredDevice) {
+	var wg sync.WaitGroup
+	for i, reader := range readers {
+		if !reader.CardPresent {
+			continue
+		}
+		wg.Add(1)
+		go func(out *discoveredDevice) {
+			defer wg.Done()
+			identity, err := readPCSCCardForMgmtFn(s.pool, ctx, reader, readers)
+			if err != nil {
+				logger.Warn("读卡器的卡片信息没有读全", "reader", reader.Name, "usb_path", reader.USBPath,
+					"iccid_read", identity.ICCID != "", "err", err)
+			}
+			phone, err := db.GetPhoneNumberByIMSIOrICCID("", identity.ICCID)
+			if err != nil {
+				logger.Warn("查询读卡器卡片的本机号码失败", "reader", reader.Name, "err", err)
+			}
+			out.CardOperator, out.PhoneTail, out.ICCIDTail = identity.SPN, lastFour(phone), lastFour(identity.ICCID)
+		}(&devices[i])
+	}
+	wg.Wait()
+}
+
+func lastFour(value string) string { return value[max(0, len(value)-4):] }
 
 func buildDiscoveredDevice(hw device.CompatibleModem, configured bool, configuredID string, degraded bool) discoveredDevice {
 	return discoveredDevice{
@@ -1754,6 +1800,8 @@ func (s *Server) useDeviceMgmtUpdateDevice(c businessContext) {
 		if err := s.pool.RebuildWorker(id); err != nil {
 			logger.Error("重建 Worker 失败", "device", id, "err", err)
 			warningMessage = joinWarningMessages(warningMessage, "配置已保存，但运行时重建失败: "+err.Error())
+		} else if strings.EqualFold(strings.TrimSpace(newCfg.DeviceBackend), pcsc.HardwareKind) {
+			requiresRestart = false // 重建已换用新配置，不用再重启 HiDeck
 		}
 	}
 

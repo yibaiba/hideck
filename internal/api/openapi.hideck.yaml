@@ -1774,6 +1774,12 @@ paths:
           schema:
             type: string
             enum: ['0', '1']
+        - in: query
+          name: pcsc_only
+          schema:
+            type: string
+            description: Set to 1 to list only PC/SC readers, without probing modems, and to read the card in each reader so that readers of one model can be told apart.
+            enum: ['0', '1']
       responses:
         '200':
           description: 发现结果
@@ -6433,6 +6439,15 @@ components:
           type: boolean
         atr:
           type: string
+        card_operator:
+          type: string
+          description: Operator name stored on the card in a PC/SC reader. Only with pcsc_only=1; no SIM PIN is sent.
+        phone_tail:
+          type: string
+          description: Last 4 digits of the card's known phone number. Only with pcsc_only=1.
+        iccid_tail:
+          type: string
+          description: Last 4 digits of the card's ICCID. Only with pcsc_only=1.
         network_capable:
           type: boolean
         configured:

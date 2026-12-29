@@ -19,8 +19,7 @@ type pcscReaderSelection struct {
 // worker's cleanup removes only that worker's claim, never its replacement's.
 func (p *Pool) claimPCSCReaderLocked(worker *Worker, selection pcscReaderSelection) error {
 	for owner, claimed := range p.pcscReaderClaims {
-		if owner != worker && (pcscReaderClaimMatches(claimed.Selector(), selection) ||
-			pcscReaderClaimMatches(pcscSelector(owner.Config), selection)) {
+		if owner != worker && pcscClaimHolds(owner, claimed, selection) {
 			return pcscReaderClaimError(owner.ID, selection.reader)
 		}
 	}
@@ -35,6 +34,22 @@ func (p *Pool) claimPCSCReaderLocked(worker *Worker, selection pcscReaderSelecti
 	}
 	p.pcscReaderClaims[worker] = selection.reader
 	return nil
+}
+
+func (p *Pool) pcscReaderOwner(selection pcscReaderSelection) *Worker {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for owner, claimed := range p.pcscReaderClaims {
+		if pcscClaimHolds(owner, claimed, selection) {
+			return owner
+		}
+	}
+	return nil
+}
+
+func pcscClaimHolds(owner *Worker, claimed pcsc.Reader, selection pcscReaderSelection) bool {
+	return pcscReaderClaimMatches(claimed.Selector(), selection) ||
+		pcscReaderClaimMatches(pcscSelector(owner.Config), selection)
 }
 
 func pcscReaderClaimMatches(selector pcsc.Selector, selection pcscReaderSelection) bool {
