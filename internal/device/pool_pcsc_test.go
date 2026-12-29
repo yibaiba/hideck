@@ -3,7 +3,10 @@ package device
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/config"
@@ -136,5 +139,25 @@ func TestReconcilePCSCReadersRemovesWorkerAfterCardRemoval(t *testing.T) {
 	}
 	if len(pool.cfg.Devices) != 1 || pool.cfg.Devices[0].ID != cfg.ID {
 		t.Fatalf("configured reader was removed during hot-unplug: %+v", pool.cfg.Devices)
+	}
+}
+
+func TestRebuildOfAnOfflinePCSCDeviceDoesNotWaitForItself(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("devices:\n  - id: a\n    device_backend: pcsc\n    pcsc_usb_path: 5-4\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.InitGlobalManager(path); err != nil {
+		t.Fatal(err)
+	}
+	p := NewPool(&config.Config{})
+	t.Cleanup(p.cancel)
+	p.pcscService = pcsc.NewWithBackend(&pcscReaderStateBackend{})
+	started := time.Now()
+	if err := p.RebuildWorker("a"); !errors.Is(err, pcsc.ErrReaderNotFound) {
+		t.Fatalf("err = %v, want the startup error", err)
+	}
+	if took := time.Since(started); took > 5*time.Second {
+		t.Fatalf("rebuild took %s: it waited for its own rebuilding mark", took)
 	}
 }

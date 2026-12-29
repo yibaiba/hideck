@@ -2200,6 +2200,7 @@ func partitionManagedDevices(devices []config.DeviceConfig) ([]config.DeviceConf
 // 用于需要完全重新初始化的场景（如底盘模式切换或补建 QMI Core）。
 func (p *Pool) RebuildWorker(deviceID string) error {
 	p.mu.Lock()
+	offline := p.workers[deviceID] == nil && !p.rebuilding[deviceID]
 	p.rebuilding[deviceID] = true
 	p.mu.Unlock()
 
@@ -2232,14 +2233,17 @@ func (p *Pool) RebuildWorker(deviceID string) error {
 		logger.Warn("RebuildWorker 停止旧 VoWiFi 失败", "device", deviceID, "err", err)
 	}
 
-	// 移除旧 Worker
-	if err := p.RemoveWorker(deviceID); err != nil {
-		if vowifihost.IsOldTaskRunning(err) {
-			return fmt.Errorf("RebuildWorker 中止，旧 VoWiFi 任务未退出: %w", err)
+	// 移除旧 Worker。离线的 PC/SC 设备没有旧 Worker：RemoveWorker 会把上面的 rebuilding
+	// 标记当成别处正在初始化，等满 10 秒才返回。
+	if !offline || resolvedBackendMode(*cfg) != backend.BackendPCSC {
+		if err := p.RemoveWorker(deviceID); err != nil {
+			if vowifihost.IsOldTaskRunning(err) {
+				return fmt.Errorf("RebuildWorker 中止，旧 VoWiFi 任务未退出: %w", err)
+			}
+			logger.Warn("RebuildWorker 移除旧 Worker 失败", "device", deviceID, "err", err)
 		}
-		logger.Warn("RebuildWorker 移除旧 Worker 失败", "device", deviceID, "err", err)
+		time.Sleep(1 * time.Second) // 等待资源释放
 	}
-	time.Sleep(1 * time.Second) // 等待资源释放
 
 	// 在移交控制权给 AddWorkerFromConfig 之前，主动释放占坑锁。
 	// 因为 AddWorkerFromConfig 内部也依赖这把锁来防御健康检查。
