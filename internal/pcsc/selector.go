@@ -1,6 +1,9 @@
 package pcsc
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 func (selector Selector) UsesUSBPath() bool {
 	path := strings.TrimSpace(selector.USBPath)
@@ -20,6 +23,28 @@ func (selector Selector) readerName() string {
 
 func (reader Reader) Selector() Selector {
 	return Selector{USBPath: strings.TrimSpace(reader.USBPath), ReaderName: strings.TrimSpace(reader.Name)}
+}
+
+// MatchesUSBPath accepts the current sysfs name and the stable path, both only as
+// a whole: a matching port number alone may be another controller's reader.
+func (reader Reader) MatchesUSBPath(path string) bool {
+	path = strings.TrimSpace(path)
+	return path != "" && (path == strings.TrimSpace(reader.USBPath) || path == reader.StableUSBPath)
+}
+
+// NotFoundError reports the binding and what was actually connected, so a
+// renumbered bus, an unreadable USB path and an absent reader can be told apart.
+func NotFoundError(readers []Reader, selector Selector) error {
+	found := make([]string, 0, len(readers))
+	for _, reader := range readers {
+		entry := fmt.Sprintf("{name=%q usb_path=%q stable_usb_path=%q", reader.Name, reader.USBPath, reader.StableUSBPath)
+		if reader.PathError != "" {
+			entry += fmt.Sprintf(" path_error=%q", reader.PathError)
+		}
+		found = append(found, entry+"}")
+	}
+	return fmt.Errorf("%w: pcsc_usb_path=%q pcsc_reader_name=%q connected=[%s]",
+		ErrReaderNotFound, selector.USBPath, selector.ReaderName, strings.Join(found, " "))
 }
 
 // ConflictsWith compares configured identities without turning a USB binding's
@@ -44,7 +69,7 @@ func MatchReader(readers []Reader, selector Selector) (Reader, bool) {
 	path := strings.TrimSpace(selector.USBPath)
 	candidates := make([]Reader, 0, 1)
 	for _, reader := range readers {
-		if strings.TrimSpace(reader.USBPath) == path {
+		if reader.MatchesUSBPath(path) {
 			candidates = append(candidates, reader)
 		}
 	}

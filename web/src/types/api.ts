@@ -372,6 +372,7 @@ export type DiscoveredDevice = {
   mode?: 'qmi' | 'mbim' | 'ecm' | 'rndis' | 'ncm' | 'pcsc' | 'unknown'
   hardware_kind?: 'pcsc'
   reader_name?: string
+  stable_usb_path?: string
   card_present?: boolean
   atr?: string
   network_capable?: boolean

@@ -60,7 +60,8 @@ func (p *Pool) addPCSCWorkerFromConfig(devCfg config.DeviceConfig, attempt uint6
 	if w.CurrentICCID() != "" {
 		p.resolveAndApplyPolicy(w, "pcsc_startup")
 	}
-	logger.Info("PC/SC 读卡器设备已启动", "device", devCfg.ID, "reader", reader.Name, "usb_path", reader.USBPath)
+	logger.Info("PC/SC 读卡器设备已启动", "device", devCfg.ID, "reader", reader.Name, "usb_path", reader.USBPath,
+		"stable_usb_path", reader.StableUSBPath, "path_error", reader.PathError, "bound_by", devCfg.PCSCUSBPath)
 	return w, nil
 }
 
@@ -106,6 +107,14 @@ func (p *Pool) reconcilePCSCReader(
 	reader, found := pcsc.MatchReader(readers, pcscSelector(cfg))
 	worker := p.GetWorker(cfg.ID)
 	if !found || !reader.CardPresent {
+		if worker == nil && opts.quiet {
+			return
+		}
+		reason := pcsc.ErrNoCard
+		if !found {
+			reason = pcsc.NotFoundError(readers, pcscSelector(cfg))
+		}
+		logger.Info("PC/SC 读卡器未就绪", "device", cfg.ID, "reason", reason)
 		p.removeMissingPCSCWorker(opts, cfg, worker)
 		return
 	}
@@ -113,7 +122,7 @@ func (p *Pool) reconcilePCSCReader(
 		return
 	}
 	logger.Info("检测到 PC/SC 卡片上线，自动启动", "device", cfg.ID, "reader", reader.Name)
-	startedWorker, err := p.AddWorkerFromConfig(bindPCSCReader(cfg, reader))
+	startedWorker, err := p.AddWorkerFromConfig(cfg)
 	if err != nil {
 		logger.Warn("自动启动 PC/SC 设备失败", "device", cfg.ID, "err", err)
 		return
@@ -155,7 +164,7 @@ func (p *Pool) pcscMonitorLoop() {
 		case <-ticker.C:
 			devices := p.managedDevices()
 			_, readers := partitionManagedDevices(devices)
-			if err := p.reconcilePCSCReaders(rescanReconnectOptions{}, devices, readers); err != nil {
+			if err := p.reconcilePCSCReaders(rescanReconnectOptions{quiet: true}, devices, readers); err != nil {
 				logger.Debug("PC/SC 卡片状态轮询失败", "err", err)
 			}
 		}
@@ -193,7 +202,7 @@ func resolvePCSCReader(ctx context.Context, service *pcsc.Service, selector pcsc
 	}
 	reader, ok := pcsc.MatchReader(readers, selector)
 	if !ok {
-		return pcscReaderSelection{}, pcsc.ErrReaderNotFound
+		return pcscReaderSelection{}, pcsc.NotFoundError(readers, selector)
 	}
 	if !reader.CardPresent {
 		return pcscReaderSelection{}, pcsc.ErrNoCard
@@ -203,7 +212,12 @@ func resolvePCSCReader(ctx context.Context, service *pcsc.Service, selector pcsc
 
 func bindPCSCReader(cfg config.DeviceConfig, reader pcsc.Reader) config.DeviceConfig {
 	cfg.PCSCReaderName = reader.Name
-	cfg.PCSCUSBPath = reader.USBPath
+	// A stable binding stays valid if the bus is renumbered while the worker runs.
+	if reader.StableUSBPath != "" && strings.TrimSpace(cfg.PCSCUSBPath) == reader.StableUSBPath {
+		cfg.PCSCUSBPath = reader.StableUSBPath
+	} else {
+		cfg.PCSCUSBPath = reader.USBPath
+	}
 	cfg.ControlDevice = reader.Name
 	cfg.USBPath = reader.USBPath
 	cfg.DeviceBackend = config.ESIMTransportPCSC

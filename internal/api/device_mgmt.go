@@ -1203,6 +1203,7 @@ type discoveredDevice struct {
 	Degraded       bool     `json:"degraded,omitempty"` // 探不到 IMEI,无法确立身份,不可直接添加
 	HardwareKind   string   `json:"hardware_kind,omitempty"`
 	ReaderName     string   `json:"reader_name,omitempty"`
+	StableUSBPath  string   `json:"stable_usb_path,omitempty"` // 不含总线号，新增 PC/SC 设备时存进 pcsc_usb_path
 	CardPresent    bool     `json:"card_present,omitempty"`
 	ATR            string   `json:"atr,omitempty"`
 }
@@ -1365,7 +1366,7 @@ func buildDiscoveredPCSCDevices(readers []pcsc.Reader, managed []config.DeviceCo
 		result = append(result, discoveredDevice{
 			DiscoveryKey: discoveryKey, ControlPath: reader.Name, USBPath: reader.USBPath,
 			DriverName: "pcsc", Mode: pcsc.HardwareKind, HardwareKind: pcsc.HardwareKind,
-			ReaderName: reader.Name, CardPresent: reader.CardPresent, ATR: reader.ATR,
+			ReaderName: reader.Name, StableUSBPath: reader.StableUSBPath, CardPresent: reader.CardPresent, ATR: reader.ATR,
 			NetworkCapable: false, Configured: configuredID != "", ConfiguredID: configuredID,
 			Degraded: !reader.CardPresent,
 		})

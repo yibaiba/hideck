@@ -2074,6 +2074,7 @@ func qmiHealthyWorkerAttachmentUpdate(worker *Worker, live QMIDevice) (bool, con
 type rescanReconnectOptions struct {
 	targetDeviceID string
 	manualReboot   bool
+	quiet          bool // 2 秒一次的读卡器轮询：离线设备不重复记日志
 }
 
 func (opts rescanReconnectOptions) allowWorkerMutation(deviceID string) bool {
