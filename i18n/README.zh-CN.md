@@ -18,7 +18,7 @@
 
 通过浏览器或支持 MCP 的 AI 助手管理 USB 模组、蜂窝代理、短信、WiFi calling / IMS 通话、eSIM 和自动任务。
 
-[下载 v2.1.49](https://github.com/yibaiba/hideck/releases/tag/v2.1.49) · [更新记录](../CHANGELOG.md) · [接入 AI 助手](#mcp--ai-助手)
+[下载 v2.1.50](https://github.com/yibaiba/hideck/releases/tag/v2.1.50) · [更新记录](../CHANGELOG.md) · [接入 AI 助手](#mcp--ai-助手)
 
 | | |
 | --- | --- |
@@ -71,7 +71,7 @@ curl -fsSL https://raw.githubusercontent.com/yibaiba/hideck/main/deploy.sh | \
 
 镜像：`yibaiba/hideck:latest`。Compose 使用 `network_mode: host`、`privileged: true`、`/dev`，数据在 `config/`、`data/`、`logs/`。见 [DOCKERHUB.md](../DOCKERHUB.md) 和 [HTTPS / WebRTC](../docs/https-webrtc.md)。
 
-飞牛 fnOS 可从[发布页](https://github.com/yibaiba/hideck/releases/tag/v2.1.49)下载 `hideck_2.1.49_fnos.fpk` 及校验文件，手动安装。包内使用固定版本的 Docker 镜像，提供桌面入口和持久化目录；[安装条件与验证范围](../packaging/fnos/README.md)中列出了仍需真机验收的项目。
+飞牛 fnOS 可从[发布页](https://github.com/yibaiba/hideck/releases/tag/v2.1.50)下载 `hideck_2.1.50_fnos.fpk` 及校验文件，手动安装。包内使用固定版本的 Docker 镜像，提供桌面入口和持久化目录；[安装条件与验证范围](../packaging/fnos/README.md)中列出了仍需真机验收的项目。
 
 ```bash
 docker compose ps
@@ -81,6 +81,8 @@ docker compose logs -f hideck
 使用 PC/SC USB 读卡器时，还需配置宿主机服务及可选 Compose 覆盖文件，见 [Docker PC/SC 说明](../DOCKERHUB.md#pcsc-smart-card-readers)。
 
 ### 读卡器与电话音频
+
+在 Linux 上，新增 PC/SC 读卡器时优先按 USB 控制器和物理插口绑定。旧配置不会自动迁移。主机重启后设备离线或更换插口时，打开设备的「配置」页，展开「绑定读卡器插口」，核对运营商和手机号或 ICCID 尾号，选中读卡器后保存。迁移和降级步骤见[读卡器绑定说明](../docs/pcsc-reader-binding.md)。
 
 在 macOS 上，PC/SC 读卡器报告协议不匹配或卡片无响应时，HiDeck 会自动使用 T=0 重试一次，无需额外设置。若仍只能看到读卡器，请检查卡片接触情况和读卡器兼容性。
 
@@ -129,21 +131,21 @@ curl -fsSL https://raw.githubusercontent.com/yibaiba/hideck/main/deploy-binary.s
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yibaiba/hideck/main/deploy-binary.sh | \
   HIDECK_DIR=/opt/hideck \
-  HIDECK_VERSION=v2.1.49 \
+  HIDECK_VERSION=v2.1.50 \
   HIDECK_ARCH=linux_amd64 sh
 ```
 
 | 文件 | 平台 |
 | --- | --- |
-| `hideck_v2.1.49_linux_amd64` | x86_64，glibc + UPX |
-| `hideck_v2.1.49_linux_arm64` | ARM64 / 树莓派 OS 64 位，glibc + UPX |
-| `hideck_v2.1.49_linux_armv7` | 32 位 ARM，glibc + UPX |
-| `hideck_v2.1.49_openwrt_amd64` | OpenWrt x86_64，musl 静态，不压 UPX |
-| `hideck_v2.1.49_openwrt_arm64` | OpenWrt aarch64 |
-| `hideck_v2.1.49_openwrt_armv7` | OpenWrt 32 位 ARM |
-| `hideck_v2.1.49_openwrt_dynamic_amd64` | OpenWrt x86_64，动态 musl，可使用 MP3 编码 |
-| `hideck_v2.1.49_openwrt_dynamic_arm64` | OpenWrt aarch64，动态 musl，可使用 MP3 编码 |
-| `hideck_v2.1.49_openwrt_dynamic_armv7` | OpenWrt 32 位 ARM，动态 musl，可使用 MP3 编码 |
+| `hideck_v2.1.50_linux_amd64` | x86_64，glibc + UPX |
+| `hideck_v2.1.50_linux_arm64` | ARM64 / 树莓派 OS 64 位，glibc + UPX |
+| `hideck_v2.1.50_linux_armv7` | 32 位 ARM，glibc + UPX |
+| `hideck_v2.1.50_openwrt_amd64` | OpenWrt x86_64，musl 静态，不压 UPX |
+| `hideck_v2.1.50_openwrt_arm64` | OpenWrt aarch64 |
+| `hideck_v2.1.50_openwrt_armv7` | OpenWrt 32 位 ARM |
+| `hideck_v2.1.50_openwrt_dynamic_amd64` | OpenWrt x86_64，动态 musl，可使用 MP3 编码 |
+| `hideck_v2.1.50_openwrt_dynamic_arm64` | OpenWrt aarch64，动态 musl，可使用 MP3 编码 |
+| `hideck_v2.1.50_openwrt_dynamic_armv7` | OpenWrt 32 位 ARM，动态 musl，可使用 MP3 编码 |
 
 OpenWrt 只用 `openwrt_*`。包管理附件和二进制安装脚本继续使用静态版本；动态版本需要匹配的运行库，供通话 MP3 录音使用，见 [OpenWrt 打包说明](../packaging/openwrt/README.md#openwrt-dynamic-musl)。
 
