@@ -3,7 +3,10 @@ package pcsc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+
+	"github.com/yibaiba/hideck/internal/modem"
 )
 
 func decodeSwappedBCD(value []byte, dropFirstNibble bool) string {
@@ -139,15 +142,23 @@ func takeLV(data []byte) (value, rest []byte, ok bool) {
 	return data[1 : 1+length], data[1+length:], true
 }
 
-func readSPN(ctx context.Context, card Card) string {
+func readSPN(ctx context.Context, card Card) (string, error) {
 	if err := selectFile(ctx, card, []byte{0x6F, 0x46}); err != nil {
-		return ""
+		return "", fmt.Errorf("pcsc: select EF_SPN: %w", err)
 	}
 	data, err := readBinary(ctx, card, 17)
-	if err != nil || len(data) < 2 {
-		return ""
+	if err != nil {
+		return "", fmt.Errorf("pcsc: read EF_SPN: %w", err)
 	}
-	return strings.TrimSpace(strings.TrimRight(string(data[1:]), "\x00\xFF"))
+	if len(data) < 2 {
+		return "", nil
+	}
+	// Only the UCS2 forms need decoding. Some cards store plain UTF-8, which the
+	// GSM 7-bit fallback in DecodeEFSPN would cut short.
+	if data[1] >= 0x80 && data[1] <= 0x82 {
+		return modem.DecodeEFSPN(data)
+	}
+	return strings.TrimSpace(strings.TrimRight(string(data[1:]), "\x00\xFF")), nil
 }
 
 func readSMSC(ctx context.Context, card Card) string {

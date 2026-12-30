@@ -217,6 +217,25 @@ func (service *Service) ReadIdentity(ctx context.Context, selector Selector, pin
 	return session.readIdentity(ctx, pin)
 }
 
+// ReadPublicIdentity reads the ICCID and the operator name, and never sends a PIN.
+// When only the operator name cannot be read, the ICCID is returned with the error.
+func (service *Service) ReadPublicIdentity(ctx context.Context, selector Selector) (Identity, error) {
+	var identity Identity
+	session, err := service.OpenSession(ctx, selector)
+	if err != nil {
+		return identity, err
+	}
+	defer session.Close()
+	if identity.ICCID, err = readICCID(ctx, session.card); err != nil {
+		return identity, err
+	}
+	if _, err = selectUSIM(ctx, session.card); err != nil {
+		return identity, err
+	}
+	identity.SPN, err = readSPN(ctx, session.card)
+	return identity, err
+}
+
 func requireService(service *Service) error {
 	if service == nil || service.backend == nil {
 		return ErrUnavailable

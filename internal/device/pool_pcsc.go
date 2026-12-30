@@ -17,6 +17,8 @@ import (
 	"github.com/yibaiba/hideck/pkg/smscodec"
 )
 
+var pcscCardReadTimeout = 3 * time.Second
+
 func pcscSelector(cfg config.DeviceConfig) pcsc.Selector {
 	return pcsc.Selector{
 		USBPath: strings.TrimSpace(cfg.PCSCUSBPath), ReaderName: strings.TrimSpace(cfg.PCSCReaderName),
@@ -72,6 +74,37 @@ func (p *Pool) sharedPCSCService() *pcsc.Service {
 		p.pcscService = pcsc.New()
 	}
 	return p.pcscService
+}
+
+// ReadPCSCCard identifies the card in one of the scanned readers. The worker that holds the reader already
+// knows its card, so only a free reader is opened. PC/SC calls ignore ctx, so the wait is
+// bounded here: one stuck card must not block the whole reader list.
+func (p *Pool) ReadPCSCCard(ctx context.Context, reader pcsc.Reader, readers []pcsc.Reader) (pcsc.Identity, error) {
+	if owner := p.pcscReaderOwner(pcscReaderSelection{reader: reader, readers: readers}); owner != nil {
+		status := owner.ProjectDeviceStatus()
+		return pcsc.Identity{ICCID: status.ICCID, SPN: status.NativeSPN}, nil
+	}
+	selector := reader.Selector()
+	if reader.StableUSBPath != "" {
+		selector.USBPath = reader.StableUSBPath
+	}
+	ctx, cancel := context.WithTimeout(ctx, pcscCardReadTimeout)
+	defer cancel()
+	type result struct {
+		identity pcsc.Identity
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		identity, err := p.sharedPCSCService().ReadPublicIdentity(ctx, selector)
+		done <- result{identity, err}
+	}()
+	select {
+	case read := <-done:
+		return read.identity, read.err
+	case <-ctx.Done():
+		return pcsc.Identity{}, fmt.Errorf("读卡没有完成，上限 %s: %w", pcscCardReadTimeout, ctx.Err())
+	}
 }
 
 func (p *Pool) reconcilePCSCReaders(opts rescanReconnectOptions, allDevices, devices []config.DeviceConfig) error {

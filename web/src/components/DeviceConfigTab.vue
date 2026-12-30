@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { t } from '../i18n'
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { ElMessage } from 'element-plus'
 import {
   ArrowSync24Regular,
   Router24Regular,
   Delete24Regular,
   Save24Regular
 } from '@vicons/fluent'
-import type { DeviceConfigDTO, DeviceOverviewItem } from '../types/api'
+import type { DeviceConfigDTO, DeviceOverviewItem, DiscoveredDevice } from '../types/api'
+import { devicesService } from '../services/devices'
 import { normalizeManagedDeviceBackend } from '../utils/deviceBackend'
+import { bindingLabel, pcscBinding, readerLabel, rebindableReaders } from '../utils/pcscBinding'
 import MBNPanel from './MBNPanel.vue'
 
 const props = defineProps<{
@@ -36,6 +39,33 @@ const isManagedBackend = computed(
 )
 const isPCSCBackend = computed(() => configuredBackend.value === 'pcsc')
 const expandedSettings = ref<string[]>([])
+const discovered = ref<DiscoveredDevice[]>([])
+const discovering = ref(false)
+const readers = computed(() => rebindableReaders(discovered.value, props.editConfig?.id || ''))
+let discoverRequest = 0
+onBeforeUnmount(() => { discoverRequest++ })
+
+async function discoverReaders() {
+  const request = ++discoverRequest
+  discovered.value = []
+  discovering.value = true
+  const result = await devicesService.listDiscovered(true)
+  if (request !== discoverRequest) return
+  discovering.value = false
+  if (!result.ok) {
+    ElMessage.error(result.error.message)
+    return
+  }
+  discovered.value = result.data.devices
+  if (result.data.pcscError) {
+    ElMessage.warning(t('deviceOps.devices.pcScReaderDiscoveryFailed', { pcscDiscoveryError: result.data.pcscError }))
+  }
+}
+
+function rebindReader(key: string) {
+  const reader = readers.value.find((item) => item.discovery_key === key)
+  if (reader && props.editConfig) Object.assign(props.editConfig, pcscBinding(reader))
+}
 </script>
 
 <template>
@@ -66,6 +96,27 @@ const expandedSettings = ref<string[]>([])
           <div class="config-field">
             <label>{{ isPCSCBackend ? t('deviceOps.configTab.readerName') : t('deviceOps.configTab.imeiBinding') }}</label>
             <el-input :model-value="isPCSCBackend ? editConfig.pcsc_reader_name : editConfig.modem_imei" disabled :placeholder="t('deviceOps.configTab.detectedAutomaticallyAndBoundWhen')" />
+          </div>
+          <div v-if="isPCSCBackend" class="config-field" :title="editConfig.pcsc_usb_path">
+            <label>{{ t('deviceOps.configTab.readerBinding') }}</label>
+            <!-- No option has this text as its value, so the box always shows the binding that Save will write. -->
+            <el-select
+              :model-value="bindingLabel(editConfig.pcsc_reader_name, editConfig.pcsc_usb_path)"
+              :loading="discovering"
+              :disabled="saving"
+              :no-data-text="t('deviceOps.configTab.noReaderAvailable')"
+              :aria-label="t('deviceOps.configTab.readerBinding')"
+              @visible-change="(open: boolean) => open && discoverReaders()"
+              @change="rebindReader"
+            >
+              <el-option
+                v-for="reader in readers"
+                :key="reader.discovery_key"
+                :value="reader.discovery_key"
+                :label="readerLabel(reader)"
+                :title="pcscBinding(reader).pcsc_usb_path"
+              />
+            </el-select>
           </div>
 
           <h3>{{ t('deviceOps.configTab.detectedPortsReadOnly') }}</h3>

@@ -189,3 +189,47 @@ func TestPCSCClosingStableClaimFollowsARenumberedBus(t *testing.T) {
 		t.Fatalf("closed worker kept the reader: %v", err)
 	}
 }
+
+func TestReadPCSCCardGivesUpOnAStuckReader(t *testing.T) {
+	previous := pcscCardReadTimeout
+	pcscCardReadTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { pcscCardReadTimeout = previous })
+	p := NewPool(&config.Config{})
+	t.Cleanup(p.cancel)
+	b := &blockedPCSCOpen{entered: make(chan struct{}), release: make(chan struct{})}
+	p.pcscService = pcsc.NewWithBackend(b)
+	reader := pcsc.Reader{Name: "Reader A", USBPath: "1-2"}
+	readers := []pcsc.Reader{reader}
+	for range 2 {
+		if _, err := p.ReadPCSCCard(context.Background(), reader, readers); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("err = %v, want a timeout", err)
+		}
+	}
+	if got := b.opens.Load(); got != 1 {
+		t.Fatalf("a stuck reader was opened %d times, want 1", got)
+	}
+	close(b.release)
+	pcscCardReadTimeout = 5 * time.Second
+	if _, err := p.ReadPCSCCard(context.Background(), reader, readers); !errors.Is(err, pcsc.ErrNoCard) {
+		t.Fatalf("err = %v, want the reader to be usable again", err)
+	}
+}
+
+func TestReadPCSCCardAsksTheWorkerThatHoldsTheReader(t *testing.T) {
+	p := NewPool(&config.Config{})
+	t.Cleanup(p.cancel)
+	b := &blockedPCSCOpen{entered: make(chan struct{}), release: make(chan struct{})}
+	close(b.release)
+	p.pcscService = pcsc.NewWithBackend(b)
+	held := pcsc.Reader{Name: "Reader A", USBPath: "1-2", CardPresent: true}
+	owner := &Worker{ID: "a", Config: bindPCSCReader(config.DeviceConfig{ID: "a"}, held)}
+	owner.state.Identity.ICCID, owner.state.Identity.NativeSPN = "8900000000000001111", "Operator A"
+	p.pcscReaderClaims = map[*Worker]pcsc.Reader{owner: held}
+	renamed := pcsc.Reader{Name: "Reader B", USBPath: held.USBPath, CardPresent: true}
+	for _, reader := range []pcsc.Reader{held, renamed} {
+		got, err := p.ReadPCSCCard(context.Background(), reader, []pcsc.Reader{reader})
+		if err != nil || got.ICCID != "8900000000000001111" || got.SPN != "Operator A" || b.opens.Load() != 0 {
+			t.Fatalf("%s: identity=%+v err=%v opens=%d", reader.Name, got, err, b.opens.Load())
+		}
+	}
+}

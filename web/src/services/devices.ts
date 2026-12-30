@@ -133,9 +133,10 @@ export const devicesService = {
       return (res?.data?.config || null) as DeviceConfigDTO | null
     })
   },
-  listDiscovered() {
+  /** With pcscOnly the server skips the modems and reads the card in each reader. */
+  listDiscovered(pcscOnly = false) {
     return callService(async () => {
-      const res = await api.get('/devices/discovered', { params: { with_imei: 1 } })
+      const res = await api.get('/devices/discovered', { params: pcscOnly ? { pcsc_only: 1 } : { with_imei: 1 } })
       return {
         devices: (res.data?.devices || []) as DiscoveredDevice[],
         pcscError: typeof res.data?.pcsc_error === 'string' ? res.data.pcsc_error : ''

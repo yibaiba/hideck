@@ -1,9 +1,15 @@
 package api
 
 import (
+	"context"
+	"reflect"
+	"sync/atomic"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/yibaiba/hideck/internal/config"
+	"github.com/yibaiba/hideck/internal/db"
+	"github.com/yibaiba/hideck/internal/device"
 	"github.com/yibaiba/hideck/internal/pcsc"
 )
 
@@ -49,5 +55,67 @@ func TestPCSCDiscoveryOffersStablePathAndRecognizesBothForms(t *testing.T) {
 		if len(got) != 1 || got[0].ConfiguredID != "a" || got[0].USBPath != "4-4" || got[0].StableUSBPath != stable {
 			t.Fatalf("pcsc_usb_path=%s: %+v", path, got)
 		}
+	}
+}
+
+func TestPCSCOnlyDiscoveryReadsCardsAndSkipsModems(t *testing.T) {
+	const knownICCID, newICCID = "8900000000000001111", "8900000000000003333"
+	gin.SetMode(gin.TestMode)
+	initDeviceMgmtPhoneTestDB(t)
+	path := writeDeviceMgmtDiscoveryConfig(t, `
+server:
+  port: ":7575"
+devices: []
+`)
+	if err := config.InitGlobalManager(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.DB.Create(&db.SIMSubscription{IMSI: "001010000000001", CurrentICCID: knownICCID, PhoneNumber: "+15550001234"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	restoreDiscoveryStubs(t)
+	modemScans := 0
+	discoverQMIForMgmtFn = func() ([]device.QMIDevice, error) { modemScans++; return nil, nil }
+	discoverCompatibleModemsFromQMIFn = func([]device.QMIDevice) ([]device.CompatibleModem, error) { return nil, nil }
+	discoverPCSCReadersForMgmtFn = func(context.Context) ([]pcsc.Reader, error) {
+		return []pcsc.Reader{
+			{Name: "Empty", USBPath: "1-3"},
+			{Name: "Known", USBPath: "1-1", StableUSBPath: "0000:00:14.0/usb2/1", CardPresent: true},
+			{Name: "New", USBPath: "1-4", CardPresent: true},
+			{Name: "Broken", USBPath: "1-5", CardPresent: true},
+		}, nil
+	}
+	var reads atomic.Int32
+	previous := readPCSCCardForMgmtFn
+	t.Cleanup(func() { readPCSCCardForMgmtFn = previous })
+	readPCSCCardForMgmtFn = func(_ *device.Pool, _ context.Context, reader pcsc.Reader, _ []pcsc.Reader) (pcsc.Identity, error) {
+		reads.Add(1)
+		switch reader {
+		case pcsc.Reader{Name: "Known", USBPath: "1-1", StableUSBPath: "0000:00:14.0/usb2/1", CardPresent: true}:
+			return pcsc.Identity{ICCID: knownICCID, SPN: "Operator A"}, nil
+		case pcsc.Reader{Name: "New", USBPath: "1-4", CardPresent: true}:
+			return pcsc.Identity{ICCID: newICCID}, pcsc.ErrUSIMUnavailable
+		}
+		return pcsc.Identity{}, pcsc.ErrNoCard
+	}
+	srv := &Server{pool: device.NewPool(&config.Config{}), configPath: path}
+
+	if got := requestDiscoveredDevices(t, srv).Devices; len(got) != 4 || reads.Load() != 0 || modemScans != 1 {
+		t.Fatalf("ordinary discovery: %d devices, %d card reads, %d modem scans", len(got), reads.Load(), modemScans)
+	}
+	got := map[string][3]string{}
+	for _, reader := range requestDiscoveredDevicesWithQuery(t, srv, "?pcsc_only=1").Devices {
+		got[reader.ReaderName] = [3]string{reader.CardOperator, reader.PhoneTail, reader.ICCIDTail}
+	}
+	want := map[string][3]string{"Empty": {}, "Known": {"Operator A", "1234", "1111"}, "New": {"", "", "3333"}, "Broken": {}}
+	if !reflect.DeepEqual(got, want) || reads.Load() != 3 || modemScans != 1 {
+		t.Fatalf("cards = %v, want %v; %d card reads, %d modem scans", got, want, reads.Load(), modemScans)
+	}
+
+	discoverPCSCReadersForMgmtFn = func(context.Context) ([]pcsc.Reader, error) {
+		return []pcsc.Reader{{Name: "Partial", USBPath: "1-1", CardPresent: true}}, context.Canceled
+	}
+	if got := requestDiscoveredDevicesWithQuery(t, srv, "?pcsc_only=1"); got.Devices == nil || len(got.Devices) != 0 || got.PCSCError == "" || reads.Load() != 3 {
+		t.Fatalf("failed scan: devices=%v error=%q card reads=%d", got.Devices, got.PCSCError, reads.Load())
 	}
 }
