@@ -248,12 +248,15 @@ func (api *winscardAPI) enrichReader(contextHandle pcscLong, reader *Reader) {
 		_ = api.disconnect(card, pcscLeaveCard)
 		return
 	}
+	shared := result
 	var protocol pcscDword
 	result = api.connect(contextHandle, reader.Name+"\x00", pcscShareDirect, 0, &card, &protocol)
 	if result == 0 {
 		api.readUSBPath(card, reader)
 		_ = api.disconnect(card, pcscLeaveCard)
+		return
 	}
+	reader.PathError = fmt.Sprintf("SCardConnect shared=0x%08X direct=0x%08X", uint32(shared), uint32(result))
 }
 
 func (api *winscardAPI) readCardDetails(card pcscLong, reader *Reader) {
@@ -271,14 +274,17 @@ func (api *winscardAPI) readCardDetails(card pcscLong, reader *Reader) {
 func (api *winscardAPI) readUSBPath(card pcscLong, reader *Reader) {
 	attribute := make([]byte, 8)
 	length := pcscDword(len(attribute))
-	if api.getAttrib(card, pcscAttrChannelID, attribute, &length) != 0 || length < 4 {
+	if result := api.getAttrib(card, pcscAttrChannelID, attribute, &length); result != 0 || length < 4 {
+		reader.PathError = fmt.Sprintf("SCardGetAttrib(CHANNEL_ID) result=0x%08X length=%d", uint32(result), length)
 		return
 	}
-	channel := binary.LittleEndian.Uint32(attribute[:4])
-	if path, ok := systemUSBPath(channel); ok {
-		reader.USBPath = path
-		enrichUSBReader(reader)
+	path, err := systemUSBPath(binary.LittleEndian.Uint32(attribute[:4]))
+	if err != nil {
+		reader.PathError = err.Error()
+		return
 	}
+	reader.USBPath = path
+	enrichUSBReader(reader)
 }
 
 func (backend *systemBackend) Open(ctx context.Context, selector Selector) (Card, error) {
@@ -291,7 +297,7 @@ func (backend *systemBackend) Open(ctx context.Context, selector Selector) (Card
 	}
 	reader, ok := MatchReader(readers, selector)
 	if !ok {
-		return nil, ErrReaderNotFound
+		return nil, NotFoundError(readers, selector)
 	}
 	if !reader.CardPresent {
 		return nil, ErrNoCard

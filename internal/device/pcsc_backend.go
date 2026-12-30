@@ -183,7 +183,7 @@ func (device *pcscDeviceBackend) IsSimInserted(ctx context.Context) (bool, error
 	}
 	reader, ok := pcsc.MatchReader(readers, device.selector)
 	if !ok {
-		return false, pcsc.ErrReaderNotFound
+		return false, pcsc.NotFoundError(readers, device.selector)
 	}
 	return reader.CardPresent, nil
 }

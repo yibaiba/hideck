@@ -3,7 +3,6 @@ package device
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/yibaiba/hideck/internal/backend"
 	"github.com/yibaiba/hideck/internal/pcsc"
@@ -20,7 +19,8 @@ type pcscReaderSelection struct {
 // worker's cleanup removes only that worker's claim, never its replacement's.
 func (p *Pool) claimPCSCReaderLocked(worker *Worker, selection pcscReaderSelection) error {
 	for owner, claimed := range p.pcscReaderClaims {
-		if owner != worker && pcscReaderClaimMatches(claimed.Selector(), selection) {
+		if owner != worker && (pcscReaderClaimMatches(claimed.Selector(), selection) ||
+			pcscReaderClaimMatches(pcscSelector(owner.Config), selection)) {
 			return pcscReaderClaimError(owner.ID, selection.reader)
 		}
 	}
@@ -43,7 +43,7 @@ func pcscReaderClaimMatches(selector pcsc.Selector, selection pcscReaderSelectio
 	}
 	// A renamed, ambiguous slot on the same physical reader is still owned
 	// until its worker closes; uncertainty cannot transfer a live claim.
-	return selector.UsesUSBPath() && strings.TrimSpace(selector.USBPath) == strings.TrimSpace(selection.reader.USBPath)
+	return selector.UsesUSBPath() && selection.reader.MatchesUSBPath(selector.USBPath)
 }
 
 func pcscReaderClaimError(owner string, reader pcsc.Reader) error {

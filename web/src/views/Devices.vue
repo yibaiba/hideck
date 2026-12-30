@@ -23,6 +23,7 @@ import { useDevicesStore } from '../stores/devices'
 import { debugCollector } from '../debug/collector'
 import { isManagedDeviceBackendSwitch, isWwanQmiControlPath } from '../utils/deviceBackend'
 import { firstRemainingDeviceId, isPCSCServiceUnavailable, routeDeviceStillManaged, suggestedAddDeviceId } from '../utils/deviceSelection'
+import { pcscBinding } from '../utils/pcscBinding'
 import { isControlOnline, isRecoveryPhase } from '../utils/deviceLifecycle'
 import { createDeviceRequestScope } from '../utils/deviceRequestScope'
 import { getMccMncIndex, lookupMccMncRow, mccMncCountryCode, type MccMncRow } from '../utils/mcc-mnc'
@@ -1163,8 +1164,7 @@ function applyDiscoveredToAddConfig(d: DiscoveredDevice | null) {
   if (mode === 'pcsc' || d.hardware_kind === 'pcsc') {
     addConfig.value.device_backend = 'pcsc'
     addConfig.value.esim_transport = 'pcsc'
-    addConfig.value.pcsc_reader_name = d.reader_name || d.control_path || ''
-    addConfig.value.pcsc_usb_path = d.usb_path || ''
+    Object.assign(addConfig.value, pcscBinding(d))
     addConfig.value.modem_imei = ''
   } else if (mode === 'mbim') {
     addConfig.value.device_backend = 'mbim'

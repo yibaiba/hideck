@@ -28,8 +28,13 @@ var (
 )
 
 type Reader struct {
-	Name         string `json:"name"`
-	USBPath      string `json:"usb_path"`
+	Name    string `json:"name"`
+	USBPath string `json:"usb_path"`
+	// StableUSBPath names the same port without the kernel's bus number, which
+	// changes across host reboots. Empty when sysfs cannot identify the port.
+	StableUSBPath string `json:"stable_usb_path,omitempty"`
+	// PathError says why StableUSBPath is empty or USBPath is only a "pcsc:" placeholder.
+	PathError    string `json:"-"`
 	VendorID     string `json:"vendor_id,omitempty"`
 	ProductID    string `json:"product_id,omitempty"`
 	Manufacturer string `json:"manufacturer,omitempty"`

@@ -6426,6 +6426,9 @@ components:
           enum: [pcsc]
         reader_name:
           type: string
+        stable_usb_path:
+          type: string
+          description: PC/SC reader port without the bus number. It survives host reboots as long as the USB controller and port layout stay the same. Prefer it over usb_path for pcsc_usb_path; absent when the port cannot be identified reliably.
         card_present:
           type: boolean
         atr:

@@ -39,3 +39,15 @@ func TestPCSCDiscoveryKeepsSlotsDistinct(t *testing.T) {
 		t.Fatal("different slots have the same discovery key")
 	}
 }
+
+func TestPCSCDiscoveryOffersStablePathAndRecognizesBothForms(t *testing.T) {
+	const stable = "0000:00:14.0/usb2/4"
+	readers := []pcsc.Reader{{Name: "Reader 00 00", USBPath: "4-4", StableUSBPath: stable, CardPresent: true}}
+	for _, path := range []string{stable, "4-4"} {
+		managed := []config.DeviceConfig{{ID: "a", DeviceBackend: "pcsc", PCSCUSBPath: path, PCSCReaderName: "Reader 02 00"}}
+		got := buildDiscoveredPCSCDevices(readers, managed)
+		if len(got) != 1 || got[0].ConfiguredID != "a" || got[0].USBPath != "4-4" || got[0].StableUSBPath != stable {
+			t.Fatalf("pcsc_usb_path=%s: %+v", path, got)
+		}
+	}
+}

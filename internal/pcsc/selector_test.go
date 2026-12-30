@@ -1,6 +1,10 @@
 package pcsc
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
 
 func TestReaderSelectionKeepsExplicitUSBIdentity(t *testing.T) {
 	readers := []Reader{
@@ -36,6 +40,39 @@ func TestReaderSelectionDisambiguatesSlotsWithinUSBPath(t *testing.T) {
 	} {
 		if got, ok := MatchReader(readers, selector); ok {
 			t.Fatalf("ambiguous or foreign slot selected: %+v", got)
+		}
+	}
+}
+
+func TestReaderSelectionAcceptsStablePathOnlyAsAWhole(t *testing.T) {
+	readers := []Reader{
+		{Name: "Reader 00 00", USBPath: "4-4", StableUSBPath: "0000:00:14.0/usb2/4"},
+		{Name: "Reader 01 00", USBPath: "4-6", StableUSBPath: "0000:00:14.0/usb2/6"},
+	}
+	for _, path := range []string{"4-6", "0000:00:14.0/usb2/6"} {
+		got, ok := MatchReader(readers, Selector{USBPath: path, ReaderName: "Reader 00 00"})
+		if !ok || got.USBPath != "4-6" {
+			t.Fatalf("%s selected %+v, %v", path, got, ok)
+		}
+	}
+	for _, path := range []string{"5-4", "0000:03:00.0/usb2/4", "0000:00:14.0/usb3/4"} {
+		if got, ok := MatchReader(readers, Selector{USBPath: path, ReaderName: "Reader 00 00"}); ok {
+			t.Fatalf("%s was guessed from its port number: %+v", path, got)
+		}
+	}
+}
+
+func TestReaderNotFoundErrorShowsBindingAndConnectedReaders(t *testing.T) {
+	err := NotFoundError([]Reader{
+		{Name: "Reader 00 00", USBPath: "4-4", StableUSBPath: "0000:00:14.0/usb2/4"},
+		{Name: "Reader 01 00", USBPath: "pcsc:Reader 01 00", PathError: "SCardGetAttrib(CHANNEL_ID) result=0x80100022 length=8"},
+	}, Selector{USBPath: "5-4", ReaderName: "Reader 02 00"})
+	if !errors.Is(err, ErrReaderNotFound) {
+		t.Fatalf("error lost its identity: %v", err)
+	}
+	for _, want := range []string{`"5-4"`, `"Reader 02 00"`, `"4-4"`, `"0000:00:14.0/usb2/4"`, "0x80100022"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error does not mention %s: %v", want, err)
 		}
 	}
 }

@@ -74,7 +74,7 @@ devices: []
 #   device_backend: pcsc
 #   esim_transport: pcsc
 #   pcsc_reader_name: Example Reader 00 00
-#   pcsc_usb_path: 1-2
+#   pcsc_usb_path: 0000:00:14.0/usb2/2 # 取自「发现设备」的 stable_usb_path；旧写法 1-2 含总线号，主机重启后可能失效
 #   sim_pin_env: HIDECK_SIM_PIN_READER1 # 只保存环境变量名，不要填写 PIN 明文
 
 proxy:

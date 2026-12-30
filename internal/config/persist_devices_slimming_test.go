@@ -140,3 +140,18 @@ func TestDeviceConfigToNodeOmitsConnectHoldRF(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadKeepsHandWrittenStablePCSCPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	raw := "devices:\n- id: reader1\n  device_backend: pcsc\n  pcsc_usb_path: 0000:00:14.0/usb2/4 # comment\n"
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	loaded, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := loaded.Devices[0].PCSCUSBPath; got != "0000:00:14.0/usb2/4" {
+		t.Fatalf("pcsc_usb_path = %q", got)
+	}
+}

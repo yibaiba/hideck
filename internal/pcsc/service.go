@@ -70,7 +70,7 @@ func (service *Service) resolveSelector(ctx context.Context, selector Selector) 
 	}
 	reader, ok := MatchReader(readers, selector)
 	if !ok {
-		return Selector{}, ErrReaderNotFound
+		return Selector{}, NotFoundError(readers, selector)
 	}
 	if !reader.CardPresent {
 		return Selector{}, ErrNoCard
@@ -198,7 +198,7 @@ func (service *Service) Snapshot(ctx context.Context, selector Selector, pin str
 	}
 	reader, ok := MatchReader(readers, selector)
 	if !ok {
-		return Snapshot{}, ErrReaderNotFound
+		return Snapshot{}, NotFoundError(readers, selector)
 	}
 	result := Snapshot{Reader: reader}
 	if !reader.CardPresent {
