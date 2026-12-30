@@ -1521,6 +1521,7 @@ usePollingScheduler(async () => {
               />
               <DeviceConfigTab
                 v-else
+                :key="editConfig?.id"
                 :edit-config="editConfig"
                 :device-status="selectedDetail"
                 :saving="saving"

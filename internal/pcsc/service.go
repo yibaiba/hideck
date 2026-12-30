@@ -60,7 +60,7 @@ func selectorLockKey(selector Selector) string {
 }
 
 func canonicalSelector(reader Reader) Selector {
-	return reader.Selector()
+	return reader.PreferredSelector()
 }
 
 func (service *Service) resolveSelector(ctx context.Context, selector Selector) (Selector, error) {
@@ -142,6 +142,10 @@ func (service *Service) OpenSession(ctx context.Context, selector Selector) (*Se
 	lock := service.readerLock(resolved)
 	if err := lock.acquire(ctx); err != nil {
 		return nil, err
+	}
+	if ctx != nil && ctx.Err() != nil {
+		lock.release()
+		return nil, ctx.Err()
 	}
 	card, err := service.backend.Open(ctx, resolved)
 	if err != nil {

@@ -45,6 +45,7 @@ test('only the latest reader scan is shown, and only it asks for card details', 
   const tab = await read('components/DeviceConfigTab.vue')
   assert.match(tab, /listDiscovered\(true\)\s+if \(request !== discoverRequest\) return/)
   assert.match(tab, /onBeforeUnmount\(\(\) => \{ discoverRequest\+\+ \}\)/)
+  assert.match(await read('views/Devices.vue'), /<DeviceConfigTab\s+v-else\s+:key="editConfig\?\.id"/)
   assert.match(await read('stores/devices.ts'), /listDiscovered\(\)/)
 })
 

@@ -80,14 +80,15 @@ func (p *Pool) sharedPCSCService() *pcsc.Service {
 // knows its card, so only a free reader is opened. PC/SC calls ignore ctx, so the wait is
 // bounded here: one stuck card must not block the whole reader list.
 func (p *Pool) ReadPCSCCard(ctx context.Context, reader pcsc.Reader, readers []pcsc.Reader) (pcsc.Identity, error) {
-	if owner := p.pcscReaderOwner(pcscReaderSelection{reader: reader, readers: readers}); owner != nil {
+	owner, err := p.pcscReaderOwner(pcscReaderSelection{reader: reader, readers: readers})
+	if err != nil {
+		return pcsc.Identity{}, err
+	}
+	if owner != nil {
 		status := owner.ProjectDeviceStatus()
 		return pcsc.Identity{ICCID: status.ICCID, SPN: status.NativeSPN}, nil
 	}
-	selector := reader.Selector()
-	if reader.StableUSBPath != "" {
-		selector.USBPath = reader.StableUSBPath
-	}
+	selector := reader.PreferredSelector()
 	ctx, cancel := context.WithTimeout(ctx, pcscCardReadTimeout)
 	defer cancel()
 	type result struct {

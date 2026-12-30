@@ -233,3 +233,46 @@ func TestReadPCSCCardAsksTheWorkerThatHoldsTheReader(t *testing.T) {
 		}
 	}
 }
+
+func TestPCSCReusedBusNumberDoesNotCarryAStableClaim(t *testing.T) {
+	claimed := pcsc.Reader{Name: "Reader A", USBPath: "5-4", StableUSBPath: "0000:00:14.0/usb2/4", CardPresent: true}
+	other := claimed
+	other.StableUSBPath = "0000:07:10.0/usb2/4"
+	p := NewPool(&config.Config{})
+	t.Cleanup(p.cancel)
+	owner := &Worker{ID: "old", Config: bindPCSCReader(config.DeviceConfig{ID: "old", PCSCUSBPath: claimed.StableUSBPath}, claimed)}
+	p.pcscReaderClaims = map[*Worker]pcsc.Reader{owner: claimed}
+	selection := pcscReaderSelection{reader: other, readers: []pcsc.Reader{other}}
+	if got, err := p.pcscReaderOwner(selection); got != nil || err != nil {
+		t.Error("reader on another controller inherited old worker identity")
+	}
+	p.mu.Lock()
+	err := p.claimPCSCReaderLocked(&Worker{ID: "new"}, selection)
+	p.mu.Unlock()
+	if err != nil {
+		t.Fatalf("reader on another controller inherited old claim: %v", err)
+	}
+}
+
+func TestPCSCAmbiguousSlotDoesNotExposeCachedIdentity(t *testing.T) {
+	p := NewPool(&config.Config{})
+	t.Cleanup(p.cancel)
+	held := pcsc.Reader{Name: "Old 00 00", USBPath: "1-2", StableUSBPath: "0000:00:14.0/usb2/2", CardPresent: true}
+	owner := &Worker{ID: "old", Config: bindPCSCReader(config.DeviceConfig{ID: "old", PCSCUSBPath: held.StableUSBPath}, held)}
+	owner.state.Identity.ICCID = "8900000000000001111"
+	p.pcscReaderClaims = map[*Worker]pcsc.Reader{owner: held}
+	unresolved := held
+	unresolved.StableUSBPath = ""
+	if identity, err := p.ReadPCSCCard(context.Background(), unresolved, []pcsc.Reader{unresolved}); !errors.Is(err, ErrPCSCReaderInUse) || identity.ICCID != "" {
+		t.Fatalf("missing stable path exposed cached card or lost reservation: %v", err)
+	}
+	slots := []pcsc.Reader{held, held}
+	slots[0].Name = "New 00 00"
+	slots[1].Name = "New 00 01"
+	for _, slot := range slots {
+		identity, err := p.ReadPCSCCard(context.Background(), slot, slots)
+		if !errors.Is(err, ErrPCSCReaderInUse) || identity.ICCID != "" {
+			t.Fatalf("ambiguous slot returned a card identity or lost its reservation: %v", err)
+		}
+	}
+}

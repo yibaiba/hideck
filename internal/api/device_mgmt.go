@@ -1418,7 +1418,18 @@ func (s *Server) identifyPCSCCards(ctx context.Context, readers []pcsc.Reader, d
 	wg.Wait()
 }
 
-func lastFour(value string) string { return value[max(0, len(value)-4):] }
+func lastFour(value string) string {
+	const tailLength = 4
+	var digits [tailLength]byte
+	n := len(digits)
+	for i := len(value) - 1; i >= 0 && n > 0; i-- {
+		if value[i] >= '0' && value[i] <= '9' {
+			n--
+			digits[n] = value[i]
+		}
+	}
+	return string(digits[n:])
+}
 
 func buildDiscoveredDevice(hw device.CompatibleModem, configured bool, configuredID string, degraded bool) discoveredDevice {
 	return discoveredDevice{

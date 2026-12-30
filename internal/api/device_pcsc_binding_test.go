@@ -119,3 +119,11 @@ devices: []
 		t.Fatalf("failed scan: devices=%v error=%q card reads=%d", got.Devices, got.PCSCError, reads.Load())
 	}
 }
+
+func TestPCSCDiscoveryMasksFormattedNumbers(t *testing.T) {
+	for value, want := range map[string]string{"": "", "未知": "", "+44 1234 56-78": "5678", "8901234567890001234": "1234"} {
+		if got := lastFour(value); got != want {
+			t.Fatalf("lastFour(%q)=%q, want %q", value, got, want)
+		}
+	}
+}

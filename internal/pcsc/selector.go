@@ -25,6 +25,16 @@ func (reader Reader) Selector() Selector {
 	return Selector{USBPath: strings.TrimSpace(reader.USBPath), ReaderName: strings.TrimSpace(reader.Name)}
 }
 
+// PreferredSelector keeps the physical port across the backend's second scan.
+// The original sysfs name can already refer to another controller by then.
+func (reader Reader) PreferredSelector() Selector {
+	selector := reader.Selector()
+	if stable := strings.TrimSpace(reader.StableUSBPath); stable != "" {
+		selector.USBPath = stable
+	}
+	return selector
+}
+
 // MatchesUSBPath accepts the current sysfs name and the stable path, both only as
 // a whole: a matching port number alone may be another controller's reader.
 func (reader Reader) MatchesUSBPath(path string) bool {
