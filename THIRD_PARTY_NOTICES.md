@@ -84,6 +84,13 @@ under `/usr/share/licenses/hideck-adb`. Licenses include Apache-2.0, MIT,
 BSD-3-Clause, ISC and OpenSSL. Other runtime libraries are dependencies supplied
 by the matching OpenWrt feeds, not embedded copies.
 
+## PC/SC client library in the release image
+
+`Dockerfile.release` builds the client library of
+[pcsc-lite 2.5.6](https://github.com/LudovicRousseau/PCSC) (BSD-3-Clause) with
+`packaging/docker/pcsc-lite-client.patch`. The source archive SHA-256 is pinned,
+and the license is installed as `/usr/local/share/doc/pcsc-lite/COPYING`.
+
 ## License compatibility note
 
 The root project license and the included AGPL-3.0 VoWiFi implementation carry

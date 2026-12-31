@@ -1,6 +1,32 @@
 # 发版镜像：把 dist/ 里已经 UPX 打好的二进制放进 Debian 底包。
 # Alpine + gcompat 跑不了 UPX 5 的 stub（Not a valid dynamic program）；glibc 可以。
 # 需要先有 hideck_<VERSION>_linux_amd64 和 linux_arm64，例如 hideck_v2.1.9_linux_amd64。
+
+# Debian 12 自带的 libpcsclite 1.9.9 连不上 pcscd 2.3.0～2.4.0（如 Debian 13 宿主机），报 0x8010001E。
+# 2.4.1 起客户端会改用服务端的协议版本，最低 4:4；现成的新包要求更高的 glibc，所以在同一底包里编译。
+FROM debian:bookworm-slim AS pcsclite
+ARG PCSCLITE_VERSION=2.5.6
+ARG PCSCLITE_SHA256=ccbe68fc345f1cc5d2565d1db9e85f1901e31f05885320c14db8bb54d254e0dc
+WORKDIR /src
+COPY packaging/docker/pcsc-lite-client.patch /tmp/
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates \
+      flex \
+      gcc \
+      libc6-dev \
+      meson \
+      patch \
+      perl \
+      wget \
+ && wget -nv --tries=3 --timeout=30 -O pcsc-lite.tar.gz "https://github.com/LudovicRousseau/PCSC/archive/refs/tags/${PCSCLITE_VERSION}.tar.gz" \
+ && echo "${PCSCLITE_SHA256}  pcsc-lite.tar.gz" | sha256sum -c - \
+ && tar -xf pcsc-lite.tar.gz --strip-components=1 \
+ && patch -p1 -F0 < /tmp/pcsc-lite-client.patch \
+ && meson setup build --buildtype=release \
+      -Dlibsystemd=false -Dlibudev=false -Dpolkit=false \
+ && ninja -C build libpcsclite.so.1 libpcsclite_real.so.1
+
 FROM debian:bookworm-slim AS runtime-base
 ARG VERSION=unknown
 ARG BUILDTIME=unknown
@@ -23,7 +49,6 @@ RUN apt-get update \
       libopencore-amrnb0 \
       libopencore-amrwb0 \
       libqmi-utils \
-      libpcsclite1 \
       libvo-amrwbenc0 \
       psmisc \
       tzdata \
@@ -36,6 +61,10 @@ RUN apt-get update \
  && grep -Eq '^[[:space:]]*-L[[:space:]]' /tmp/hideck-adb-help \
  && rm /tmp/hideck-adb-help \
  && mkdir -p /app/config /app/data /app/logs
+
+COPY --from=pcsclite /src/build/libpcsclite.so.1 /src/build/libpcsclite_real.so.1 /usr/local/lib/
+COPY --from=pcsclite /src/COPYING /usr/local/share/doc/pcsc-lite/COPYING
+RUN ldconfig
 
 FROM runtime-base AS runtime
 ARG VERSION=unknown
