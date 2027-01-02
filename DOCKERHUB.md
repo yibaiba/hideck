@@ -184,6 +184,12 @@ HiDeck supports PC/SC readers without a cellular modem. The Docker images includ
 only the PC/SC client library; the Linux host owns the USB reader through `pcscd`
 and its reader driver. Passing `/dev` alone does not expose this service.
 
+The official 2.1.51 release image and the fnOS package use a patched pcsc-lite
+2.5.6 client that negotiates the protocol with Debian 12 and Debian 13 hosts.
+If all readers appear offline with error `0x8010001E` on Debian 13, upgrade
+the image and recreate the container with the existing `/run/pcscd` mount.
+Keep the current reader bindings. This change applies to `Dockerfile.release`.
+
 On Debian/Ubuntu, install and start the host dependencies:
 
 ```sh

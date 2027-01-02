@@ -99,18 +99,18 @@ curl -fsSL https://raw.githubusercontent.com/yibaiba/hideck/main/deploy-binary.s
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yibaiba/hideck/main/deploy-binary.sh | \
   HIDECK_DIR=/opt/hideck \
-  HIDECK_VERSION=v2.1.50 \
+  HIDECK_VERSION=v2.1.51 \
   HIDECK_ARCH=linux_amd64 sh
 ```
 
 | ファイル | 対象 |
 | --- | --- |
-| `hideck_v2.1.50_linux_amd64` | x86_64、glibc + UPX |
-| `hideck_v2.1.50_linux_arm64` | ARM64 / Raspberry Pi OS 64-bit、glibc + UPX |
-| `hideck_v2.1.50_linux_armv7` | 32-bit ARM、glibc + UPX |
-| `hideck_v2.1.50_openwrt_amd64` | OpenWrt x86_64、musl 静的、UPX なし |
-| `hideck_v2.1.50_openwrt_arm64` | OpenWrt aarch64 |
-| `hideck_v2.1.50_openwrt_armv7` | OpenWrt 32-bit ARM |
+| `hideck_v2.1.51_linux_amd64` | x86_64、glibc + UPX |
+| `hideck_v2.1.51_linux_arm64` | ARM64 / Raspberry Pi OS 64-bit、glibc + UPX |
+| `hideck_v2.1.51_linux_armv7` | 32-bit ARM、glibc + UPX |
+| `hideck_v2.1.51_openwrt_amd64` | OpenWrt x86_64、musl 静的、UPX なし |
+| `hideck_v2.1.51_openwrt_arm64` | OpenWrt aarch64 |
+| `hideck_v2.1.51_openwrt_armv7` | OpenWrt 32-bit ARM |
 
 OpenWrt では `openwrt_*` のみを使ってください。[packaging/openwrt/README.md](../packaging/openwrt/README.md) を参照。
 
