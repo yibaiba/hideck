@@ -1,26 +1,34 @@
 1. Start with the protocol version an earlier connection negotiated. Otherwise an
    older pcscd logs a mismatch for every SCardEstablishContext(), and HiDeck
    opens a context every two seconds.
-2. Also shrink the reader array. Otherwise SCardListReaders() keeps failing with
-   0x8010001F after pcscd restarts with fewer reader slots.
+2. Track the current slot count even when it decreases after pcscd restarts.
+   Otherwise SCardListReaders() keeps failing with 0x8010001F. Keep the buffer
+   on shrink and preserve it if an allocation fails on growth.
 
 --- a/src/winscard_clnt.c
 +++ b/src/winscard_clnt.c
-@@ -576,6 +576,8 @@
- 
- 	veStr.major = PROTOCOL_VERSION_MAJOR;
- 	veStr.minor = PROTOCOL_VERSION_MINOR;
+@@ -578 +578,4 @@
+-	veStr.minor = PROTOCOL_VERSION_MINOR;
 +	if (Protocol_version && Protocol_version < PROTOCOL_VERSION_MAJOR * 1000 + PROTOCOL_VERSION_MINOR)
 +		veStr.minor = Protocol_version % 1000;
- 
- connect_again:
- 	/* exchange client/server protocol versions */
-@@ -3691,7 +3693,7 @@
- 			return SCARD_E_INVALID_PARAMETER;
- 	}
- 
--	if (array_size > pcsclite_max_reader_context)
-+	if (array_size != pcsclite_max_reader_context)
- 	{
- 		/* need to resize */
- 		readerStates = realloc(readerStates, array_size * sizeof(readerStates[0]));
++	else
++		veStr.minor = PROTOCOL_VERSION_MINOR;
+@@ -3696,3 +3699,2 @@
+-		/* need to resize */
+-		readerStates = realloc(readerStates, array_size * sizeof(readerStates[0]));
+-		if (NULL == readerStates)
++		READER_STATE *resized = realloc(readerStates, array_size * sizeof(readerStates[0]));
++		if (NULL == resized)
+@@ -3700,8 +3702,4 @@
+-		pcsclite_max_reader_context = array_size;
+-	}
+-
+-	if (array_size != pcsclite_max_reader_context)
+-	{
+-		/* Should never happen */
+-		return SCARD_E_UNSUPPORTED_FEATURE;
+-	}
++		readerStates = resized;
++	}
++	/* A restarted daemon can report fewer slots. Only scan its current slots. */
++	pcsclite_max_reader_context = array_size;
