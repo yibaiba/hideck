@@ -1,0 +1,26 @@
+1. Start with the protocol version an earlier connection negotiated. Otherwise an
+   older pcscd logs a mismatch for every SCardEstablishContext(), and HiDeck
+   opens a context every two seconds.
+2. Also shrink the reader array. Otherwise SCardListReaders() keeps failing with
+   0x8010001F after pcscd restarts with fewer reader slots.
+
+--- a/src/winscard_clnt.c
++++ b/src/winscard_clnt.c
+@@ -576,6 +576,8 @@
+ 
+ 	veStr.major = PROTOCOL_VERSION_MAJOR;
+ 	veStr.minor = PROTOCOL_VERSION_MINOR;
++	if (Protocol_version && Protocol_version < PROTOCOL_VERSION_MAJOR * 1000 + PROTOCOL_VERSION_MINOR)
++		veStr.minor = Protocol_version % 1000;
+ 
+ connect_again:
+ 	/* exchange client/server protocol versions */
+@@ -3691,7 +3693,7 @@
+ 			return SCARD_E_INVALID_PARAMETER;
+ 	}
+ 
+-	if (array_size > pcsclite_max_reader_context)
++	if (array_size != pcsclite_max_reader_context)
+ 	{
+ 		/* need to resize */
+ 		readerStates = realloc(readerStates, array_size * sizeof(readerStates[0]));

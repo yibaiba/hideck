@@ -12,6 +12,7 @@ on:
       - 'deploy-binary.sh'
       - 'deploy.sh'
       - 'docker-compose.yml'
+      - 'packaging/docker/**'
       - 'packaging/openwrt/**'
       - 'packaging/tests/**'
       - 'go.mod'
